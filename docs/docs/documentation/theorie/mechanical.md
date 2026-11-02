@@ -11,9 +11,10 @@ All three solve the same periodic equilibrium problem
 $\nabla\cdot(\mathbb{C}(\mathbf{x}):\varepsilon) = 0$ under a prescribed macroscopic strain
 $\bar\varepsilon$; they differ in which frequency-space operator (see
 [Frequency-Space Operators](operators)) carries the CG solve and whether a reference medium is
-involved. All three are exposed as `ElasticitySolver` subclasses (`LippmannSchwingerSolver`,
-`FourierGalerkinSolver`, `DisplacementBasedSolver`) with a common `.solve(C_field, eps_bar,
-stress_goal) -> ElasticitySolution` interface, selected in `problems.mechanics.solve_mechanics` via
+involved. All three are exposed as `EllipticSolver` subclasses (`LippmannSchwingerSolver`,
+`FourierGalerkinSolver`, `DisplacementBasedSolver`) with the common, physics-neutral
+`.solve(K_field, grad_bar, flux_goal) -> EllipticSolution` interface the thermal solver shares,
+selected in `problems.mechanics.solve_mechanics` via
 `formulation="lippmann_schwinger" | "fourier_galerkin" | "displacement"`.
 
 ### Lippmann-Schwinger

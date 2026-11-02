@@ -91,18 +91,18 @@ phase = jnp.array(phase_np)
 describe_materials(materials)
 
 from typing import cast
-from problems.fracture import FractureSolution, solve_fracture_incremental
+from problems.fracture import FractureIncrement, solve_fracture_incremental
 
 EPS_MAX = 2.0e-2   # target macroscopic strain at t=1
 l0 = 3.0 * dx[0]   # length scale, a few voxels wide
 eps_dir = jnp.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
 eps_bar_target = EPS_MAX * eps_dir
 
-def _report(r, write_time):
-    sol = cast(FractureSolution, r.solution)
+def _report(r):
+    sol = cast(FractureIncrement, r.solution)
     print(f"step {r.step:3d}  t={r.t:.3f}  eps11={r.t * EPS_MAX:.2e}  "
           f"sigma11_ave={float(jnp.mean(sol.sigma[0, 0])):8.3f} MPa  "
-          f"max(d)={float(jnp.max(sol.d)):.4f}  staggered_iters={sol.iter_staggered}")
+          f"max(d)={float(jnp.max(sol.d)):.4f}  staggered_iters={sol.staggered.iterations}")
 
 # Uniaxial tension along x, ramped over 100 equal load-fraction increments -- the staggered
 # mechanics<->damage solve (AT2 degradation, Amor split, hybrid irreversibility) runs internally,
@@ -113,10 +113,10 @@ results = solve_fracture_incremental(
     toler_lin=1e-2, maxiter_cg=200,
     toler_helm=1e-2, maxiter_helm=200,
     toler_st_abs=1e-2, maxiter_st=30,
-    on_increment=_report,
+    observers=[_report],
 )
 
-sol = cast(FractureSolution, results[-1].solution)
+sol = cast(FractureIncrement, results[-1].solution)
 eps, sigma, d_field = sol.eps, sol.sigma, sol.d
 print("\nPASSED -- mechanical CG converged at every accepted increment.")
 ```

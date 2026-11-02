@@ -58,7 +58,7 @@ analogue of `ConstitutiveModel`:
 
 ## Solution fields
 
-`ThermalSolution` carries `grad_T`, `flux = -K:grad_T`, and the periodic fluctuation `T_prime` —
+`ThermalIncrement` carries `grad_T`, `flux = -K:grad_T`, and the periodic fluctuation `T_prime` —
 **not** the absolute temperature field, which also needs the macroscopic linear part
 $\overline{\nabla T}\cdot\mathbf{x}$; reconstructing it is a gauge-free choice (an additive
 constant is arbitrary) not yet built here, mirroring why `post.fields.compute_displacement` exists

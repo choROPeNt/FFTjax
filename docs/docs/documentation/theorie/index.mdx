@@ -60,16 +60,23 @@ elliptic solve in the project (mechanical, damage, thermal):
   decomposition, where every reduction is a `jax.lax.psum` all-reduce across devices so the full
   field never has to exist on one device.
 
-**Solution types** (`solvers/solution.py`) — `ElasticitySolution`, `ThermalSolution`,
-`FractureSolution` — are `NamedTuple`s (automatically JAX pytrees, safe through
-`jit`/`grad`/`vmap`) returned uniformly by every `problems/` entry point. Each carries the local
-field(s), a `converged` flag, and (where relevant) the macroscopic average with any
-stress/flux-controlled entries filled in by the solve.
+**Solution types** — every elliptic solver (elasticity and conduction) returns one
+physics-neutral `EllipticSolution` (`solvers/types.py`: `grad`, `flux`, `delta`, `grad_bar`,
+`status`). A `SolveStatus(converged, iterations, residual)` is what every iterative solve reports
+(the CG drivers, the staggered loop), and what the monitor prints and `StatsTable` records. Each problem wraps it in its own increment class — `MechanicsIncrement`,
+`InelasticIncrement`, `ThermalIncrement`, `FractureIncrement` (`problems/`) — which names the
+fields physically (`eps`/`sigma`, `grad_T`/`flux`, `d`/`H`) and knows its `macroscopic()`
+response and writer `fields()`. All are `NamedTuple`s (JAX pytrees, safe through
+`jit`/`grad`/`vmap`).
 
 **Load stepping** (`problems/incremental.py`) wraps any per-increment `solve_fn(t) -> Solution`
 in an Abaqus-`*STATIC`-style loop — equal increments (`solve_fixed`) or adaptive step size, grown
 on convergence and cut back on failure (`solve_automatic`) — independent of which physical problem
-or formulation `solve_fn` solves.
+or formulation `solve_fn` solves. Writing and stats are *observers* passed as
+`observers=[IncrementalWriter, StatsTable]`, called once per accepted increment; progress goes to
+the active `utils.monitor.Monitor` for every problem alike (one line per step with each
+`SolveStatus` and the homogenized response, a `Solver :` iteration total and a `Timing :` summary
+at the end).
 
 ## Image-based discretization
 

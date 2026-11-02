@@ -230,6 +230,6 @@ build-time execution here, since Docusaurus can't run Python.
 - Give the anisotropic fiber a per-voxel orientation field instead of one global `fiber_dir` —
   `ThermalConductivityTransverseIsotropic.conductivity_field_oriented` (and `assemble_K_field`'s
   automatic detection of it) already support that; this page's RVE happens to be single-orientation.
-- `solve_thermal`'s `writer=` argument writes `gradient`/`flux`/`temperature_fluctuation` fields to
-  XDMF/HDF5 via the same `utils.io.xdmf_writer.IncrementalWriter` every other solve in this project
+- Passing an `IncrementalWriter` in `solve_thermal(..., observers=[w])` writes the
+  `gradient`/`flux`/`temperature_fluctuation` fields to XDMF/HDF5, the same writer every other solve in this project
   uses — open the result in ParaView exactly like an elastic or fracture run.
