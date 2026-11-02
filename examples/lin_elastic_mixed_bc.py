@@ -36,7 +36,7 @@ from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from post.fields import field_to_grid, compute_displacement
 from problems.mechanics import solve_mechanics
-from solvers.solution import ElasticitySolution
+from problems.mechanics import MechanicsIncrement
 
 print("JAX backend:", jax.default_backend())
 print("Devices:", jax.devices())
@@ -86,7 +86,7 @@ results = solve_mechanics(
     formulation="displacement", control=control, stress_goal=stress_goal,
     toler_lin=1e-6, maxiter=2000,
 )
-sol = cast(ElasticitySolution, results[0].solution)
+sol = cast(MechanicsIncrement, results[0].solution)
 eps, sigma, converged, eps_bar_out = sol.eps, sol.sigma, sol.converged, sol.eps_bar
 assert eps_bar_out is not None  # always populated for formulation="displacement"
 

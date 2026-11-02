@@ -7,8 +7,8 @@ No solve happens here: solve_fn is a stub, output goes to a StringIO, so the
 test costs milliseconds. What it guards is the output contract the drivers
 and anyone reading a run log rely on.
 
-Six checks
-----------
+Seven checks
+------------
 1. No active monitor -> silent: library code that opens stages prints
    nothing (tests, notebooks, vmapped solves), and get_monitor() is back to
    silent after a run's ``with Monitor(...)`` exits.
@@ -24,6 +24,10 @@ Six checks
    breakdown (solve=2x...), and each attempt's own start/end lines only at
    level "solve".
 6. An unknown level is rejected rather than silently printing nothing.
+7. Every problem's step report (report_increment, called by
+   problems.incremental): statuses and scalar macroscopic() entries on the
+   step line, arrays as aligned lines under it, statuses at level "solve"
+   on each attempt, and the "Solver :" totals line before "Timing :".
 
 Usage
 -----
@@ -37,7 +41,10 @@ sys.path.insert(0, "src")
 
 from typing import NamedTuple
 
+import numpy as np
+
 from problems.incremental import solve_automatic, solve_path
+from solvers.types import SolveStatus
 from utils.monitor import Monitor, get_monitor
 
 STAMP = r"\d\d:\d\d:\d\d"
@@ -138,5 +145,31 @@ except ValueError:
 else:
     raise AssertionError("expected a ValueError for an unknown level")
 print("[6] PASSED")
+
+# ── [7] problem step report and solver totals ───────────────────────────────
+class _Inc(NamedTuple):
+    converged: bool
+
+    def statuses(self):
+        return {"outer": SolveStatus(True, 3, 2e-3), "cg": SolveStatus(True, 19, 4.2e-7)}
+
+    def macroscopic(self):
+        return {"eps_bar": np.arange(6.0), "sigma_bar": np.ones(6), "mises_stress": 6.133}
+
+
+lines = _run("increment", lambda: solve_path(lambda t: _Inc(True), [0.5, 1.0]))
+steps = [l for l in lines if l.lstrip().startswith("step")]
+assert len(steps) == 2, lines
+assert re.search(r"t=0\.5000  dt=0\.5000  outer=ok 3it 2\.0e-03  cg=ok 19it 4\.2e-07  "
+                 r"mises=6\.133  solve=", steps[0]), steps[0]
+under = lines[lines.index(steps[0]) + 1: lines.index(steps[0]) + 3]
+assert re.fullmatch(r" {15}eps_bar   = \[ 0\.0000e\+00 .*\]", under[0]), under
+assert re.fullmatch(r" {15}sigma_bar = \[ 1\.0000e\+00 .*\]", under[1]), under
+assert lines[-2] == "Solver : outer 6 it | cg 38 it", lines[-2]
+assert lines[-1].startswith("Timing : "), lines[-1]
+attempts = [l for l in _run("solve", lambda: solve_path(lambda t: _Inc(True), [1.0]))
+            if l.lstrip().startswith("solve") and not l.endswith("...")]
+assert "outer=ok 3it" in attempts[0] and "converged=" not in attempts[0], attempts
+print("[7] PASSED")
 
 print("\ntest_utils_monitor: all checks passed")

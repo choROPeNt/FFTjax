@@ -105,13 +105,13 @@ Output
         one increment per step, fields: phase, displacement, strain, stress,
         von_mises, strain_p (= alpha), plus eps_p when
         write_plastic_strain_tensor is enabled.
-    <output>/<jobname>[_<case>]_stats.npy   -- one structured-array row per step:
-        step, gamma, converged, n_iter, wall_time, tau_avg (homogenized
-        sigma[i,j]), plus the full homogenized stress and strain tensors as
-        sig_00..sig_22 and eps_00..eps_22 -- the latter is what carries the
-        strain solved for on stress-controlled directions under mixed BC,
-        where eps_bar no longer describes the actual macroscopic strain.
-        np.load(path) to read.
+    <output>/<jobname>[_<case>]_stats.npy   -- one structured-array row per step
+        (utils.io.stats.StatsTable): step, t (= gamma), dt, converged,
+        wall_time, newton_{converged,iterations,residual} (residual NaN: not
+        returned by the Newton driver), the full homogenized eps_bar and sigma_bar (Voigt,
+        under mixed BC eps_bar carries the strain solved on stress-controlled
+        directions), mises_stress, pressure, then gamma and tau_avg
+        (homogenized sigma[i,j]). np.load(path) to read.
 """
 
 import argparse
@@ -132,26 +132,15 @@ import jax.numpy as jnp
 from materialmodels.assembly import assemble_local_update, describe_materials
 from materialmodels.factory import build_material
 from operators.green import build_freq_grid
-from post.fields import compute_displacement, field_to_grid, to_voigt, von_mises
+from post.fields import field_to_grid, to_voigt
 from problems.incremental import IncrementResult, solve_path
-from problems.mechanics import solve_displacement_based_nonlinear
+from problems.mechanics import InelasticIncrement, solve_displacement_based_nonlinear
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voigt_label
-from solvers.solution import InelasticSolution
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
+from utils.io.stats import StatsTable
 from utils.io.xdmf_writer import IncrementalWriter
 from utils.monitor import add_log_level_argument, get_monitor, monitor_from
-
-_STATS_DTYPE = np.dtype([
-    ("step", "i4"), ("gamma", "f8"), ("converged", "?"), ("n_iter", "i4"),
-    ("wall_time", "f8"), ("tau_avg", "f8"),
-    # Full homogenized tensors, not just the driven component: under mixed
-    # BC the macroscopic strain on stress-controlled directions is solved
-    # for rather than prescribed, so eps_bar alone no longer describes the
-    # load and the transverse response is the whole point of the run.
-    ("sig", "f8", (3, 3)), ("eps", "f8", (3, 3)),
-])
-
 
 def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
              local_update, state0, solver, src, write_fields="all",
@@ -180,7 +169,6 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
 
     print(f"Case   : {case.describe()}")
 
-    stats_rows = []
     # Carried from one load point to the next by solve_fn: the plastic state
     # and the last point's strain (the Newton warm start). A non-converged
     # point ends the path (problems.incremental.solve_path), so what it leaves
@@ -189,7 +177,7 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
     carry = {"state": state0, "eps_prev": jnp.zeros((3, 3, Nv)), "first": True}
     t_case = time.perf_counter()
 
-    def solve_fn(gamma: float) -> InelasticSolution:
+    def solve_fn(gamma: float) -> InelasticIncrement:
         first, carry["first"] = carry["first"], False
         eps_bar_step = jnp.asarray(case.eps_bar(gamma))
 
@@ -199,7 +187,7 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
         trivial = (first and gamma == 0.0
                    and (stress_goal is None or not bool(jnp.any(stress_goal))))
         if trivial:
-            sol = InelasticSolution(eps=jnp.zeros((3, 3, Nv)), sigma=jnp.zeros((3, 3, Nv)),
+            sol = InelasticIncrement(eps=jnp.zeros((3, 3, Nv)), sigma=jnp.zeros((3, 3, Nv)),
                                     eps_p=carry["state"][0], eps_bar=jnp.zeros((3, 3)),
                                     state=carry["state"], converged=True, n_iter=0)
         else:
@@ -227,28 +215,20 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
                 eps_bar_free_init=eps_bar_free_init,
                 **solver,
             )
-            sol = InelasticSolution(eps=eps, sigma=sigma, eps_p=state[0],
+            sol = InelasticIncrement(eps=eps, sigma=sigma, eps_p=state[0],
                                     eps_bar=jnp.mean(eps, axis=-1), state=state,
                                     converged=converged, n_iter=n_iter)
         carry["eps_prev"] = sol.eps
         carry["state"]    = sol.state
         return sol
 
-    def on_increment(r: IncrementResult) -> None:
-        sol = cast(InelasticSolution, r.solution)
-        step, gamma = r.step, r.t
-        eps_step, sigma_step, converged = sol.eps, sol.sigma, sol.converged
-        tau_avg = float(jnp.mean(sigma_step[i_comp, j_comp]))
-        sig_bar = np.array(jnp.mean(sigma_step, axis=-1))
+    def report(r: IncrementResult) -> None:
+        """This case's driven and solved-for strains and the BC residual,
+        after the monitor's generic step fields."""
+        sol = cast(InelasticIncrement, r.solution)
+        sig_bar = np.array(jnp.mean(sol.sigma, axis=-1))
         eps_bar_out = np.array(sol.eps_bar)
-
-        # Per-case, not a fixed set of components: under mixed BC what is
-        # worth watching is this case's own driven strain, the strain
-        # SOLVED FOR on its free directions (the lateral contraction, the
-        # plastic dilatancy), and how well the stress target on those
-        # directions is actually met -- the BC residual, which is the one
-        # number that says the bordered system did its job.
-        extra = f"  eps_{case.label}={eps_bar_out[i_comp, j_comp]: .5f}"
+        extra = f"tau_avg={sig_bar[i_comp, j_comp]: .4f} MPa  eps_{case.label}={eps_bar_out[i_comp, j_comp]: .5f}"
         if control is not None:
             free = [(a, b) for a in range(3) for b in range(a, 3) if control[a][b]]
             goal = np.zeros((3, 3)) if case.stress_bar is None else np.asarray(case.stress_bar)
@@ -257,50 +237,36 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
                       + " ".join(f"eps_{voigt_label(a, b)}={eps_bar_out[a, b]: .5f}"
                                  for a, b in free)
                       + f"  |sig-goal|max={resid:.1e}")
-        # Fields for the monitor's step line, which adds the clock and the
-        # solve/write/total split -- see utils.monitor.
-        get_monitor().note(f"gamma={gamma: .4f}  converged={converged}  n_iter={sol.n_iter:2d}  "
-                           f"tau_avg={tau_avg: .4f} MPa{extra}", kind="increment")
-        stats_rows.append((step, gamma, bool(converged), int(sol.n_iter), r.wall_time,
-                           tau_avg, sig_bar, eps_bar_out))
+        get_monitor().note(extra, kind="increment")
 
-        _, alpha_step = sol.state
-        # Resolved macroscopic strain, not eps_bar_step: compute_displacement
-        # adds the macroscopic part as eps_bar_ij x_j, and under mixed BC
-        # eps_bar_step is zero on the stress-controlled directions, which
-        # would drop the lateral contraction from the displacement field.
-        # Identical to eps_bar_step under pure strain BC.
-        if writer is not None and not (step == 0 and write_fields == "increments"):
-            with get_monitor().stage("write"):
-                eps_grid   = field_to_grid(eps_step, n)
-                sigma_grid = field_to_grid(sigma_step, n)
-                u_grid = compute_displacement(eps_step, jnp.asarray(eps_bar_out), n, L)
-                fields = {
-                    "phase":        phase_np.reshape(n).astype(np.float64),
-                    "displacement": u_grid.astype(np.float64),
-                    "strain":       to_voigt(eps_grid).astype(np.float64),
-                    "stress":       to_voigt(sigma_grid).astype(np.float64),
-                    "von_mises":    von_mises(sigma_grid).astype(np.float64),
-                    "strain_p":     np.array(alpha_step).reshape(n).astype(np.float64),
-                }
-                if write_eps_p:
-                    # mandel=False, the same Voigt convention "strain" above uses,
-                    # so eps_p and eps components are directly comparable (and the
-                    # trace, the plastic volume change, is just the first three).
-                    fields["eps_p"] = to_voigt(field_to_grid(sol.eps_p, n)).astype(np.float64)
-                # time = step index, not gamma -- see module docstring
-                writer.write_increment(step, fields, time=float(step))
+    def write(r: IncrementResult) -> None:
+        # time = step index, not gamma -- see module docstring
+        if r.step == 0 and write_fields == "increments":
+            return
+        sol = cast(InelasticIncrement, r.solution)
+        with get_monitor().stage("write"):
+            fields = {**static, **sol.fields(n, L)}
+            if write_eps_p:
+                # mandel=False, the same Voigt convention as "strain", so eps_p and
+                # eps components compare directly (trace = plastic volume change).
+                fields["eps_p"] = to_voigt(field_to_grid(sol.eps_p, n)).astype(np.float64)
+            assert writer is not None
+            writer.write_increment(r.step, fields, time=float(r.step))
 
+    stats = StatsTable(extra=lambda r: {
+        "gamma": r.t, "tau_avg": float(jnp.mean(r.solution.sigma[i_comp, j_comp])),
+    })
+    static = {"phase": phase_np.reshape(n).astype(np.float64)}
     writer_cm = (IncrementalWriter(stem, grid_shape=n, grid_length=L)
                  if write_fields != "none" else nullcontext(None))
     with writer_cm as writer:
         # A non-converged point ends the path early; the files written up to
-        # then stay valid (see run_case's docstring).
-        # first_step=0: path entry 0 is the virgin state, step 0 in the output
-        # (stats, XDMF time).
-        results = solve_path(solve_fn, case.gammas, on_increment=on_increment, first_step=0)
+        # then stay valid (see run_case's docstring). first_step=0: path
+        # entry 0 is the virgin state, step 0 in the output.
+        observers = [report, stats] + ([write] if writer is not None else [])
+        results = solve_path(solve_fn, case.gammas, observers, first_step=0)
     last = results[-1]
-    ok = bool(cast(InelasticSolution, last.solution).converged)
+    ok = bool(last.solution.converged)
     failed_at = None if ok else last.step
     if not ok:
         print(f"  !! Newton did not converge at step {last.step}, gamma={last.t:.4f} "
@@ -325,19 +291,18 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
         f.attrs["n_plastic_voxels"] = n_plastic
         f.attrs["max_alpha"]      = float(jnp.max(alpha_final))
 
-    stats = np.array(stats_rows, dtype=_STATS_DTYPE)
-    stats_path = f"{stem}_stats.npy"
-    np.save(stats_path, stats)
+    stats_path = stats.write(f"{stem}_stats.npy")
+    table = stats.array()
 
     print(f"  plastic voxels: {n_plastic}/{Nv}   max accumulated plastic strain: "
           f"{float(jnp.max(alpha_final)):.4e}")
-    print(f"  Written → {stem}.h5 / .xdmf   ({len(stats_rows)} increments)")
-    print(f"  Written → {stats_path}  (structured array: {_STATS_DTYPE.names})")
+    print(f"  Written → {stem}.h5 / .xdmf   ({len(table)} increments)")
+    print(f"  Written → {stats_path}  (structured array: {table.dtype.names})")
 
     return {
         "name": case.name, "label": case.label, "ok": ok, "failed_at": failed_at,
-        "n_steps": len(stats_rows), "wall": time.perf_counter() - t_case,
-        "tau_peak": float(np.max(np.abs(stats["tau_avg"]))) if len(stats_rows) else 0.0,
+        "n_steps": len(table), "wall": time.perf_counter() - t_case,
+        "tau_peak": float(np.max(np.abs(table["tau_avg"]))) if len(table) else 0.0,
         "n_plastic": n_plastic, "stem": stem,
     }
 

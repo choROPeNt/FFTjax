@@ -73,7 +73,7 @@ def test_cg_solve_pmap_matches_single_device_cg_solve():
     N = A.shape[0]
 
     x_expected, converged_expected = cg_solve(lambda v: A @ v, b, jnp.zeros(N), TOLER, MAXITER)
-    assert bool(converged_expected)
+    assert bool(converged_expected.converged)
 
     # Row-block sharding: device d owns rows [d*N_LOCAL : (d+1)*N_LOCAL] of
     # A and b. A_op needs the FULL current iterate (v) on every device to
@@ -100,10 +100,12 @@ def test_cg_solve_pmap_matches_single_device_cg_solve():
         x0 = jnp.zeros((N_LOCAL,))
         return cg_solve_pmap(A_op, b_local, x0, TOLER, MAXITER, axis_name="i")
 
-    x_sharded, converged_sharded = jax.pmap(solve_local, axis_name="i")(A_blocks, b_blocks)
+    x_sharded, status_sharded = jax.pmap(solve_local, axis_name="i")(A_blocks, b_blocks)
     x_got = np.asarray(x_sharded).reshape(N)
 
-    assert bool(np.all(np.asarray(converged_sharded)))
+    assert bool(np.all(np.asarray(status_sharded.converged)))
+    assert np.all(np.asarray(status_sharded.iterations) == int(converged_expected.iterations)), \
+        "every device must report the single-device iteration count"
     np.testing.assert_allclose(x_got, np.asarray(x_expected), atol=1e-6, rtol=1e-6)
 
 

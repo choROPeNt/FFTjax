@@ -20,12 +20,12 @@ from operators.fft_distributed import (
     AXIS, choose_device_count, pfft3d_flat, pifft3d_flat, shard_x_slabs, x_slab_shard_map, x_slab_spec,
 )
 from operators.green import nyquist_safe_xi
-from solvers.elliptic.vector.base import ElasticitySolver
+from solvers.elliptic.base import EllipticSolver
 from solvers.elliptic.vector.mixed_bc import (
     _ZERO_CONTROL, _active_pairs, sv2sm as _sv2sm, sm2sv as _sm2sv,
 )
 from solvers.krylov.cg import cg_solve, cg_solve_pmap
-from solvers.solution import ElasticitySolution
+from solvers.types import EllipticSolution, SolveStatus
 
 
 def solve_displacement_based(
@@ -39,7 +39,7 @@ def solve_displacement_based(
     maxiter:     int = 1000,
     C0:          jnp.ndarray | None = None,
     n_devices: int | None = None,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
     Displacement-based solve; shards the whole CG across devices when more than one is available.
 
@@ -61,7 +61,7 @@ def solve_displacement_based(
     -------
     eps, sigma, delta : (3, 3, Nv) strain, stress, strain correction
     eps_bar_out       : (3, 3) macroscopic strain, stress-controlled entries solved
-    converged         : bool
+    status            : SolveStatus of the CG solve
     """
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
@@ -151,7 +151,7 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
         return pack(M_du(du), z_sv)
 
     x0 = jnp.zeros_like(bb)
-    x_flat, converged = cg_solve(A_op, bb, x0, toler_lin, maxiter, M=M)
+    x_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter, M=M)
 
     du_sol, sv_sol = unpack(x_flat)
     deps_bar_free  = sv2sm(sv_sol)
@@ -161,7 +161,7 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
     sigma = jnp.einsum("ijklm,klm->ijm", C_field, eps)
     eps_bar_out = eps_bar * (1.0 - control_arr) + deps_bar_free
 
-    return eps, sigma, delta, eps_bar_out, converged
+    return eps, sigma, delta, eps_bar_out, status
 
 
 @partial(jit, static_argnames=("n", "control", "maxiter", "n_devices"))
@@ -244,7 +244,7 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
             return pack(z_du, z_sv)
 
         x0 = jnp.zeros_like(bb)
-        x_flat, converged = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter, axis_name=AXIS, M=M)
+        x_flat, status = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter, axis_name=AXIS, M=M)
 
         du_sol, sv_sol = unpack(x_flat)
         deps_bar_free = sv2sm(lax.psum(sv_sol, AXIS))
@@ -252,7 +252,7 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
         eps   = eps0 + delta
         sigma = jnp.einsum("ijklm,klm->ijm", C_local, eps)
         eps_bar_out = eps_bar * (1.0 - control_arr) + deps_bar_free
-        return eps, sigma, delta, eps_bar_out, converged
+        return eps, sigma, delta, eps_bar_out, status
 
     return x_slab_shard_map(
         solve_local, n_devices,
@@ -261,8 +261,8 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
     )(C_field, xi_safe, C0_ref)
 
 
-class DisplacementBasedSolver(ElasticitySolver):
-    """ElasticitySolver for ``solve_displacement_based``; mixed BC via ``control``."""
+class DisplacementBasedSolver(EllipticSolver):
+    """EllipticSolver for ``solve_displacement_based``; mixed BC via ``control``."""
 
     def __init__(
         self,
@@ -284,14 +284,14 @@ class DisplacementBasedSolver(ElasticitySolver):
 
     def solve(
         self,
-        C_field:     jnp.ndarray,
-        eps_bar:     jnp.ndarray,
-        stress_goal: jnp.ndarray | None = None,
-    ) -> ElasticitySolution:
-        sg = jnp.zeros((3, 3)) if stress_goal is None else stress_goal
-        eps, sigma, delta, eps_bar_out, converged = solve_displacement_based(
-            self.n, C_field, self.xi_flat, eps_bar, self.control, sg,
+        K_field:   jnp.ndarray,
+        grad_bar:  jnp.ndarray,
+        flux_goal: jnp.ndarray | None = None,
+    ) -> EllipticSolution:
+        sg = jnp.zeros((3, 3)) if flux_goal is None else flux_goal
+        eps, sigma, delta, eps_bar_out, status = solve_displacement_based(
+            self.n, K_field, self.xi_flat, grad_bar, self.control, sg,
             toler_lin=self.toler_lin, maxiter=self.maxiter, C0=self.C0,
             n_devices=self.n_devices,
         )
-        return ElasticitySolution(eps, sigma, delta, converged, eps_bar=eps_bar_out)
+        return EllipticSolution(eps, sigma, delta, eps_bar_out, status)

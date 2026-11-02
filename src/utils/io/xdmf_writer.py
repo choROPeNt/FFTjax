@@ -46,7 +46,14 @@ class IncrementalWriter:
     grid_shape  : voxels per dimension, 2-D or 3-D
     grid_length : domain size per dimension (spacing = length / shape)
     origin      : grid origin, default zeros
+    static_fields : {name: array} added to every ``on_increment`` write
+                    (phase, orientation, ...)
+
+    As a problems.incremental observer it writes each increment's
+    ``solution.fields(grid_shape, grid_length)`` at ``time=result.t``.
     """
+
+    observer_stage = "write"
 
     def __init__(
         self,
@@ -54,6 +61,7 @@ class IncrementalWriter:
         grid_shape: tuple[int, ...],
         grid_length: tuple[float, ...],
         origin: tuple[float, ...] | None = None,
+        static_fields: dict[str, np.ndarray | jax.Array] | None = None,
     ):
         if len(grid_shape) not in (2, 3):
             raise ValueError("grid_shape must be 2-D or 3-D")
@@ -65,6 +73,7 @@ class IncrementalWriter:
         self.grid_length = grid_length
         self.grid_spacing = tuple(Li / ni for Li, ni in zip(grid_length, grid_shape))
         self.origin = origin if origin is not None else tuple(0.0 for _ in grid_shape)
+        self.static_fields = dict(static_fields or {})
 
         os.makedirs(os.path.dirname(base_path) or ".", exist_ok=True)
 
@@ -115,6 +124,11 @@ class IncrementalWriter:
         time_val = float(increment) if time is None else float(time)
         self._increments.append((increment, written, time_val))
         self._write_xdmf()
+
+    def on_increment(self, result) -> None:
+        """Observer hook: ``static_fields`` plus the solution's ``fields()``."""
+        fields = result.solution.fields(self.grid_shape, self.grid_length)
+        self.write_increment(result.step, {**self.static_fields, **fields}, time=result.t)
 
     def close(self) -> None:
         """Flush and close the HDF5 file. XDMF is already up to date."""

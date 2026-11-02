@@ -1,40 +1,15 @@
 """
-Wiring layer AND staggered driver for the fracture problem: mechanics +
-AT2 phase-field damage on a phase-labelled periodic voxel grid, for one
-prescribed macroscopic strain (one time increment).
+Fracture problem: mechanics plus AT2 phase-field damage, solved by a
+staggered loop for one prescribed macroscopic strain (one increment).
 
-The staggered fixed-point loop lives here rather than in solvers/ -- it's
-not itself a reusable numerical algorithm the way solvers.krylov.cg.cg_solve
-or solve_lippmann_schwinger are; it's specific composition of *this*
-problem's physics choices (AT2 degradation, Amor split, hybrid
-irreversibility). Keeping it here keeps solvers/ to its usual habit
-(operate on prepared C_field/elastic_op/xi_flat arrays, no materialmodels
-imports, no knowledge of "which degradation law" or "which energy split")
-and keeps materialmodels/ imports confined to the one layer that's already
-allowed to know about them.
-
-Scope of this first pass, matching what's actually built on the
-materialmodels/ and solvers/ stacks so far:
-- Amor driving-force split, AT2 degradation, hybrid irreversibility --
-  the two single-notch-plate benchmarks' scheme (Schneider & Kaestner 2025,
-  doi:10.1111/ffe.14553). Gc may be homogeneous (a scalar, or a uniform
-  per-material gather) or heterogeneous (a genuinely varying per-voxel
-  field) -- solve_fracture dispatches to solvers.elliptic.scalar's
-  solve_damage_helmholtz_cg, which takes either;
-  see that module's docstring for why these solve different equations, not
-  the same one at different generality.
-- Damage/history (d, H) are carried across increments by the *caller*
-  (this function takes d_init/H_init and returns d/H, it doesn't own the
-  time-stepping loop) -- same division of responsibility as solve_mechanics
-  not owning load-stepping either.
-- ``control`` (mixed macroscopic strain/stress BC) only has meaning for
-  formulation="displacement", mirroring problems/mechanics.py -- see that
-  module's docstring for why lippmann_schwinger can't do it.
+Amor split, AT2 degradation and hybrid irreversibility (Schneider & Kaestner
+2025). The caller carries (d, H) across increments; solve_fracture_incremental
+does so over problems.incremental.
 """
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
-from typing import Callable, Tuple, cast
+from typing import Any, NamedTuple, Sequence, Tuple, cast
 
 import jax.numpy as jnp
 import numpy as np
@@ -42,18 +17,88 @@ import numpy as np
 from materialmodels.assembly import assemble_pff_local_update
 from materialmodels.phasefield.degradation import Gc_field, k_res_field
 from materialmodels.phasefield.driving_force import lame_field, strain_energy_amor_split, update_history_hybrid
-from operators.galerkin import build_galerkin_projector
-from operators.green import build_freq_grid, build_reference_green_operator
-from post.fields import compute_displacement, field_to_grid, to_voigt, von_mises
-from problems.incremental import IncrementResult, solve_automatic, solve_fixed, solve_path
+from operators.green import build_freq_grid
+from post.fields import homogenize, macroscopic_response, mechanical_fields
+from problems.incremental import IncrementResult, Observer, solve_stepping
+from problems.mechanics import build_elastic_solver
+from solvers.elliptic.base import EllipticSolver
 from solvers.elliptic.scalar import solve_damage_helmholtz_cg
-from solvers.elliptic.vector.displacement_based import solve_displacement_based
-from solvers.elliptic.vector.fourier_galerkin import solve_fourier_galerkin
-from solvers.elliptic.vector.lippmann_schwinger import solve_lippmann_schwinger, solve_lippmann_schwinger_mixed_bc
 from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL
-from solvers.solution import FractureSolution
-from utils.io.xdmf_writer import IncrementalWriter
-from utils.monitor import Monitor, get_monitor
+from solvers.types import EllipticSolution, SolveStatus
+from utils.monitor import Monitor, format_status, get_monitor
+
+
+class FractureIncrement(NamedTuple):
+    """
+    One staggered mechanics/phase-field increment.
+
+    Attributes
+    ----------
+    mechanics : EllipticSolution of the last mechanical solve; its status
+                sums the CG iterations of every sweep
+    d, H      : (Nv,) damage and history variable
+    psi_pos   : (Nv,) tensile driving force (Amor split)
+    damage    : SolveStatus of the damage CG, iterations summed over sweeps
+    staggered : SolveStatus of the staggered loop (sweeps, err_abs); Python
+                values from solve_fracture, JAX arrays from solve_fracture_fixed
+    err_rel   : err_abs / max|d_new| of the last sweep
+    """
+
+    mechanics: EllipticSolution
+    d:         jnp.ndarray
+    H:         jnp.ndarray
+    psi_pos:   jnp.ndarray
+    damage:    SolveStatus
+    staggered: SolveStatus
+    err_rel:   float | jnp.ndarray
+
+    @property
+    def eps(self) -> jnp.ndarray:
+        """(3, 3, Nv) degraded strain."""
+        return self.mechanics.grad
+
+    @property
+    def sigma(self) -> jnp.ndarray:
+        """(3, 3, Nv) degraded stress."""
+        return self.mechanics.flux
+
+    @property
+    def delta(self) -> jnp.ndarray:
+        """(3, 3, Nv) last strain correction."""
+        return self.mechanics.delta
+
+    @property
+    def eps_bar(self) -> jnp.ndarray:
+        """(3, 3) macroscopic strain, stress-controlled entries solved."""
+        return self.mechanics.grad_bar
+
+    @property
+    def converged(self) -> bool | jnp.ndarray:
+        """Staggered-loop convergence."""
+        return self.staggered.converged
+
+    def statuses(self) -> dict[str, SolveStatus]:
+        return {"staggered": self.staggered, "mech": self.mechanics.status, "damage": self.damage}
+
+    def macroscopic(self) -> dict[str, Any]:
+        """Homogenized response plus ``damage_mean``/``damage_max``."""
+        return macroscopic_response(*homogenize(self.eps, self.sigma), scalars={"damage": self.d})
+
+    def fields(self, n: Tuple[int, ...], L: Tuple[float, ...]) -> dict[str, np.ndarray]:
+        """Mechanical fields plus "damage" and "strain_energy_pos"."""
+        fields = mechanical_fields(self.eps, self.sigma, self.eps_bar, n, L)
+        fields["damage"] = np.asarray(self.d).reshape(n).astype(np.float64)
+        fields["strain_energy_pos"] = np.asarray(self.psi_pos).reshape(n).astype(np.float64)
+        return fields
+
+
+def _setup(n, L, phase, materials, formulation, scheme, control, toler_lin, maxiter_cg, k_res):
+    """Solver and per-voxel material arrays shared by both fracture entry points."""
+    solver = build_elastic_solver(formulation, n, L, materials, scheme, control, toler_lin, maxiter_cg)
+    pff_local_update = assemble_pff_local_update(materials, phase)
+    lam_vox, mu_vox = lame_field(materials, phase)
+    k_res_arr = k_res_field(materials, phase) if k_res is None else k_res
+    return solver, pff_local_update, lam_vox, mu_vox, build_freq_grid(n, L), k_res_arr
 
 
 def solve_fracture(
@@ -81,99 +126,44 @@ def solve_fracture(
     toler_st_abs: float = 1e-2,
     toler_st_rel: float = 1e-3,
     maxiter_st:   int = 200,
-) -> FractureSolution:
+) -> FractureIncrement:
     """
-    Solve one staggered mechanics<->phase-field increment under a
-    prescribed macroscopic strain (and, for formulation="displacement",
-    optionally mixed strain/stress control).
+    One staggered mechanics/phase-field increment.
 
-    Per staggered iteration
-    ------------------------
-        1. Degraded tangent:   C_eff = pff_local_update(eps_prev, d) -- per-
-                                material stress/tangent (materialmodels.
-                                assembly.assemble_pff_local_update), evaluated
-                                at the PREVIOUS iteration's eps (frozen-
-                                tangent scheme -- see _staggered_loop's
-                                docstring for why)
-        2. Mechanical solve:   (eps, sigma) = solve_lippmann_schwinger(C_eff, ...),
-                                solve_fourier_galerkin(C_eff, ...), or
-                                solve_displacement_based(C_eff, ...)
-        3. Driving force:      psi+ from the undegraded Amor split
-        4. History update:     hybrid irreversibility (Steinke & Kaliske 2019)
-        5. Damage solve:       d = solve_damage_helmholtz_cg(H, ...)
-        6. Converged?          max|d_new - d_old| < toler_st_abs (or relative)
+    Per iteration: degraded tangent at the previous strain, mechanical solve,
+    driving force psi+ (Amor), history update (hybrid), damage solve, then
+    stop when max|d_new - d_old| < toler_st_abs (or relative).
 
     Parameters
     ----------
-    n, L        : grid shape and physical domain size
-    phase       : (Nv,) int      phase index per voxel (0-based)
-    materials   : list           each implements .elastic_stiffness_tensor(), .lam, .mu
-                  (see materialmodels.elastic.isotropic.LinearElasticIsotropic)
-    eps_bar     : (3, 3)         prescribed macroscopic strain for this increment;
-                  entries where ``control == 1`` are ignored (solved for instead)
+    n, L        : grid shape and domain size
+    phase       : (Nv,) int phase index
+    materials   : material per phase
+    eps_bar     : (3, 3) macroscopic strain; stress-controlled entries ignored
     l0          : phase-field length scale
-    Gc          : critical energy release rate. None gathers each material's
-                  own .Gc per-phase (see materialmodels.phasefield.
-                  degradation.Gc_field -- raises if any present material's
-                  .Gc is unset). Pass a scalar to use one value for every
-                  phase, or an explicit (Nv,) array for a field not tied to
-                  materials (e.g. a smoothly-varying one). A uniform Gc
-                  (scalar, or an array/gather that happens to be uniform)
-                  is passed on as a scalar -- the cheaper exact-Laplacian
-                  damage solve; a genuinely varying one uses the divergence
-                  form (see solve_damage_helmholtz_cg).
-    d_init      : (Nv,)          damage carried in from the previous increment
-    H_init      : (Nv,)          history variable carried in from the previous increment
-    formulation : "lippmann_schwinger" (reference-medium; mixed BC via an
-                  outer iterative correction, Michel et al 1999, see
-                  solvers.elliptic.vector.lippmann_schwinger.
-                  solve_lippmann_schwinger_mixed_bc and notes/controll.md),
-                  "displacement" (true heterogeneous tangent, supports mixed
-                  BC via a bordered CG system), or "fourier_galerkin"
-                  (Vondrejc et al 2014 -- no reference medium, supports mixed
-                  BC via the DC-bin identity scheme, Lucarini & Segurado
-                  2019a; see operators.galerkin.GalerkinProjector and
-                  solvers.elliptic.vector.mixed_bc)
-    scheme      : "standard" (GreenOperatorBasic / GalerkinProjector, standard) or
-                  "rotated" (GreenOperatorWillot / GalerkinProjector, rotated)
-                  -- used by formulation="lippmann_schwinger" and "fourier_galerkin"
-    control     : (3, 3) 0/1 mask, 1 = stress-controlled, 0 = strain-controlled.
-                  None (default) = pure strain BC (all zero). Supported by
-                  all three formulations.
-    stress_goal : (3, 3) macroscopic target stress, used only on
-                  ``control``-marked entries
-    toler_lin, maxiter_cg     : mechanical CG tolerance / iteration cap
-    toler_helm, maxiter_helm  : damage CG tolerance / iteration cap
-    eta, dt                  : viscous regularisation of the damage equation
-    d_thres                  : hybrid irreversibility threshold
-    k_res                    : AT2 residual stiffness. None (default) gathers
-                                each material's own .k_res per-phase (see
-                                materialmodels.phasefield.degradation.k_res_field
-                                -- e.g. LinearElasticIsotropic(..., k_res=1.0)
-                                for a damage-immune phase). Pass a scalar or an
-                                explicit (Nv,) array to override the per-phase
-                                gather entirely (e.g. a smoothly-varying field).
-    toler_st_abs, toler_st_rel, maxiter_st : staggered fixed-point convergence
+    Gc          : None gathers each material's Gc; a scalar or (Nv,) overrides.
+                  A uniform Gc is passed on as a scalar (exact-Laplacian solve)
+    d_init, H_init : (Nv,) damage and history from the previous increment
+    formulation : "lippmann_schwinger", "displacement" or "fourier_galerkin"
+                  (see solve_mechanics)
+    scheme      : "standard" or "rotated"
+    control     : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
+    stress_goal : (3, 3) target stress, stress-controlled entries only
+    toler_lin, maxiter_cg    : mechanical CG tolerance and cap
+    toler_helm, maxiter_helm : damage CG tolerance and cap
+    eta, dt     : viscous regularization of the damage equation
+    d_thres     : hybrid irreversibility threshold
+    k_res       : residual stiffness; None gathers each material's k_res
+    toler_st_abs, toler_st_rel, maxiter_st : staggered convergence
 
     Returns
     -------
-    FractureSolution(eps, sigma, delta, d, H, psi_pos, converged_mech,
-    converged_helm, converged_staggered, iter_staggered, err_abs, err_rel,
-    eps_bar)
+    FractureIncrement
     """
-    if formulation not in ("lippmann_schwinger", "displacement", "fourier_galerkin"):
-        raise ValueError(
-            f"unknown formulation {formulation!r}, expected 'lippmann_schwinger', "
-            f"'displacement', or 'fourier_galerkin'"
-        )
-
     control = control if control is not None else _ZERO_CONTROL
     stress_goal_arr = jnp.zeros((3, 3)) if stress_goal is None else stress_goal
-
-    pff_local_update = assemble_pff_local_update(materials, phase)
-    lam_vox, mu_vox = lame_field(materials, phase)
-    xi_flat = build_freq_grid(n, L)
-    k_res_arr = k_res_field(materials, phase) if k_res is None else k_res
+    solver, pff_local_update, lam_vox, mu_vox, xi_flat, k_res_arr = _setup(
+        n, L, phase, materials, formulation, scheme, control, toler_lin, maxiter_cg, k_res)
 
     if Gc is None:
         Gc = Gc_field(materials, phase)
@@ -183,110 +173,62 @@ def solve_fracture(
         if Gc_min == Gc_max:
             Gc = Gc_min
 
-    if formulation == "lippmann_schwinger":
-        elastic_op = build_reference_green_operator(n, L, materials, scheme=scheme)
-    elif formulation == "fourier_galerkin":
-        elastic_op = build_galerkin_projector(n, L, scheme=scheme)
-    else:
-        elastic_op = None
-
     return _staggered_loop(
-        n=n, l0=l0, formulation=formulation, control=control, stress_goal_arr=stress_goal_arr,
-        pff_local_update=pff_local_update, lam_vox=lam_vox, mu_vox=mu_vox, xi_flat=xi_flat, k_res_arr=k_res_arr,
-        Gc=Gc, elastic_op=elastic_op,
-        eps_bar=eps_bar, d_init=d_init, H_init=H_init,
-        toler_lin=toler_lin, maxiter_cg=maxiter_cg,
-        toler_helm=toler_helm, maxiter_helm=maxiter_helm,
-        eta=eta, dt=dt, d_thres=d_thres,
+        n=n, l0=l0, solver=solver, stress_goal_arr=stress_goal_arr,
+        pff_local_update=pff_local_update, lam_vox=lam_vox, mu_vox=mu_vox, xi_flat=xi_flat,
+        k_res_arr=k_res_arr, Gc=Gc, eps_bar=eps_bar, d_init=d_init, H_init=H_init,
+        toler_helm=toler_helm, maxiter_helm=maxiter_helm, eta=eta, dt=dt, d_thres=d_thres,
         toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
         early_exit=True,
     )
 
 
 def _staggered_loop(
-    n, l0, formulation, control, stress_goal_arr,
-    pff_local_update, lam_vox, mu_vox, xi_flat, k_res_arr, Gc, elastic_op,
+    n, l0, solver: EllipticSolver, stress_goal_arr,
+    pff_local_update, lam_vox, mu_vox, xi_flat, k_res_arr, Gc,
     eps_bar, d_init, H_init,
-    toler_lin, maxiter_cg, toler_helm, maxiter_helm, eta, dt, d_thres,
+    toler_helm, maxiter_helm, eta, dt, d_thres,
     toler_st_abs, toler_st_rel, maxiter_st, early_exit: bool,
-) -> FractureSolution:
+) -> FractureIncrement:
     """
-    The mechanics<->damage staggered fixed-point loop shared by solve_fracture
-    (early_exit=True: Python-level break on convergence, err_abs/err_rel/
-    converged_staggered as concrete Python float/bool -- exactly
-    solve_fracture's original inline behaviour, moved here unchanged) and
-    solve_fracture_fixed (early_exit=False: always runs exactly maxiter_st
-    iterations, err_abs/err_rel/converged_staggered kept as JAX arrays
-    throughout -- no float()/bool() concretization, no data-dependent Python
-    control flow, so this path is safe under jax.vmap/jax.jit).
+    Staggered loop shared by solve_fracture (``early_exit=True``: Python break,
+    float results) and solve_fracture_fixed (always ``maxiter_st`` iterations,
+    array results, vmap/jit-safe).
 
-    Frozen-tangent mechanical sub-solve: ``pff_local_update``
-    (materialmodels.assembly.assemble_pff_local_update) is evaluated at
-    ``eps_prev`` -- the PREVIOUS staggered iteration's converged strain,
-    seeded from eps_bar before the first iteration -- rather than the
-    current, still-unknown ``eps``. A PhaseFieldIsotropic material's stress
-    is nonlinear in eps even at fixed d (the Amor split), so a fully
-    consistent tangent would need eps itself, which only the mechanical
-    solve about to run produces; freezing it at the previous iterate keeps
-    this loop's linear CG solvers (solve_lippmann_schwinger/
-    solve_fourier_galerkin/solve_displacement_based) usable unchanged instead
-    of a nonlinear
-    Newton-CG mechanical sub-solve, exactly mirroring how ``d`` is already
-    frozen within one mechanical solve and only updated once per staggered
-    iteration. ``eps_prev`` is refreshed every iteration, so the loop still
-    converges to the fully self-consistent solution at staggered
-    convergence (eps_prev == eps there). Materials without ``psi_split``
-    (plain LinearElasticIsotropic) ignore eps_prev entirely in
-    ``pff_local_update``'s fallback branch, so this changes nothing for an
-    all-elastic ``materials`` list.
+    The tangent is frozen at the previous iteration's strain: the Amor split
+    makes stress nonlinear in eps even at fixed d, and freezing it keeps the
+    linear CG solvers usable. It converges to the consistent solution because
+    eps_prev equals eps at staggered convergence.
     """
     d_st = d_init
     H_st = H_init
-    eps_bar_cur = None
     Nv = lam_vox.shape[0]
     eps_prev = jnp.ones((3, 3, Nv)) * eps_bar[:, :, None]
-    control_nonzero = any(any(row) for row in control)
 
     # One monitored stage per staggered sweep (shown at log level "sweep").
     # Eager path only: with early_exit=False this loop may be running under a
     # jit/vmap trace, where a wall clock and float() of the error mean nothing.
     mon = get_monitor() if early_exit else Monitor(level=None)
+    mech_iterations = damage_iterations = 0
     for iter_st in range(1, maxiter_st + 1):
         with mon.stage("sweep", iter_st) as sw:
             d_prev_st = d_st
 
             _, C_eff = pff_local_update(eps_prev, d_st)
 
-            if formulation == "lippmann_schwinger":
-                if control_nonzero:
-                    eps, sigma, delta, eps_bar_cur, converged_mech, _n_iter_outer = solve_lippmann_schwinger_mixed_bc(
-                        n, C_eff, elastic_op, control, eps_bar, stress_goal_arr,
-                        toler_lin=toler_lin, maxiter=maxiter_cg,
-                    )
-                else:
-                    eps, sigma, delta, converged_mech = solve_lippmann_schwinger(
-                        n, C_eff, elastic_op, eps_bar,
-                        toler_lin=toler_lin, maxiter=maxiter_cg,
-                    )
-            elif formulation == "fourier_galerkin":
-                eps, sigma, delta, eps_bar_cur, converged_mech = solve_fourier_galerkin(
-                    n, C_eff, elastic_op, eps_bar, control, stress_goal_arr,
-                    toler_lin=toler_lin, maxiter=maxiter_cg,
-                )
-            else:  # "displacement"
-                eps, sigma, delta, eps_bar_cur, converged_mech = solve_displacement_based(
-                    n, C_eff, xi_flat, eps_bar, control, stress_goal_arr,
-                    toler_lin=toler_lin, maxiter=maxiter_cg,
-                )
+            mech = solver.solve(C_eff, eps_bar, stress_goal_arr)
+            mech_iterations = mech_iterations + mech.status.iterations
+            eps = mech.grad
             eps_prev = eps
 
             psi_pos, _ = strain_energy_amor_split(eps, lam_vox, mu_vox)
             H_st = update_history_hybrid(H_st, psi_pos, d_prev_st, d_thres=d_thres)
 
-            d_st, converged_helm = solve_damage_helmholtz_cg(
+            d_st, damage = solve_damage_helmholtz_cg(
                 H_st, xi_flat, n, l0, Gc, d_prev_st,
                 toler_cg=toler_helm, maxiter=maxiter_helm, eta=eta, dt=dt, k=k_res_arr,
             )
+            damage_iterations = damage_iterations + damage.iterations
 
             diff = jnp.max(jnp.abs(d_st - d_prev_st))
             if early_exit:
@@ -297,7 +239,7 @@ def _staggered_loop(
                 staggered_converged = err_abs < toler_st_abs or err_rel < toler_st_rel
                 if mon.enabled("sweep"):
                     sw.note(f"err_abs={err_abs:.3e}  d_max={float(jnp.max(d_st)):.4f}  "
-                            f"mech={bool(converged_mech)}  helm={bool(converged_helm)}")
+                            f"{format_status('mech', mech.status)}  {format_status('damage', damage)}")
                 if staggered_converged:
                     break
             else:
@@ -309,12 +251,12 @@ def _staggered_loop(
                 err_rel = diff / (jnp.max(jnp.abs(d_st)) + 1e-30)
                 staggered_converged = jnp.logical_or(err_abs < toler_st_abs, err_rel < toler_st_rel)
 
-    return FractureSolution(
-        eps=eps, sigma=sigma, delta=delta, d=d_st, H=H_st, psi_pos=psi_pos,
-        converged_mech=converged_mech, converged_helm=converged_helm,
-        converged_staggered=staggered_converged,
-        iter_staggered=iter_st, err_abs=err_abs, err_rel=err_rel,
-        eps_bar=eps_bar_cur,
+    return FractureIncrement(
+        mechanics=mech._replace(status=mech.status._replace(iterations=mech_iterations)),
+        d=d_st, H=H_st, psi_pos=psi_pos,
+        damage=damage._replace(iterations=damage_iterations),
+        staggered=SolveStatus(staggered_converged, iter_st, err_abs),
+        err_rel=err_rel,
     )
 
 
@@ -343,37 +285,16 @@ def solve_fracture_fixed(
     toler_st_abs: float = 1e-2,
     toler_st_rel: float = 1e-3,
     maxiter_st:   int = 200,
-) -> FractureSolution:
+) -> FractureIncrement:
     """
-    vmap/jit-safe counterpart to solve_fracture: identical physics and
-    parameters, but the staggered loop always runs exactly maxiter_st
-    iterations -- no early break on convergence -- so every batch lane
-    under jax.vmap takes the same, data-independent control flow (no
-    per-lane Python bool()/float() concretization either). Trades some
-    wasted staggered iterations (every increment always runs to
-    maxiter_st) for actually being traceable/batchable.
-
-    Convergence is NOT enforced or checked here -- inspect the returned
-    FractureSolution's .converged_staggered/.converged_mech/.converged_helm
-    yourself (per batch lane, after leaving vmap) instead of relying on a
-    driver to raise for you.
-
-    See solve_fracture's docstring for every parameter's meaning; unlike it,
-    there's no early-exit path, so there's nothing else different here.
+    vmap/jit-safe solve_fracture: always ``maxiter_st`` staggered iterations,
+    no early exit and no convergence check. Inspect ``.staggered.converged`` per
+    batch lane yourself. Parameters as solve_fracture.
     """
-    if formulation not in ("lippmann_schwinger", "displacement", "fourier_galerkin"):
-        raise ValueError(
-            f"unknown formulation {formulation!r}, expected 'lippmann_schwinger', "
-            f"'displacement', or 'fourier_galerkin'"
-        )
-
     control = control if control is not None else _ZERO_CONTROL
     stress_goal_arr = jnp.zeros((3, 3)) if stress_goal is None else stress_goal
-
-    pff_local_update = assemble_pff_local_update(materials, phase)
-    lam_vox, mu_vox = lame_field(materials, phase)
-    xi_flat = build_freq_grid(n, L)
-    k_res_arr = k_res_field(materials, phase) if k_res is None else k_res
+    solver, pff_local_update, lam_vox, mu_vox, xi_flat, k_res_arr = _setup(
+        n, L, phase, materials, formulation, scheme, control, toler_lin, maxiter_cg, k_res)
 
     # Uniformity comes from the materials, not the phase-derived array (a
     # float() on that breaks under vmap). An explicit array Gc is used as given.
@@ -383,21 +304,11 @@ def solve_fracture_fixed(
         if len(Gc_values) == 1:
             Gc = Gc_values.pop()
 
-    if formulation == "lippmann_schwinger":
-        elastic_op = build_reference_green_operator(n, L, materials, scheme=scheme)
-    elif formulation == "fourier_galerkin":
-        elastic_op = build_galerkin_projector(n, L, scheme=scheme)
-    else:
-        elastic_op = None
-
     return _staggered_loop(
-        n=n, l0=l0, formulation=formulation, control=control, stress_goal_arr=stress_goal_arr,
-        pff_local_update=pff_local_update, lam_vox=lam_vox, mu_vox=mu_vox, xi_flat=xi_flat, k_res_arr=k_res_arr,
-        Gc=Gc, elastic_op=elastic_op,
-        eps_bar=eps_bar, d_init=d_init, H_init=H_init,
-        toler_lin=toler_lin, maxiter_cg=maxiter_cg,
-        toler_helm=toler_helm, maxiter_helm=maxiter_helm,
-        eta=eta, dt=dt, d_thres=d_thres,
+        n=n, l0=l0, solver=solver, stress_goal_arr=stress_goal_arr,
+        pff_local_update=pff_local_update, lam_vox=lam_vox, mu_vox=mu_vox, xi_flat=xi_flat,
+        k_res_arr=k_res_arr, Gc=Gc, eps_bar=eps_bar, d_init=d_init, H_init=H_init,
+        toler_helm=toler_helm, maxiter_helm=maxiter_helm, eta=eta, dt=dt, d_thres=d_thres,
         toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
         early_exit=False,
     )
@@ -428,30 +339,16 @@ def solve_fracture_incremental_fixed(
     toler_st_abs: float = 1e-2,
     toler_st_rel: float = 1e-3,
     maxiter_st:   int = 200,
-) -> list[FractureSolution]:
+) -> list[FractureIncrement]:
     """
-    vmap/jit-safe counterpart to solve_fracture_incremental(stepping="fixed"),
-    built on solve_fracture_fixed instead of solve_fracture -- so both the
-    staggered loop AND the load-stepping loop are free of data-dependent
-    Python control flow (no bool()/float() on a convergence value, no break,
-    no cutback, no raise-on-non-convergence). ``n_steps = round(1/dt_step)``
-    is a static Python int, identical for every batch lane, so the whole
-    thing unrolls to one fixed, uniform computation graph -- this is the
-    function to jax.vmap over multiple RVE realizations (batch ``phase``,
-    keep n/L/materials/eps_bar/... shared via in_axes=None), e.g. to sample
-    several random-seed realizations at the same fibre volume fraction.
+    vmap/jit-safe solve_fracture_incremental(stepping="fixed"), built on
+    solve_fracture_fixed: a static number of steps, no cutbacks, never raises.
+    Use it to vmap over RVE realizations (batch ``phase``).
 
-    Convergence is never checked or enforced -- unlike solve_fixed, this
-    NEVER raises; a non-converged increment just keeps going with whatever
-    (possibly still-transient) d/H it produced. Inspect each returned
-    FractureSolution's .converged_staggered yourself, per batch lane, after
-    leaving vmap.
-
-    Returns list[FractureSolution], one per fixed step -- NOT
-    list[IncrementResult] like solve_fracture_incremental: there's no
-    wall-clock/writer/on_increment bookkeeping here, none of which make
-    sense once this runs inside a jax.vmap batch. See solve_fracture's
-    docstring for every other parameter's meaning.
+    Returns
+    -------
+    list[FractureIncrement], one per step (no IncrementResult bookkeeping);
+    check ``.staggered.converged`` per lane yourself
     """
     if not (0.0 < dt_step <= 1.0):
         raise ValueError(f"dt_step must be in (0, 1], got {dt_step}")
@@ -508,54 +405,28 @@ def solve_fracture_incremental(
     factor_dec:   float = 0.5,
     max_cutbacks: int = 5,
     max_steps:    int = 1000,
-    writer:       IncrementalWriter | None = None,
-    orientation:  jnp.ndarray | None = None,
-    on_increment: Callable[[IncrementResult, float], None] | None = None,
+    observers:    Sequence[Observer] = (),
 ) -> list[IncrementResult]:
     """
-    solve_fracture, load-stepped up to the target eps_bar (Abaqus-*STATIC
-    style) via problems.incremental -- same pattern as
-    problems.mechanics.solve_mechanics, with one addition: the
-    damage/history state (d, H) is path-dependent, so it must be threaded
-    from one accepted increment to the next rather than recomputed per call.
+    solve_fracture, load-stepped via problems.incremental (as solve_mechanics).
 
-    That threading is done via a plain mutable closure over ``_state``,
-    updated *only* inside ``on_increment`` -- which problems.incremental
-    already guarantees fires exactly once per *accepted* increment, never
-    on a rejected cutback attempt (see solve_automatic's docstring). This
-    means solve_fn itself must stay read-only with respect to ``_state``:
-    solve_automatic may call solve_fn several times per increment (one per
-    cutback attempt) before accepting one, all of which must start from the
-    same last-accepted (d, H), not from whatever a previous, rejected,
-    too-large-dt attempt produced.
+    (d, H) and t_prev advance in an internal observer that runs before
+    ``observers``, once per accepted increment: cutback attempts must all
+    start from the last accepted state. The damage viscosity step is the
+    actual increment ``t - t_prev``, not ``dt_step`` (the last fixed step and
+    every automatic step differ from it).
 
-    ``dt_step`` is the load-stepping *target* increment size (problems.
-    incremental's ``dt`` argument to solve_fixed) -- named differently here
-    because solve_fracture's own ``dt`` parameter means something else (the
-    damage equation's viscous-regularisation timestep). This function does
-    not take that ``dt`` directly: it derives the *actual* per-increment
-    value itself, as ``t - t_prev`` (the real gap between this increment's
-    cumulative load fraction and the last *accepted* one), and passes that
-    to solve_fracture. This matters because the real step size isn't always
-    dt_step -- solve_fixed's last step can be shorter, and solve_automatic's
-    varies every increment by construction -- so a fixed viscosity timestep
-    would silently apply the wrong eta/dt strength on any increment whose
-    real size differs from whatever value happened to be passed in.
-    ``t_prev`` is tracked the same read-in-solve_fn/write-in-on_increment
-    way as ``d``/``H``, for the same cutback-safety reason.
-
-    ``stepping``, ``writer``, ``orientation``, ``on_increment`` -- see
-    problems.mechanics.solve_mechanics's docstring; the only difference is
-    the extra "damage" field written per increment here.
-    All other parameters are solve_fracture's own.
+    Parameters as solve_fracture plus the load-stepping arguments and
+    ``observers`` of solve_mechanics; ``dt_step`` is the load increment
+    (``dt`` here means the viscosity step).
 
     Returns
     -------
-    list[IncrementResult] -- .solution is a FractureSolution per increment.
+    list[IncrementResult]; ``.solution`` is a FractureIncrement
     """
     _state = {"d": d_init, "H": H_init, "t_prev": 0.0}
 
-    def solve_fn(t: float) -> FractureSolution:
+    def solve_fn(t: float) -> FractureIncrement:
         dt_actual = t - _state["t_prev"]
         return solve_fracture(
             n, L, phase, materials, t * eps_bar, l0, Gc,
@@ -567,50 +438,14 @@ def solve_fracture_incremental(
             toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
         )
 
-    def _on_increment(result: IncrementResult) -> None:
-        sol = cast(FractureSolution, result.solution)
+    def advance(result: IncrementResult) -> None:
+        sol = cast(FractureIncrement, result.solution)
         _state["d"] = sol.d
         _state["H"] = sol.H
         _state["t_prev"] = result.t
 
-        write_time = 0.0
-        if writer is not None:
-            with get_monitor().stage("write") as st_write:
-                eps_grid   = field_to_grid(sol.eps, n)
-                sigma_grid = field_to_grid(sol.sigma, n)
-                sigma_vm   = von_mises(sigma_grid)
-                eps_bar_u  = sol.eps_bar if sol.eps_bar is not None else result.t * eps_bar
-                u_grid     = compute_displacement(sol.eps, eps_bar_u, n, L)
-                fields = {
-                    "phase":        np.asarray(phase).reshape(n).astype(np.float32),
-                    "strain":       to_voigt(eps_grid).astype(np.float64),
-                    "stress":       to_voigt(sigma_grid).astype(np.float64),
-                    "von_mises":    sigma_vm.astype(np.float64),
-                    "displacement": u_grid.astype(np.float64),
-                    "damage":       np.asarray(sol.d).reshape(n).astype(np.float64),
-                    "strain_energy_pos": np.asarray(sol.psi_pos).reshape(n).astype(np.float64),
-                }
-                if orientation is not None:
-                    fields["orientation"] = np.asarray(orientation).T.reshape(*n, 3).astype(np.float64)
-                writer.write_increment(result.step, fields, time=result.t)
-            write_time = st_write.elapsed
-        if on_increment is not None:
-            on_increment(result, write_time)
-
-    if stepping == "single":
-        return solve_path(solve_fn, [1.0], on_increment=_on_increment)
-    elif stepping == "fixed":
-        if dt_step is None:
-            raise ValueError("stepping='fixed' requires dt_step")
-        return solve_fixed(solve_fn, dt_step, on_increment=_on_increment)
-    elif stepping == "automatic":
-        return solve_automatic(
-            solve_fn, dt_init=dt_init, dt_min=dt_min, dt_max=dt_max,
-            factor_inc=factor_inc, factor_dec=factor_dec,
-            max_cutbacks=max_cutbacks, max_steps=max_steps,
-            on_increment=_on_increment,
-        )
-    else:
-        raise ValueError(
-            f"unknown stepping {stepping!r}, expected 'single', 'fixed', or 'automatic'"
-        )
+    return solve_stepping(
+        solve_fn, stepping, [advance, *observers], dt=dt_step,
+        dt_init=dt_init, dt_min=dt_min, dt_max=dt_max, factor_inc=factor_inc,
+        factor_dec=factor_dec, max_cutbacks=max_cutbacks, max_steps=max_steps,
+    )

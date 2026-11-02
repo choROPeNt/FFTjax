@@ -19,7 +19,7 @@ Five checks
 2. Real composite RVE (glass fiber / epoxy, same setup as
    notebooks/mechanics/lin-elastic_strain.ipynb) -- converges, and reproduces the
    known tau_xy (avg) = 7.625369 MPa result.
-3. LippmannSchwingerSolver (the ElasticitySolver wrapper) reproduces
+3. LippmannSchwingerSolver (the EllipticSolver wrapper) reproduces
    solve_lippmann_schwinger's own output exactly -- it's a thin wrapper,
    this is a trivial-but-real check that it doesn't lose or reorder fields.
 4. solve_lippmann_schwinger_mixed_bc (Michel et al 1999 outer-loop mixed-BC
@@ -117,7 +117,7 @@ for green_op in (GreenOperatorBasic(n, L, lam0, mu0), GreenOperatorWillot(n, L, 
     )
     tag = type(green_op).__name__
 
-    assert bool(converged), f"{tag}: solve must converge"
+    assert bool(converged.converged), f"{tag}: solve must converge"
     assert jnp.allclose(jnp.mean(eps, axis=-1), eps_bar, atol=1e-10), \
         f"{tag}: mean(eps) must equal eps_bar exactly (Gamma0 is zero at DC)"
 
@@ -154,7 +154,7 @@ eps, sigma, delta, converged = solve_lippmann_schwinger(
 )
 
 tau_xy = float(jnp.mean(sigma[1, 0]))
-assert bool(converged), "composite RVE solve must converge"
+assert bool(converged.converged), "composite RVE solve must converge"
 assert abs(tau_xy - 7.625369073063829) < 1e-6, f"tau_xy mismatch: got {tau_xy}, expected ~7.625369"
 
 
@@ -169,9 +169,9 @@ assert abs(tau_xy - 7.625369073063829) < 1e-6, f"tau_xy mismatch: got {tau_xy}, 
 solver = LippmannSchwingerSolver(n_rve, green_op_rve, toler_lin=1e-6, maxiter=1000)
 result = solver.solve(C_field_rve, eps_bar)
 
-assert bool(result.converged) == bool(converged)
-assert jnp.allclose(result.eps, eps, atol=1e-12), "LippmannSchwingerSolver.eps must match solve_lippmann_schwinger"
-assert jnp.allclose(result.sigma, sigma, atol=1e-8), "LippmannSchwingerSolver.sigma must match solve_lippmann_schwinger"
+assert bool(result.converged) == bool(converged.converged)
+assert jnp.allclose(result.grad, eps, atol=1e-12), "LippmannSchwingerSolver.grad must match solve_lippmann_schwinger"
+assert jnp.allclose(result.flux, sigma, atol=1e-8), "LippmannSchwingerSolver.flux must match solve_lippmann_schwinger"
 assert jnp.allclose(result.delta, delta, atol=1e-12), "LippmannSchwingerSolver.delta must match solve_lippmann_schwinger"
 
 # ── 4. solve_lippmann_schwinger_mixed_bc (Michel et al 1999 outer loop) ─────
@@ -204,7 +204,7 @@ eps_h, sigma_h, delta_h, eps_bar_h, converged_h, n_iter_h = solve_lippmann_schwi
 )
 sigma_mean_h = jnp.mean(sigma_h, axis=-1)
 
-assert bool(converged_h), "mixed-BC solve must converge"
+assert bool(converged_h.converged), "mixed-BC solve must converge"
 assert abs(float(eps_bar_h[0, 0]) - eps_11_analytic) < 1e-8
 assert abs(float(eps_bar_h[1, 1]) - eps_22_analytic) < 1e-8
 assert abs(float(sigma_mean_h[0, 0]) - sigma_11_goal) < 1e-6
@@ -233,7 +233,7 @@ eps_disp, sigma_disp, delta_disp, eps_bar_disp, converged_disp = solve_displacem
     toler_lin=1e-6, maxiter=2000,
 )
 
-assert bool(converged_ls_mixed), "heterogeneous mixed-BC LS solve must converge"
+assert bool(converged_ls_mixed.converged), "heterogeneous mixed-BC LS solve must converge"
 eps_bar_diff = float(jnp.max(jnp.abs(eps_bar_ls_mixed - eps_bar_disp)))
 eps_bar_scale = float(jnp.max(jnp.abs(eps_bar_disp))) + 1e-30
 rel_diff_mixed = eps_bar_diff / eps_bar_scale
@@ -264,7 +264,7 @@ eps_free, sigma_free, delta_free, eps_bar_free, converged_free, n_iter_free = so
     toler_lin=1e-8, maxiter=2000, toler_outer=1e-6, maxiter_outer=50,
 )
 sigma_free_mean = jnp.mean(sigma_free, axis=-1)
-assert bool(converged_free), (
+assert bool(converged_free.converged), (
     "zero macro_stress_goal (free surface) must still converge -- "
     f"n_iter_outer={n_iter_free}, sigma_yy={float(sigma_free_mean[1,1]):.3e}, "
     f"sigma_zz={float(sigma_free_mean[2,2]):.3e}"
@@ -274,7 +274,7 @@ assert abs(float(sigma_free_mean[1, 1])) / sigma_xx_scale < 1e-4, "free surface:
 assert abs(float(sigma_free_mean[2, 2])) / sigma_xx_scale < 1e-4, "free surface: sigma_zz must be ~0"
 
 print(f"[4c] zero-target (free-surface) regression: n_iter_outer={n_iter_free}, "
-      f"converged={bool(converged_free)}, sigma_yy={float(sigma_free_mean[1,1]):.3e} -- PASSED")
+      f"converged={bool(converged_free.converged)}, sigma_yy={float(sigma_free_mean[1,1]):.3e} -- PASSED")
 
 # ── 5. anisotropic material: outer loop must converge, not diverge ──────────
 #
@@ -310,7 +310,7 @@ eps_a, sigma_a, delta_a, eps_bar_a, converged_a, n_iter_a = solve_lippmann_schwi
     n_aniso, C_field_aniso, green_op_aniso, control_aniso, eps_bar_guess_aniso, stress_goal_aniso,
     toler_lin=1e-6, maxiter=2000, toler_outer=1e-4, maxiter_outer=100,
 )
-assert bool(converged_a), (
+assert bool(converged_a.converged), (
     f"anisotropic mixed-BC outer loop must converge, not diverge -- "
     f"n_iter_outer={n_iter_a}, eps_bar={np.asarray(eps_bar_a).tolist()}"
 )
@@ -324,7 +324,7 @@ eps_disp_a, sigma_disp_a, delta_disp_a, eps_bar_disp_a, converged_disp_a = solve
     n_aniso, C_field_aniso, xi_flat_aniso, eps_bar_guess_aniso, control_aniso, stress_goal_aniso,
     toler_lin=1e-6, maxiter=2000,
 )
-assert bool(converged_disp_a), "displacement cross-check must converge"
+assert bool(converged_disp_a.converged), "displacement cross-check must converge"
 eps_bar_diff_a = float(jnp.max(jnp.abs(eps_bar_a - eps_bar_disp_a)))
 eps_bar_scale_a = float(jnp.max(jnp.abs(eps_bar_disp_a))) + 1e-30
 rel_diff_a = eps_bar_diff_a / eps_bar_scale_a

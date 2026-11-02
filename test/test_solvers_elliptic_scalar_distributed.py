@@ -80,7 +80,7 @@ def test_helmholtz_homogeneous_distributed_matches_single_device():
         solve_damage_helmholtz_cg, H_field, xi_flat, N, 1.0, 1.0e-3, d_prev,
         toler_cg=1e-10, maxiter=500,
     )
-    assert bool(converged)
+    assert bool(converged.converged)
 
 
 def test_helmholtz_heterogeneous_distributed_matches_single_device():
@@ -97,7 +97,7 @@ def test_helmholtz_heterogeneous_distributed_matches_single_device():
         solve_damage_helmholtz_cg, H_field, xi_flat, N, 1.0, Gc, d_prev,
         toler_cg=1e-10, maxiter=500,
     )
-    assert bool(converged)
+    assert bool(converged.converged)
 
 
 def test_thermal_conduction_pure_gradient_bc_distributed_matches_single_device():
@@ -115,7 +115,7 @@ def test_thermal_conduction_pure_gradient_bc_distributed_matches_single_device()
         toler_lin=1e-10, maxiter=500,
     )
     converged = out[-1]
-    assert bool(converged)
+    assert bool(converged.converged)
 
 
 def test_thermal_conduction_mixed_flux_bc_distributed_matches_single_device():
@@ -137,7 +137,7 @@ def test_thermal_conduction_mixed_flux_bc_distributed_matches_single_device():
         toler_lin=1e-10, maxiter=500,
     )
     converged = out[-1]
-    assert bool(converged)
+    assert bool(converged.converged)
 
 
 if __name__ == "__main__":

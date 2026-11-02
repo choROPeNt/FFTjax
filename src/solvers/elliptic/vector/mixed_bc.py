@@ -20,6 +20,7 @@ from operators.fft_distributed import (
 from operators.general_functions import ddot42
 from operators.projection import Gamma0Operator
 from solvers.krylov.cg import cg_solve, cg_solve_pmap
+from solvers.types import SolveStatus
 
 _ZERO_CONTROL = ((0, 0, 0), (0, 0, 0), (0, 0, 0))
 
@@ -128,7 +129,7 @@ def solve_mixed_bc_dc_identity(
     toler_lin:        float = 1e-4,
     maxiter:          int = 1000,
     n_devices:      int | None = None,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
     Mixed strain/stress macroscopic BC in a single CG solve (DC-bin identity).
 
@@ -153,7 +154,7 @@ def solve_mixed_bc_dc_identity(
     -------
     eps, sigma, delta : (3, 3, Nv) strain, stress, strain correction
     eps_bar_out       : (3, 3) macroscopic strain, stress-controlled entries solved
-    converged         : bool
+    status            : SolveStatus of the CG solve
     """
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
@@ -179,14 +180,14 @@ def solve_mixed_bc_dc_identity(
     bb = -gamma0(sigma0 - sg).reshape(-1)
 
     x0 = jnp.zeros_like(bb)
-    delta_flat, converged = cg_solve(A_op, bb, x0, toler_lin, maxiter)
+    delta_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter)
 
     delta = delta_flat.reshape(3, 3, Nv)
     eps = eps0 + delta
     sigma = ddot42(C_field, eps)
     eps_bar_out = jnp.mean(eps, axis=-1)
 
-    return eps, sigma, delta, eps_bar_out, converged
+    return eps, sigma, delta, eps_bar_out, status
 
 
 def _solve_mixed_bc_dc_identity_sharded(
@@ -199,7 +200,7 @@ def _solve_mixed_bc_dc_identity_sharded(
     toler_lin:         float,
     maxiter:           int,
     n_devices:         int,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
     ``n_devices > 1`` body of solve_mixed_bc_dc_identity: the whole CG under one
     ``jax.shard_map``, fields kept sharded.
@@ -239,13 +240,13 @@ def _solve_mixed_bc_dc_identity_sharded(
         bb = -gamma0_local(sigma0_local - sg_local).reshape(-1)
 
         x0 = jnp.zeros_like(bb)
-        delta_flat, converged = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter, axis_name="i")
+        delta_flat, status = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter, axis_name="i")
 
         delta_local = delta_flat.reshape(3, 3, Nv_local)
         eps_local = eps0_local + delta_local
         sigma_local = ddot42(C_local, eps_local)
         eps_bar_out_local = jax.lax.psum(jnp.sum(eps_local, axis=-1), "i") / Nv
-        return eps_local, sigma_local, delta_local, eps_bar_out_local, converged
+        return eps_local, sigma_local, delta_local, eps_bar_out_local, status
 
     return x_slab_shard_map(
         solve_local, n_devices,

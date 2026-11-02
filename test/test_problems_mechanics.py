@@ -52,7 +52,7 @@ import pytest
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from problems.mechanics import solve_mechanics
-from solvers.solution import ElasticitySolution
+from problems.mechanics import MechanicsIncrement
 
 
 phase_np, n, L, phi_act = make_square_composite_rve(
@@ -73,7 +73,7 @@ eps_bar = jnp.array([
 
 # ── 1. end-to-end parity with the known notebook result ─────────────────────
 
-sol = cast(ElasticitySolution, solve_mechanics(
+sol = cast(MechanicsIncrement, solve_mechanics(
     n, L, phase, materials, eps_bar,
     formulation="lippmann_schwinger", scheme="rotated",
     toler_lin=1e-6, maxiter=1000,
@@ -86,7 +86,7 @@ print(f"[1] rotated scheme: tau_xy = {tau_xy:.6f} MPa, converged={bool(sol.conve
 
 # ── 2. standard scheme runs and converges ────────────────────────────────────
 
-sol_std = cast(ElasticitySolution, solve_mechanics(
+sol_std = cast(MechanicsIncrement, solve_mechanics(
     n, L, phase, materials, eps_bar,
     formulation="lippmann_schwinger", scheme="standard",
     toler_lin=1e-6, maxiter=2000,
@@ -99,7 +99,7 @@ print(f"[2] standard scheme: tau_xy = {float(jnp.mean(sol_std.sigma[1, 0])):.6f}
 
 # ── 3. displacement-based formulation runs, converges, and roughly agrees ────
 
-sol_disp = cast(ElasticitySolution, solve_mechanics(
+sol_disp = cast(MechanicsIncrement, solve_mechanics(
     n, L, phase, materials, eps_bar,
     formulation="displacement",
     toler_lin=1e-6, maxiter=2000,
@@ -126,26 +126,16 @@ with pytest.raises(ValueError):
 # ── 4b. lippmann_schwinger + all-zero control tolerates a leftover macroscopic
 #        (3,3) stress_goal instead of crashing ──────────────────────────────
 #
-# Regression test: formulation="lippmann_schwinger" has two solver classes
-# with DIFFERENT stress_goal conventions -- LippmannSchwingerMixedBCSolver
-# (control nonzero) takes a macroscopic (3,3) target, but the plain
-# LippmannSchwingerSolver (control all-zero) takes an unrelated per-voxel
-# (3,3, Nv)-or-None one. _solve_mechanics_step used to forward stress_goal
-# unconditionally into whichever solver got picked -- harmless when control
-# is nonzero, but a real crash (JAX shape-broadcasting error deep inside
-# solve_lippmann_schwinger) when control is all-zero and the caller still
-# passes a (3,3) array, e.g. reusing the same stress_goal variable across a
-# mixed-BC cell and a pure-strain one (exactly what happened editing
-# notebooks/mechanics/lin-elastic_solver-comparison.ipynb by hand). Fixed by
-# not forwarding stress_goal at all when control has no active pairs.
-sol_zero_control_leftover_goal = cast(ElasticitySolution, solve_mechanics(
+# Regression test: with no stress-controlled entry, a (3, 3) stress_goal is
+# ignored (it once reached the pure-strain solve as a per-voxel field and crashed).
+sol_zero_control_leftover_goal = cast(MechanicsIncrement, solve_mechanics(
     n, L, phase, materials, eps_bar,
     formulation="lippmann_schwinger", scheme="rotated",
     control=((0, 0, 0), (0, 0, 0), (0, 0, 0)), stress_goal=jnp.zeros((3, 3)),
     toler_lin=1e-6, maxiter=1000,
 )[0].solution)
 assert bool(sol_zero_control_leftover_goal.converged)
-assert sol_zero_control_leftover_goal.eps_bar is None
+assert jnp.array_equal(sol_zero_control_leftover_goal.eps_bar, eps_bar)  # pure strain: the prescribed one
 assert jnp.allclose(sol_zero_control_leftover_goal.sigma, sol.sigma, atol=1e-8), \
     "a leftover macroscopic stress_goal must not change the pure-strain LS result"
 print("[4b] lippmann_schwinger + all-zero control + leftover (3,3) stress_goal: PASSED")
@@ -153,7 +143,7 @@ print("[4b] lippmann_schwinger + all-zero control + leftover (3,3) stress_goal: 
 
 # ── 5. fourier_galerkin formulation runs, converges, and roughly agrees ──────
 
-sol_fg = cast(ElasticitySolution, solve_mechanics(
+sol_fg = cast(MechanicsIncrement, solve_mechanics(
     n, L, phase, materials, eps_bar,
     formulation="fourier_galerkin", scheme="rotated",
     toler_lin=1e-6, maxiter=2000,
@@ -180,13 +170,13 @@ stress_goal_mixed = jnp.array([
     [0.0,  0.0, 0.0],
 ])
 
-sol_fg_mixed = cast(ElasticitySolution, solve_mechanics(
+sol_fg_mixed = cast(MechanicsIncrement, solve_mechanics(
     n, L, phase, materials, jnp.zeros((3, 3)),
     formulation="fourier_galerkin", scheme="rotated",
     control=control_mixed, stress_goal=stress_goal_mixed,
     toler_lin=1e-6, maxiter=2000,
 )[0].solution)
-sol_disp_mixed = cast(ElasticitySolution, solve_mechanics(
+sol_disp_mixed = cast(MechanicsIncrement, solve_mechanics(
     n, L, phase, materials, jnp.zeros((3, 3)),
     formulation="displacement",
     control=control_mixed, stress_goal=stress_goal_mixed,

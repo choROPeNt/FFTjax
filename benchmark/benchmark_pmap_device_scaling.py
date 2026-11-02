@@ -61,7 +61,7 @@ import numpy as np
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from problems.mechanics import solve_mechanics
-from solvers.solution import ElasticitySolution
+from problems.mechanics import MechanicsIncrement
 
 # Divisible by every candidate device count below (1, 2, 4, 8) so every
 # (B, n_devices) pair in the sweep splits evenly -- no ragged remainder to
@@ -114,8 +114,8 @@ def bench(B, n_devices, devices, solve_one):
 
     # solve_mechanics always returns list[IncrementResult] (one element
     # here, stepping="single") -- [0].solution is the (n_devices,
-    # per_device, ...)-shaped ElasticitySolution.
-    sol = cast(ElasticitySolution, out[0].solution)
+    # per_device, ...)-shaped MechanicsIncrement.
+    sol = cast(MechanicsIncrement, out[0].solution)
     converged = bool(jnp.all(sol.converged))
     tau_xy = float(jnp.mean(sol.sigma[:, :, 1, 0]))
 

@@ -183,17 +183,17 @@ def run_case(name: str, case: dict, solver_label: str, formulation: str, scheme:
           f"{'max(d)':>7} {'st':>3} {'err_abs':>9} {'err_rel':>9} "
           f"{'mech':>4} {'helm':>4} {'time [s]':>8}")
 
-    def _report(r, write_time):
+    def _report(r):
         sol = r.solution
         eps_bar, sigma_bar = homogenize(sol.eps, sol.sigma)
-        conv_mech = bool(sol.converged_mech)
-        conv_helm = bool(sol.converged_helm)
+        conv_mech = bool(sol.mechanics.converged)
+        conv_helm = bool(sol.damage.converged)
         print(
             f"{r.step:>4} {r.t:>6.3f} {float(eps_bar[i, j]):>10.2e} "
             f"{float(sigma_bar[i, j]):>13.2f} {float(jnp.max(sol.d)):>7.4f} "
-            f"{sol.iter_staggered:>3} {sol.err_abs:>9.1e} {sol.err_rel:>9.1e} "
+            f"{sol.staggered.iterations:>3} {sol.staggered.residual:>9.1e} {sol.err_rel:>9.1e} "
             f"{'ok' if conv_mech else 'FAIL':>4} {'ok' if conv_helm else 'FAIL':>4} "
-            f"{r.wall_time + write_time:>8.1f}"
+            f"{r.wall_time:>8.1f}"
         )
         history.append({
             "step": r.step, "time": float(r.t), "dt": float(r.dt),
@@ -203,15 +203,16 @@ def run_case(name: str, case: dict, solver_label: str, formulation: str, scheme:
             "sig_xx": float(sigma_bar[0, 0]), "sig_yy": float(sigma_bar[1, 1]),
             "sig_zz": float(sigma_bar[2, 2]), "sig_xy": float(sigma_bar[0, 1]),
             "sig_xz": float(sigma_bar[0, 2]), "sig_yz": float(sigma_bar[1, 2]),
-            "max_d": float(jnp.max(sol.d)), "iter_st": sol.iter_staggered,
-            "err_abs": sol.err_abs, "err_rel": sol.err_rel,
+            "max_d": float(jnp.max(sol.d)), "iter_st": sol.staggered.iterations,
+            "err_abs": sol.staggered.residual, "err_rel": sol.err_rel,
             "converged_mech": conv_mech, "converged_helm": conv_helm,
-            "wall_time_s": r.wall_time + write_time,
+            "wall_time_s": r.wall_time,
         })
 
-    with IncrementalWriter(f"{output}/{jobname}", grid_shape=n, grid_length=L) as w:
+    static = {"phase": ms.astype(np.float32)}
+    with IncrementalWriter(f"{output}/{jobname}", grid_shape=n, grid_length=L, static_fields=static) as w:
         w.write_increment(0, {
-            "phase":             ms.astype(np.float32),
+            **static,
             "displacement":      np.zeros((*n, 3), dtype=np.float64),
             "strain":            np.zeros((*n, 6), dtype=np.float64),
             "stress":            np.zeros((*n, 6), dtype=np.float64),
@@ -230,8 +231,7 @@ def run_case(name: str, case: dict, solver_label: str, formulation: str, scheme:
             toler_helm   = toler_helm, maxiter_helm=maxiter_helm,
             eta          = eta, d_thres=d_thres,
             toler_st_abs = toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
-            writer       = w,
-            on_increment = _report,
+            observers    = [w, _report],
         )
 
     print(f"Written → {output}/{jobname}.h5")

@@ -98,7 +98,7 @@ eps_lin, sigma_lin, _, _, converged_lin = solve_displacement_based(
     n, C_field, xi_flat, eps_bar, control, jnp.zeros((3, 3)),
     toler_lin=1e-10, maxiter=2000,
 )
-assert bool(converged_lin), "reference linear solve did not converge"
+assert bool(converged_lin.converged), "reference linear solve did not converge"
 
 
 def linear_local_update(eps_field, state):
@@ -218,7 +218,7 @@ eps_lin_mixed, sigma_lin_mixed, _, eps_bar_out_lin, converged_lin_mixed = solve_
     n, C_field, xi_flat, eps_bar_mixed, control_mixed, stress_goal_mixed,
     toler_lin=1e-10, maxiter=2000,
 )
-assert bool(converged_lin_mixed), "reference mixed-BC linear solve did not converge"
+assert bool(converged_lin_mixed.converged), "reference mixed-BC linear solve did not converge"
 
 eps_nl_mixed, sigma_nl_mixed, _, converged_nl_mixed, n_iter_mixed = solve_displacement_based_nonlinear(
     n, xi_flat, eps_bar_mixed, linear_local_update, state_init=None,

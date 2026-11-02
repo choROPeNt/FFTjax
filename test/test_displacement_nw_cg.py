@@ -96,8 +96,8 @@ eps_u, sigma_u, delta_u, eps_bar_out, conv_u = solve_displacement_based(
     n, C_field, xi_flat, eps_bar, control, stress_goal_zero, toler_lin=1e-10, maxiter=2000
 )
 
-print(f"strain-based CG : converged={bool(conv_ref)}")
-print(f"disp-based   CG : converged={bool(conv_u)}")
+print(f"strain-based CG : converged={bool(conv_ref.converged)}")
+print(f"disp-based   CG : converged={bool(conv_u.converged)}")
 
 err_eps   = float(jnp.max(jnp.abs(eps_u - eps_ref)))
 err_sigma = float(jnp.max(jnp.abs(sigma_u - sigma_ref)))
@@ -128,7 +128,7 @@ eps_u, sigma_u, delta_u, eps_bar_out, conv_u = solve_displacement_based(
 eps_11_analytic = sigma_11_goal / mat.E
 eps_22_analytic = -mat.nu * sigma_11_goal / mat.E
 
-print(f"disp-based CG : converged={bool(conv_u)}")
+print(f"disp-based CG : converged={bool(conv_u.converged)}")
 print(f"eps_bar_out =\n{np.asarray(eps_bar_out)}")
 print(f"eps_11: solved={float(eps_bar_out[0,0]):.6e}  analytic={eps_11_analytic:.6e}")
 print(f"eps_22: solved={float(eps_bar_out[1,1]):.6e}  analytic={eps_22_analytic:.6e}")
@@ -170,8 +170,8 @@ eps_u, sigma_u, delta_u, eps_bar_out, conv_u = solve_displacement_based(
     n, C_field_het, xi_flat, eps_bar, control, stress_goal_zero, toler_lin=1e-12, maxiter=3000
 )
 
-print(f"strain-based CG : converged={bool(conv_ref)}")
-print(f"disp-based   CG : converged={bool(conv_u)}")
+print(f"strain-based CG : converged={bool(conv_ref.converged)}")
+print(f"disp-based   CG : converged={bool(conv_u.converged)}")
 
 err_eps_rel = float(jnp.max(jnp.abs(eps_u - eps_ref))) / float(eps_bar[0, 0])
 print(f"max |eps_disp - eps_strain| / eps_11 = {err_eps_rel:.3e}")
@@ -209,11 +209,11 @@ eps_u, sigma_u, delta_u, eps_bar_out, conv_u = solve_displacement_based(
 )
 
 sigma_mean = jnp.mean(sigma_u, axis=-1)
-print(f"disp-based CG : converged={bool(conv_u)}")
+print(f"disp-based CG : converged={bool(conv_u.converged)}")
 print(f"mean sigma_11 = {float(sigma_mean[0,0]):.4f}  (goal {sigma_11_goal})")
 print(f"mean sigma_22 = {float(sigma_mean[1,1]):.4e}  mean sigma_33 = {float(sigma_mean[2,2]):.4e}  (goal 0)")
 
-assert bool(conv_u)  # regression guard: the sign bug made this never converge
+assert bool(conv_u.converged)  # regression guard: the sign bug made this never converge
 assert abs(float(sigma_mean[0, 0]) - sigma_11_goal) < 1e-4
 assert abs(float(sigma_mean[1, 1])) < 1e-4
 assert abs(float(sigma_mean[2, 2])) < 1e-4
@@ -250,12 +250,12 @@ eps_u, sigma_u, delta_u, eps_bar_out, conv_u = solve_displacement_based(
 )
 sigma_mean = jnp.mean(sigma_u, axis=-1)
 free = np.array(control, dtype=bool)
-print(f"disp-based CG : converged={bool(conv_u)}")
+print(f"disp-based CG : converged={bool(conv_u.converged)}")
 print(f"mean sigma_11 = {float(sigma_mean[0, 0]):.4f}   max |free sigma| = "
       f"{float(jnp.max(jnp.abs(sigma_mean[free]))):.3e}")
 print(f"macroscopic eps_12 = {float(eps_bar_out[0, 1]):.4e}  eps_22 = {float(eps_bar_out[1, 1]):.4e}")
 
-assert bool(conv_u)
+assert bool(conv_u.converged)
 assert float(jnp.max(jnp.abs(sigma_mean[free]))) < 1e-6 * abs(float(sigma_mean[0, 0]))
 assert abs(float(eps_bar_out[0, 1])) > 1e-5    # the layering must actually shear
 print("PASSED")

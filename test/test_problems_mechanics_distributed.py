@@ -48,7 +48,7 @@ import jax.numpy as jnp
 
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from problems.mechanics import solve_mechanics
-from solvers.solution import ElasticitySolution
+from problems.mechanics import MechanicsIncrement
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)
@@ -91,12 +91,12 @@ def _build_case():
     return phase, [matrix, fiber]
 
 
-def _solve(phase, materials, formulation, control, n_devices) -> ElasticitySolution:
+def _solve(phase, materials, formulation, control, n_devices) -> MechanicsIncrement:
     results = solve_mechanics(
         N, L, phase, materials, EPS_BAR, formulation=formulation, control=control,
         scheme="rotated", toler_lin=TOLER_LIN, maxiter=MAXITER, n_devices=n_devices,
     )
-    return cast(ElasticitySolution, results[0].solution)
+    return cast(MechanicsIncrement, results[0].solution)
 
 
 @pytest.mark.parametrize("formulation,control", CASES)

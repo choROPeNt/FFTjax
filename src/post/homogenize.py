@@ -74,7 +74,7 @@ def homogenized_table(
         has_converged = False
         if stats:
             sample_names = next(iter(stats.values())).dtype.names
-            time_col = next((c for c in ("t", "gamma") if c in sample_names), None)
+            time_col = next((c for c in ("gamma", "t") if c in sample_names), None)
             has_converged = "converged" in sample_names
 
         fields: list = [("step", "i4")]

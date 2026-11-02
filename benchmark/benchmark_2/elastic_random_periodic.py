@@ -46,7 +46,7 @@ from generation.rve           import make_random_composite_rve
 from materialmodels.elastic   import LinearElasticIsotropic, TransverseIsotropic
 from problems.mechanics       import solve_mechanics
 from problems.utils.loadcases import free_surface_control
-from solvers.solution         import ElasticitySolution
+from problems.mechanics import MechanicsIncrement
 from utils.io.xdmf_writer     import IncrementalWriter
 
 jax.config.update("jax_enable_x64", True)
@@ -135,15 +135,16 @@ def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str) -> list[d
     for k in range(n_real):
         phase_k = jnp.array(phase_raw_list[k].reshape(-1))
         real_path = f"{case_dir}/{name}_real{k}"
-        with IncrementalWriter(real_path, grid_shape=n, grid_length=L) as w:
+        static = {"phase": np.asarray(phase_k).reshape(n).astype(np.float32)}
+        with IncrementalWriter(real_path, grid_shape=n, grid_length=L, static_fields=static) as w:
             results = solve_mechanics(
                 n, L, phase_k, MATERIALS, eps_bar,
                 formulation="displacement", control=control,
                 toler_lin=toler_lin, maxiter=maxiter_cg,
-                writer=w,   # phase/strain/stress/von_mises/displacement fields -> {real_path}.h5/.xdmf
+                observers=[w],   # phase/strain/stress/von_mises/displacement -> {real_path}.h5/.xdmf
             )
-        sol = cast(ElasticitySolution, results[0].solution)
-        eps_bar_out = sol.eps_bar if sol.eps_bar is not None else eps_bar
+        sol = cast(MechanicsIncrement, results[0].solution)
+        eps_bar_out = sol.eps_bar
         sigma_bar = jnp.mean(sol.sigma, axis=-1)
 
         driven_eps = float(eps_bar_out[i, j])

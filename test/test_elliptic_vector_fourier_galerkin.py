@@ -23,7 +23,7 @@ Five checks
    provably zero for a homogeneous material, so the closed-form isotropic
    uniaxial-stress relations are exact to CG tolerance, not just
    approximately close.
-4. FourierGalerkinSolver (the ElasticitySolver wrapper) reproduces
+4. FourierGalerkinSolver (the EllipticSolver wrapper) reproduces
    solve_fourier_galerkin's own output, including the populated eps_bar.
 5. solve_lippmann_schwinger_dc (Kabel et al 2016 route, same DC-bin-identity
    core as solve_fourier_galerkin but applied to a reference-medium Green's
@@ -89,7 +89,7 @@ eps, sigma, delta, eps_bar_out, converged = solve_fourier_galerkin(
     n, C_field, galerkin_op, eps_bar, toler_lin=toler_lin, maxiter=maxiter,
 )
 
-assert bool(converged), "pure-strain solve must converge"
+assert bool(converged.converged), "pure-strain solve must converge"
 assert jnp.allclose(jnp.mean(eps, axis=-1), eps_bar, atol=1e-10), \
     "mean(eps) must equal eps_bar exactly under pure strain BC"
 assert jnp.allclose(eps_bar_out, eps_bar, atol=1e-10), \
@@ -126,7 +126,7 @@ eps_rve, sigma_rve, delta_rve, eps_bar_out_rve, converged_rve = solve_fourier_ga
     n_rve, C_field_rve, galerkin_op_rve, eps_bar, toler_lin=1e-6, maxiter=1000,
 )
 tau_xy_fg = float(jnp.mean(sigma_rve[1, 0]))
-assert bool(converged_rve), "composite RVE solve must converge"
+assert bool(converged_rve.converged), "composite RVE solve must converge"
 
 lam0_rve = 0.5 * (matrix.lam + fiber.lam)
 mu0_rve = 0.5 * (matrix.mu + fiber.mu)
@@ -168,7 +168,7 @@ eps_h, sigma_h, delta_h, eps_bar_h, converged_h = solve_fourier_galerkin(
 )
 sigma_mean_h = jnp.mean(sigma_h, axis=-1)
 
-assert bool(converged_h), "mixed-BC solve must converge"
+assert bool(converged_h.converged), "mixed-BC solve must converge"
 assert abs(float(eps_bar_h[0, 0]) - eps_11_analytic) < 1e-8
 assert abs(float(eps_bar_h[1, 1]) - eps_22_analytic) < 1e-8
 assert abs(float(eps_bar_h[2, 2]) - eps_22_analytic) < 1e-8
@@ -185,11 +185,10 @@ print(f"[3] mixed-BC closed form: eps_11={float(eps_bar_h[0,0]):.6e} "
 solver = FourierGalerkinSolver(n_h, galerkin_op_h, control=control_u, toler_lin=1e-10, maxiter=2000)
 result = solver.solve(C_field_h, jnp.zeros((3, 3)), stress_goal_u)
 
-assert bool(result.converged) == bool(converged_h)
-assert result.eps_bar is not None
-assert jnp.allclose(result.eps, eps_h, atol=1e-10), "FourierGalerkinSolver.eps must match solve_fourier_galerkin"
-assert jnp.allclose(result.eps_bar, eps_bar_h, atol=1e-10), \
-    "FourierGalerkinSolver.eps_bar must match solve_fourier_galerkin"
+assert bool(result.converged) == bool(converged_h.converged)
+assert jnp.allclose(result.grad, eps_h, atol=1e-10), "FourierGalerkinSolver.grad must match solve_fourier_galerkin"
+assert jnp.allclose(result.grad_bar, eps_bar_h, atol=1e-10), \
+    "FourierGalerkinSolver.grad_bar must match solve_fourier_galerkin"
 
 print("[4] FourierGalerkinSolver wrapper: PASSED")
 
@@ -201,7 +200,7 @@ eps_dc, sigma_dc, delta_dc, eps_bar_dc, converged_dc = solve_lippmann_schwinger_
     n_h, C_field_h, green_op_h, jnp.zeros((3, 3)), control_u, stress_goal_u,
     toler_lin=1e-10, maxiter=2000,
 )
-assert bool(converged_dc)
+assert bool(converged_dc.converged)
 assert abs(float(eps_bar_dc[0, 0]) - eps_11_analytic) < 1e-8
 assert abs(float(eps_bar_dc[1, 1]) - eps_22_analytic) < 1e-8
 

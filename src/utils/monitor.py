@@ -4,13 +4,13 @@ Progress and timing reports for every solve, from one place.
 The solve layers -- problems.incremental's increments and cutback attempts,
 problems.mechanics's Newton iterations, problems.fracture's staggered
 sweeps, the field writes -- each open a timed *stage* here instead of
-printing and timing on their own. A driver script activates one Monitor for
-the run; how much of that nesting is printed is one setting, the deepest
-level shown (``LEVELS``)::
+printing and timing on their own. A driver script (or notebook) activates
+one Monitor for the run; how much of that nesting is printed is one setting,
+the deepest level shown (``LEVELS``)::
 
     with Monitor(level="increment"):          # prints the dated "Started:" banner
         solve_mechanics(...)                  # library code: get_monitor().stage(...)
-                                              # on exit: one timing summary line
+                                              # on exit: solver totals + timing summary
 
 Library code never takes a monitor argument -- it calls ``get_monitor()``,
 which returns the active Monitor or, with none active (tests, notebooks, a
@@ -24,16 +24,21 @@ One line when it closes, if its level is shown::
 
     {indent}{label}  {HH:MM:SS}  {notes}  {timing}
 
-``notes`` is whatever the code inside attached with ``note()`` -- the driver
-owns its physics fields (gamma, tau_avg, d_max, ...), this module only owns
-the layout and the clock. ``timing`` is the stage's own elapsed time; when
-it had child stages it is broken down by child kind instead, e.g. an
+``notes`` is whatever the code inside attached with ``note()``. For a step,
+problems.incremental fills them for every problem through
+``report_increment``: t, dt, each ``SolveStatus`` of the solution
+(``cg=ok 19it 4.2e-07``) and its scalar ``macroscopic()`` entries, with the
+vector/tensor entries (eps_bar, sigma_bar, ...) as lines under it. A driver
+may append its own fields (e.g. the driven component).
+
+``timing`` is the stage's own elapsed time; when it had child stages it is
+broken down by child kind instead, e.g. an
 increment's ``solve=6.06s  write=0.31s  total=6.37s`` (``solve=3x20.1s`` for
 three cutback attempts). Child stages are reported in that breakdown even
 when their own lines are not shown, which is what keeps the default output
-one line per increment while still splitting solve from write cost.
-``detail()`` lines are printed under the closing line (e.g. the homogenized
-stress); ``start=`` makes a stage also print an opening line, for stages
+one line per increment while still splitting solve from write cost. On exit
+a ``Solver :`` line sums every status's iterations over the run.
+``detail()`` lines are printed under the closing line; ``start=`` makes a stage also print an opening line, for stages
 long enough that "is it still working?" matters (a cutback attempt on a
 large grid can run tens of minutes).
 
@@ -53,6 +58,8 @@ import sys
 import time
 from contextlib import contextmanager
 from typing import IO, Iterator
+
+import numpy as np
 
 # Shallowest to deepest. A Monitor at level L prints every stage whose kind is
 # at or above L in this list; kinds not listed here ("write", ...) never get a
@@ -113,6 +120,8 @@ class Monitor:
         self._stack: list[Stage] = []
         # kind -> [count, total seconds] over the whole run, for summary()
         self.totals: dict[str, list] = {}
+        # status name -> [iterations, not converged] over the accepted increments
+        self.solver_totals: dict[str, list] = {}
         self._t_run  = time.perf_counter()
         self._token: contextvars.Token | None = None
 
@@ -129,6 +138,9 @@ class Monitor:
             _ACTIVE.reset(self._token)
             self._token = None
         if self.enabled("run"):
+            solver = self.solver_summary()
+            if solver is not None:
+                self._write(solver)
             self._write(self.summary())
 
     # ── stages ────────────────────────────────────────────────────────────────
@@ -186,6 +198,45 @@ class Monitor:
             indent = "  " * (len(self._stack) + 1)
             self._write(f"{indent}{time.strftime('%H:%M:%S')}  {text}")
 
+    def report_increment(self, result) -> None:
+        """
+        One accepted increment of any problem (called by problems.incremental
+        inside its increment stage): t, dt, each of the solution's
+        ``statuses()`` and the scalar entries of its ``macroscopic()`` on the
+        step line, its vector/tensor entries as aligned lines under it. The
+        statuses also add up into ``solver_summary()``.
+        """
+        if self.level is None:
+            return
+        sol = result.solution
+        statuses = sol.statuses() if hasattr(sol, "statuses") else {}
+        for name, st in statuses.items():
+            entry = self.solver_totals.setdefault(name, [0, 0])
+            entry[0] += int(st.iterations)
+            entry[1] += not bool(st.converged)
+        if not self.enabled("increment"):
+            return
+
+        notes = [f"t={result.t:.4f}", f"dt={result.dt:.4f}"]
+        notes += ([format_status(k, v) for k, v in statuses.items()]
+                  or [f"converged={bool(sol.converged)}"])
+        macro = sol.macroscopic() if hasattr(sol, "macroscopic") else {}
+        arrays = {k: v for k, v in macro.items() if np.ndim(v) > 0}
+        notes += [f"{_SHORT.get(k, k)}={float(v):.4g}" for k, v in macro.items() if k not in arrays]
+        self.note("  ".join(notes), kind="increment")
+        width = max((len(k) for k in arrays), default=0)
+        for k, v in arrays.items():
+            self.detail(f"{'':15s}{k:<{width}s} = {_fmt_value(v)}", kind="increment")
+
+    def solver_summary(self) -> str | None:
+        """``Solver : <name> <iterations> it (<n> not converged) | ...`` over the
+        accepted increments, or None if no solution reported a status."""
+        if not self.solver_totals:
+            return None
+        parts = [f"{name} {it} it" + (f" ({bad} not converged)" if bad else "")
+                 for name, (it, bad) in self.solver_totals.items()]
+        return "Solver : " + " | ".join(parts)
+
     def summary(self) -> str:
         """``Timing : <count> <kind> <total> (<mean> avg) | ... | wall <s>``."""
         # Outermost first (LEVELS order), then unlisted kinds (write, ...).
@@ -218,6 +269,28 @@ def _add(table: dict[str, list], kind: str, seconds: float) -> None:
     entry = table.setdefault(kind, [0, 0.0])
     entry[0] += 1
     entry[1] += seconds
+
+
+# Step-line labels of common macroscopic() scalars.
+_SHORT = {"mises_stress": "mises", "pressure": "p", "damage_mean": "d_mean",
+          "damage_max": "d_max", "flux_magnitude": "|q|"}
+
+
+def format_status(name: str, status) -> str:
+    """``name=ok 57it 3.2e-07`` (``FAIL`` if not converged; no residual if NaN)
+    for a ``solvers.types.SolveStatus``. Forces the status to the host."""
+    flag = "ok" if bool(status.converged) else "FAIL"
+    residual = float(status.residual)
+    tail = "" if np.isnan(residual) else f" {residual:.1e}"
+    return f"{name}={flag} {int(status.iterations)}it{tail}"
+
+
+def _fmt_value(v) -> str:
+    """A note/detail value: bools and ints as is, floats as .4e, arrays as a list."""
+    arr = np.asarray(v)
+    if arr.ndim:
+        return "[" + " ".join(f"{x: .4e}" for x in arr.astype(float).ravel()) + "]"
+    return str(arr.item()) if arr.dtype.kind in "biu" else f"{float(arr):.4e}"
 
 
 def _fmt_s(seconds: float) -> str:

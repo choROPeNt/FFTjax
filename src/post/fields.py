@@ -236,3 +236,27 @@ def compute_displacement(
 
     u_total = u_macro + u_fluct
     return np.asarray(u_total).reshape(3, *grid_n).transpose(*range(1, ndim + 1), 0)
+
+
+def mechanical_fields(
+    eps: jnp.ndarray,
+    sigma: jnp.ndarray,
+    eps_bar: jnp.ndarray,
+    grid_n: tuple,
+    grid_L: tuple,
+) -> dict[str, np.ndarray]:
+    """
+    Writer fields of one mechanical increment: "strain", "stress" (Voigt),
+    "von_mises" and "displacement", float64 on the grid.
+
+    ``eps_bar`` is the solved macroscopic strain: the prescribed one has zeros
+    on stress-controlled entries and would drop e.g. Poisson contraction from u.
+    """
+    eps_grid   = field_to_grid(eps, grid_n)
+    sigma_grid = field_to_grid(sigma, grid_n)
+    return {
+        "strain":       to_voigt(eps_grid).astype(np.float64),
+        "stress":       to_voigt(sigma_grid).astype(np.float64),
+        "von_mises":    von_mises(sigma_grid).astype(np.float64),
+        "displacement": compute_displacement(eps, jnp.asarray(eps_bar), grid_n, grid_L).astype(np.float64),
+    }

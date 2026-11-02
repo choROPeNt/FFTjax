@@ -1,7 +1,8 @@
 """
 Scalar elliptic FFT-CG solves: the AT2 phase-field damage equation
 (``solve_damage_helmholtz_cg``, scalar or per-voxel Gc) and steady-state
-thermal conduction homogenization (``solve_thermal_conduction``).
+thermal conduction homogenization (``solve_thermal_conduction``,
+``ThermalConductionSolver``).
 """
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
@@ -17,7 +18,9 @@ from operators.fft_distributed import (
     gather_x_slabs, pfft3d_flat, pifft3d_flat, split_x_slabs,
 )
 from operators.green import nyquist_safe_xi
+from solvers.elliptic.base import EllipticSolver
 from solvers.krylov.cg import cg_solve, cg_solve_pmap
+from solvers.types import EllipticSolution, SolveStatus
 
 
 @partial(jax.jit, static_argnames=("n", "maxiter", "n_devices"))
@@ -34,7 +37,7 @@ def solve_damage_helmholtz_cg(
     dt: float = 1.0,
     k: float | jnp.ndarray = 0.0,
     n_devices: int | None = None,
-) -> tuple[jnp.ndarray, jnp.ndarray]:
+) -> tuple[jnp.ndarray, SolveStatus]:
     """
     Preconditioned CG solve of the AT2 damage equation (Schneider & Kaestner 2025, Eq. 33):
 
@@ -65,7 +68,7 @@ def solve_damage_helmholtz_cg(
     Returns
     -------
     d         : (Nv,) damage in [0, 1]
-    converged : bool
+    status    : SolveStatus of the CG solve
     """
     if jnp.ndim(Gc) > 0:
         return _solve_damage_helmholtz_cg_het(
@@ -101,10 +104,10 @@ def solve_damage_helmholtz_cg(
 
     bb = driving + eta_dt * d_prev
 
-    d_cg, converged = cg_solve(A_op, bb, d_prev, toler_cg, maxiter, M=P_op)
+    d_cg, status = cg_solve(A_op, bb, d_prev, toler_cg, maxiter, M=P_op)
 
     d = jnp.maximum(d_prev, d_cg)
-    return jnp.clip(d, 0.0, 1.0), converged
+    return jnp.clip(d, 0.0, 1.0), status
 
 
 def _solve_damage_helmholtz_cg_sharded(H_field, xi_flat, n, l0, Gc, d_prev, toler_cg, maxiter, eta, dt, k, n_devices):
@@ -137,14 +140,14 @@ def _solve_damage_helmholtz_cg_sharded(H_field, xi_flat, n, l0, Gc, d_prev, tole
             return ifft_(fft_(v_flat) / P_denom_local)
 
         bb = driving_local + eta_dt * d_prev_local
-        d_cg, converged = cg_solve_pmap(A_op, bb, d_prev_local, toler_cg, maxiter, axis_name="i", M=P_op)
+        d_cg, status = cg_solve_pmap(A_op, bb, d_prev_local, toler_cg, maxiter, axis_name="i", M=P_op)
         d_local = jnp.maximum(d_prev_local, d_cg)
-        return jnp.clip(d_local, 0.0, 1.0), converged
+        return jnp.clip(d_local, 0.0, 1.0), status
 
-    d_sharded, converged_sharded = jax.pmap(solve_local, axis_name="i")(
+    d_sharded, status_sharded = jax.pmap(solve_local, axis_name="i")(
         driving_sharded, xi_sq_sharded, d_prev_sharded, P_denom_sharded,
     )
-    return gather_x_slabs(d_sharded), converged_sharded[0]
+    return gather_x_slabs(d_sharded), jax.tree_util.tree_map(lambda v: v[0], status_sharded)
 
 
 @partial(jax.jit, static_argnames=("n", "maxiter", "n_devices"))
@@ -161,7 +164,7 @@ def _solve_damage_helmholtz_cg_het(
     dt: float = 1.0,
     k: float | jnp.ndarray = 0.0,
     n_devices: int | None = None,
-) -> tuple[jnp.ndarray, jnp.ndarray]:
+) -> tuple[jnp.ndarray, SolveStatus]:
     """
     Per-voxel-Gc body of ``solve_damage_helmholtz_cg``:
 
@@ -214,10 +217,10 @@ def _solve_damage_helmholtz_cg_het(
 
     bb = driving + eta_dt * d_prev
 
-    d_cg, converged = cg_solve(A_op, bb, d_prev, toler_cg, maxiter, M=P_op)
+    d_cg, status = cg_solve(A_op, bb, d_prev, toler_cg, maxiter, M=P_op)
 
     d = jnp.maximum(d_prev, d_cg)
-    return jnp.clip(d, 0.0, 1.0), converged
+    return jnp.clip(d, 0.0, 1.0), status
 
 
 def _solve_damage_helmholtz_cg_het_sharded(H_field, xi_flat, n, l0, Gc, d_prev, toler_cg, maxiter, eta, dt, k, n_devices):
@@ -257,14 +260,14 @@ def _solve_damage_helmholtz_cg_het_sharded(H_field, xi_flat, n, l0, Gc, d_prev, 
             return ifft_(fft_(v_flat) / P_denom_local)
 
         bb = driving_local + eta_dt * d_prev_local
-        d_cg, converged = cg_solve_pmap(A_op, bb, d_prev_local, toler_cg, maxiter, axis_name="i", M=P_op)
+        d_cg, status = cg_solve_pmap(A_op, bb, d_prev_local, toler_cg, maxiter, axis_name="i", M=P_op)
         d_local = jnp.maximum(d_prev_local, d_cg)
-        return jnp.clip(d_local, 0.0, 1.0), converged
+        return jnp.clip(d_local, 0.0, 1.0), status
 
-    d_sharded, converged_sharded = jax.pmap(solve_local, axis_name="i")(
+    d_sharded, status_sharded = jax.pmap(solve_local, axis_name="i")(
         iq_sharded, Gc_sharded, driving_sharded, d_prev_sharded, P_denom_sharded,
     )
-    return gather_x_slabs(d_sharded), converged_sharded[0]
+    return gather_x_slabs(d_sharded), jax.tree_util.tree_map(lambda v: v[0], status_sharded)
 
 
 _ZERO_CONTROL_1D = (0, 0, 0)
@@ -282,7 +285,7 @@ def solve_thermal_conduction(
     maxiter:    int = 1000,
     K0:         jnp.ndarray | None = None,
     n_devices: int | None = None,
-) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
     Steady-state heat conduction with mixed gradient/flux BC; the scalar
     analogue of ``solve_displacement_based``.
@@ -314,7 +317,7 @@ def solve_thermal_conduction(
     T_prime        : (Nv,) periodic fluctuation, not the absolute temperature
     delta          : (3, Nv) gradient correction
     grad_T_bar_out : (3,) macroscopic gradient, flux-controlled entries solved
-    converged      : bool
+    status         : SolveStatus of the CG solve
     """
     Nv = prod(n)
     active = tuple(i for i in range(3) if control[i])
@@ -400,7 +403,7 @@ def solve_thermal_conduction(
         return pack(M_T(Tp), z_sv)
 
     x0 = jnp.zeros_like(bb)
-    x_flat, converged = cg_solve(A_op, bb, x0, toler_lin, maxiter, M=M)
+    x_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter, M=M)
 
     T_prime, sv_sol = unpack(x_flat)
     dgrad_bar_free  = sv2full(sv_sol)
@@ -410,4 +413,38 @@ def solve_thermal_conduction(
     flux   = -jnp.einsum('ijm,jm->im', K_field, grad_T)
     grad_T_bar_out = grad_T_bar * (1.0 - control_arr) + dgrad_bar_free
 
-    return grad_T, flux, T_prime, delta, grad_T_bar_out, converged
+    return grad_T, flux, T_prime, delta, grad_T_bar_out, status
+
+
+class ThermalConductionSolver(EllipticSolver):
+    """EllipticSolver for ``solve_thermal_conduction``; mixed BC via ``control``."""
+
+    def __init__(
+        self,
+        n:         tuple[int, ...],
+        xi_flat:   jnp.ndarray,
+        control:   tuple[int, int, int] | None = None,
+        toler_lin: float = 1e-6,
+        maxiter:   int = 1000,
+        K0:        jnp.ndarray | None = None,
+        n_devices: int | None = None,
+    ):
+        self.n = n
+        self.xi_flat = xi_flat
+        self.control = tuple(control) if control is not None else _ZERO_CONTROL_1D
+        self.toler_lin = toler_lin
+        self.maxiter = maxiter
+        self.K0 = K0
+        self.n_devices = n_devices
+
+    def solve(
+        self,
+        K_field:   jnp.ndarray,
+        grad_bar:  jnp.ndarray,
+        flux_goal: jnp.ndarray | None = None,
+    ) -> EllipticSolution:
+        grad_T, flux, T_prime, delta, grad_T_bar_out, status = solve_thermal_conduction(
+            self.n, K_field, self.xi_flat, grad_bar, control=self.control, flux_goal=flux_goal,
+            toler_lin=self.toler_lin, maxiter=self.maxiter, K0=self.K0, n_devices=self.n_devices,
+        )
+        return EllipticSolution(grad_T, flux, delta, grad_T_bar_out, status, potential=T_prime)

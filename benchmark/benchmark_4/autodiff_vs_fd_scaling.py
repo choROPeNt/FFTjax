@@ -143,11 +143,11 @@ def build_forward(n, L, phase):
         C_field = jnp.where((phase == 0)[None, None, None, None, :],
                             C_matrix[..., None], C_fiber[..., None])
         eps_bar = jnp.zeros((3, 3)).at[0, 0].set(eps_axial)
-        _eps, sigma, _delta, _eps_bar_out, converged = solve_displacement_based(
+        _eps, sigma, _delta, _eps_bar_out, status = solve_displacement_based(
             n, C_field, xi_flat, eps_bar, CONTROL, stress_goal_zero,
             toler_lin=TOLER_LIN, maxiter=MAXITER,
         )
-        return jnp.mean(sigma[0, 0]), converged
+        return jnp.mean(sigma[0, 0]), status.converged
 
     return sigma_axial
 

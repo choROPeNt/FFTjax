@@ -46,14 +46,14 @@ Output
 ------
     <output>/<jobname>.h5
     <output>/<jobname>.xdmf
-    <output>/<stats>   -- one row per accepted increment: step, t, dt,
-        converged, converged_mech, converged_helm, iter_staggered, err_abs,
-        err_rel, wall_time, write_time, eps_bar_voigt (6,),
-        sigma_bar_voigt (6,), mises_stress, pressure, damage_mean,
-        damage_max (homogenized via post.fields.macroscopic_response).
-        ``stats`` is an optional config key, default "<jobname>_stats.npy"
-        -- its extension (.npy or .csv) picks the format, see
-        utils.io.stats.write_stats.
+    <output>/<stats>   -- one row per accepted increment (utils.io.stats.
+        StatsTable of the FractureIncrement): step, t, dt, converged,
+        wall_time, then {staggered,mech,damage}_{converged,iterations,residual}
+        (mech/damage CG iterations summed over the sweeps, staggered residual
+        = err_abs), eps_bar (6,), sigma_bar (6,), mises_stress, pressure,
+        damage_mean, damage_max, err_rel. ``stats`` is an optional config key,
+        default "<jobname>_stats.npy" -- its extension (.npy or .csv) picks
+        the format.
 """
 
 import argparse
@@ -71,14 +71,12 @@ import jax.numpy as jnp
 
 from materialmodels.base import PhaseFieldMaterial
 from materialmodels.factory import build_material
-from post.fields import homogenize, macroscopic_response
 from problems.fracture import solve_fracture_incremental
-from solvers.solution import FractureSolution
 from utils.config import load_config
 from utils.io.reader import SimulationReader
-from utils.io.stats import write_stats
+from utils.io.stats import StatsTable
 from utils.io.xdmf_writer import IncrementalWriter
-from utils.monitor import add_log_level_argument, get_monitor, monitor_from
+from utils.monitor import add_log_level_argument, monitor_from
 
 
 def main():
@@ -145,61 +143,25 @@ def main():
     # see utils.io.stats.write_stats. Default unchanged if `stats` is omitted.
     stats_path = Path(output) / cfg.get("stats", f"{jobname}_stats.npy")
 
-    # ── solve (single/fixed/automatic all go through the same API; the writer
-    #    is handed in so solve_fracture_incremental writes each accepted
-    #    increment itself, as it's produced -- on_increment prints live for
-    #    the same reason, instead of only after the whole solve returns) ────
-    _STATS_DTYPE = np.dtype([
-        ("step", "i4"), ("t", "f8"), ("dt", "f8"), ("converged", "?"),
-        ("converged_mech", "?"), ("converged_helm", "?"),
-        ("iter_staggered", "i4"), ("err_abs", "f8"), ("err_rel", "f8"),
-        ("wall_time", "f8"), ("write_time", "f8"),
-        ("eps_bar_voigt", "f8", (6,)), ("sigma_bar_voigt", "f8", (6,)),
-        ("mises_stress", "f8"), ("pressure", "f8"),
-        ("damage_mean", "f8"), ("damage_max", "f8"),
-    ])
-    stats_rows = []
-
-    def _report(r, write_time):
-        sol = cast(FractureSolution, r.solution)
-        eps_bar, sigma_bar = homogenize(sol.eps, sol.sigma)
-        resp = macroscopic_response(eps_bar, sigma_bar, scalars={"damage": sol.d})
-        # Fields for the monitor's step line, which adds the clock and the
-        # solve/write/total split -- see utils.monitor.
-        mon = get_monitor()
-        mon.note(f"t={r.t:.4f}  dt={r.dt:.4f}  converged={bool(sol.converged)}  "
-                 f"staggered_iters={sol.iter_staggered:3d}  d_max={resp['damage_max']:.4f}",
-                 kind="increment")
-        # Voigt order: [11, 22, 33, 12, 13, 23]
-        eps_v, sigma_v = resp["eps_bar"], resp["sigma_bar"]
-        mon.detail(f"           eps_bar   voigt = [{' '.join(f'{v: .4e}' for v in eps_v)}]", kind="increment")
-        mon.detail(f"           sigma_bar voigt = [{' '.join(f'{v: .4e}' for v in sigma_v)}]", kind="increment")
-        mon.detail(f"           mises_stress = {resp['mises_stress']:.4e}   pressure = {resp['pressure']:.4e}",
-                   kind="increment")
-        stats_rows.append((
-            r.step, r.t, r.dt, bool(sol.converged),
-            bool(sol.converged_mech), bool(sol.converged_helm),
-            sol.iter_staggered, sol.err_abs, sol.err_rel,
-            r.wall_time, write_time, eps_v, sigma_v,
-            resp["mises_stress"], resp["pressure"],
-            resp["damage_mean"], resp["damage_max"],
-        ))
-
+    # ── solve: writer and stats table observe each accepted increment ─────────
+    stats = StatsTable(extra=lambda r: {"err_rel": float(r.solution.err_rel)})
     mode = scfg.get("mode", "single")
-    with monitor_from(cfg, args.log_level), IncrementalWriter(stem, grid_shape=n, grid_length=L) as w:
+    static = {
+        "phase":       phase_np.reshape(n).astype(np.float32),
+        "orientation": orientations_np.T.reshape(*n, 3).astype(np.float64),
+    }
+    with monitor_from(cfg, args.log_level), IncrementalWriter(stem, grid_shape=n, grid_length=L, static_fields=static) as w:
         # step 0 -- initial condition (t=0): whatever damage state was loaded
         # in (zero for a fresh geometry file), zero strain/stress/displacement.
-        step0_fields = {
-            "phase":        phase_np.reshape(n).astype(np.float32),
+        w.write_increment(0, {
+            **static,
             "strain":       np.zeros((*n, 6)),
             "stress":       np.zeros((*n, 6)),
             "von_mises":    np.zeros(n),
             "displacement": np.zeros((*n, 3)),
             "damage":       d_init_np.reshape(n).astype(np.float64),
             "strain_energy_pos": np.zeros(n),
-            "orientation":  orientations_np.T.reshape(*n, 3).astype(np.float64),
-        }
-        w.write_increment(0, step0_fields, time=0.0)
+        }, time=0.0)
 
         results = solve_fracture_incremental(
             n, L, phase, materials, eps_bar_target,
@@ -229,13 +191,11 @@ def main():
             factor_dec   = float(scfg.get("factor_dec", 0.5)),
             max_cutbacks = int(scfg.get("max_cutbacks", 5)),
             max_steps    = int(scfg.get("max_steps", 1000)),
-            writer       = w,
-            orientation  = jnp.array(orientations_np),
-            on_increment = _report,
+            observers    = [w, stats],
         )
 
-    final_sol = cast(FractureSolution, results[-1].solution)
     final = results[-1]
+    final_sol = final.solution
     with h5py.File(stem + ".h5", "a") as f:
         f.attrs["n"] = np.array(n, dtype=int)
         f.attrs["L"] = np.array(L, dtype=float)
@@ -260,10 +220,10 @@ def main():
         f.attrs["t_final"]     = float(final.t)
         f.attrs["d_max_final"] = float(jnp.max(final_sol.d))
 
-    write_stats(stats_path, _STATS_DTYPE, stats_rows)
+    stats.write(stats_path)
 
     print(f"Written → {stem}.h5 / .xdmf")
-    print(f"Written → {stats_path}  ({stats_path.suffix[1:]}: {_STATS_DTYPE.names})")
+    print(f"Written → {stats_path}  ({stats_path.suffix[1:]}: {stats.dtype.names})")
     print("Open the .xdmf in ParaView with the 'Xdmf3ReaderT' reader.")
 
 

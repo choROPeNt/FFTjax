@@ -16,12 +16,12 @@ from operators.fft_distributed import (
 from operators.general_functions import ddot42
 from operators.green import GreenOperatorBasic
 from operators.projection import Gamma0Operator
-from solvers.elliptic.vector.base import ElasticitySolver
+from solvers.elliptic.base import EllipticSolver
 from solvers.elliptic.vector.mixed_bc import (
     _HasG, _ZERO_CONTROL, _active_pairs, sm2sv, solve_mixed_bc_dc_identity, sv2sm,
 )
 from solvers.krylov.cg import cg_solve, cg_solve_pmap
-from solvers.solution import ElasticitySolution
+from solvers.types import EllipticSolution, SolveStatus
 
 
 def solve_lippmann_schwinger(
@@ -33,7 +33,7 @@ def solve_lippmann_schwinger(
     toler_lin:   float = 1e-4,
     maxiter:     int = 1000,
     n_devices: int | None = None,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
     Krylov Lippmann-Schwinger CG solve (pure strain BC):
 
@@ -54,7 +54,7 @@ def solve_lippmann_schwinger(
     Returns
     -------
     eps, sigma, delta : (3, 3, Nv) strain, stress, strain correction
-    converged         : bool
+    status            : SolveStatus of the CG solve
     """
     Nv = prod(n)
     resolved_n_devices = choose_device_count(n, n_devices)
@@ -76,13 +76,13 @@ def solve_lippmann_schwinger(
     bb     = -gamma0(sigma0 - sg).reshape(-1)
 
     x0 = jnp.zeros_like(bb)
-    delta_flat, converged = cg_solve(A_op, bb, x0, toler_lin, maxiter)
+    delta_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter)
 
     delta = delta_flat.reshape(3, 3, Nv)
     eps   = eps0 + delta
     sigma = ddot42(C_field, eps)
 
-    return eps, sigma, delta, converged
+    return eps, sigma, delta, status
 
 
 def _solve_lippmann_schwinger_sharded(
@@ -94,7 +94,7 @@ def _solve_lippmann_schwinger_sharded(
     toler_lin:   float,
     maxiter:     int,
     n_devices:   int,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """``n_devices > 1`` body of solve_lippmann_schwinger: one ``shard_map``, fields kept sharded."""
     n_local = (n[0] // n_devices, n[1], n[2])
 
@@ -125,48 +125,18 @@ def _solve_lippmann_schwinger_sharded(
         bb = -gamma0_local(sigma0_local - sg_local).reshape(-1)
 
         x0 = jnp.zeros_like(bb)
-        delta_flat, converged = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter, axis_name="i")
+        delta_flat, status = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter, axis_name="i")
 
         delta_local = delta_flat.reshape(3, 3, Nv_local)
         eps_local = eps0_local + delta_local
         sigma_local = ddot42(C_local, eps_local)
-        return eps_local, sigma_local, delta_local, converged
+        return eps_local, sigma_local, delta_local, status
 
     return x_slab_shard_map(
         solve_local, n_devices,
         in_specs=(x_slab_spec(5), x_slab_spec(5), x_slab_spec(3)),
         out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P()),
     )(C_sharded, G_sharded, sg_sharded)
-
-
-class LippmannSchwingerSolver(ElasticitySolver):
-    """ElasticitySolver for ``solve_lippmann_schwinger`` (pure strain BC)."""
-
-    def __init__(
-        self,
-        n:           Tuple[int, ...],
-        green_op:    LinearOperator,
-        toler_lin:   float = 1e-4,
-        maxiter:     int = 1000,
-        n_devices: int | None = None,
-    ):
-        self.n = n
-        self.green_op = green_op
-        self.toler_lin = toler_lin
-        self.maxiter = maxiter
-        self.n_devices = n_devices
-
-    def solve(
-        self,
-        C_field:     jnp.ndarray,
-        eps_bar:     jnp.ndarray,
-        stress_goal: jnp.ndarray | None = None,
-    ) -> ElasticitySolution:
-        eps, sigma, delta, converged = solve_lippmann_schwinger(
-            self.n, C_field, self.green_op, eps_bar, stress_goal, self.toler_lin, self.maxiter,
-            n_devices=self.n_devices,
-        )
-        return ElasticitySolution(eps, sigma, delta, converged)
 
 
 def solve_lippmann_schwinger_dc(
@@ -179,7 +149,7 @@ def solve_lippmann_schwinger_dc(
     toler_lin:         float = 1e-4,
     maxiter:           int = 1000,
     n_devices:       int | None = None,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
     Mixed BC in one CG solve via the DC-bin identity (Kabel et al 2016); see
     ``solve_mixed_bc_dc_identity``. A cross-check for the primary route,
@@ -206,7 +176,7 @@ def solve_lippmann_schwinger_mixed_bc(
     maxiter_outer:     int = 50,
     C0:                jnp.ndarray | None = None,
     n_devices:       int | None = None,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, int]:
+) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus, int]:
     """
     Mixed strain/stress BC by outer correction of ``eps_bar`` (Michel et al 1999).
 
@@ -231,17 +201,18 @@ def solve_lippmann_schwinger_mixed_bc(
     -------
     eps, sigma, delta : from the last inner solve
     eps_bar_out       : (3, 3) macroscopic strain, stress-controlled entries solved
-    converged         : inner CG and outer residual both converged
+    status            : SolveStatus; converged = inner CG and outer residual, CG
+                        iterations summed over the outer corrections
     n_iter_outer      : outer iterations run
     """
     pairs = _active_pairs(control)
 
     if not pairs:
-        eps, sigma, delta, converged = solve_lippmann_schwinger(
+        eps, sigma, delta, status = solve_lippmann_schwinger(
             n, C_field, green_op, eps_bar_guess, toler_lin=toler_lin, maxiter=maxiter,
             n_devices=n_devices,
         )
-        return eps, sigma, delta, eps_bar_guess, converged, 1
+        return eps, sigma, delta, eps_bar_guess, status, 1
 
     # The anisotropic voxel mean, not green_op's isotropized reference medium:
     # with that, this undamped step diverged (eps_bar ~1e21) on a carbon/epoxy RVE.
@@ -255,12 +226,14 @@ def solve_lippmann_schwinger_mixed_bc(
 
     eps_bar = eps_bar_guess
     converged_outer = False
+    cg_iterations = 0
 
     for it in range(1, maxiter_outer + 1):
-        eps, sigma, delta, converged = solve_lippmann_schwinger(
+        eps, sigma, delta, status = solve_lippmann_schwinger(
             n, C_field, green_op, eps_bar, toler_lin=toler_lin, maxiter=maxiter,
             n_devices=n_devices,
         )
+        cg_iterations = cg_iterations + status.iterations
         sigma_mean = jnp.mean(sigma, axis=-1)
         resid = sm2sv(macro_stress_goal - sigma_mean, pairs)
         # Relative to the current mean stress, not the target: a traction-free
@@ -271,11 +244,13 @@ def solve_lippmann_schwinger_mixed_bc(
             break
         eps_bar = eps_bar + sv2sm(jnp.linalg.solve(M, resid), pairs)
 
-    return eps, sigma, delta, eps_bar, jnp.logical_and(converged, converged_outer), it
+    status = SolveStatus(jnp.logical_and(status.converged, converged_outer), cg_iterations, status.residual)
+    return eps, sigma, delta, eps_bar, status, it
 
 
-class LippmannSchwingerMixedBCSolver(ElasticitySolver):
-    """ElasticitySolver for ``solve_lippmann_schwinger_mixed_bc``; mixed BC via ``control``."""
+class LippmannSchwingerSolver(EllipticSolver):
+    """EllipticSolver for ``solve_lippmann_schwinger_mixed_bc``; all-zero
+    ``control`` (default) is one plain ``solve_lippmann_schwinger``."""
 
     def __init__(
         self,
@@ -287,7 +262,7 @@ class LippmannSchwingerMixedBCSolver(ElasticitySolver):
         toler_outer:   float = 1e-6,
         maxiter_outer: int = 50,
         C0:            jnp.ndarray | None = None,
-        n_devices:   int | None = None,
+        n_devices:     int | None = None,
     ):
         self.n = n
         self.green_op = green_op
@@ -301,15 +276,15 @@ class LippmannSchwingerMixedBCSolver(ElasticitySolver):
 
     def solve(
         self,
-        C_field:     jnp.ndarray,
-        eps_bar:     jnp.ndarray,
-        stress_goal: jnp.ndarray | None = None,
-    ) -> ElasticitySolution:
-        sg = jnp.zeros((3, 3)) if stress_goal is None else stress_goal
-        eps, sigma, delta, eps_bar_out, converged, _n_iter_outer = solve_lippmann_schwinger_mixed_bc(
-            self.n, C_field, self.green_op, self.control, eps_bar, sg,
+        K_field:   jnp.ndarray,
+        grad_bar:  jnp.ndarray,
+        flux_goal: jnp.ndarray | None = None,
+    ) -> EllipticSolution:
+        sg = jnp.zeros((3, 3)) if flux_goal is None else flux_goal
+        eps, sigma, delta, eps_bar_out, status, _ = solve_lippmann_schwinger_mixed_bc(
+            self.n, K_field, self.green_op, self.control, grad_bar, sg,
             toler_lin=self.toler_lin, maxiter=self.maxiter,
             toler_outer=self.toler_outer, maxiter_outer=self.maxiter_outer, C0=self.C0,
             n_devices=self.n_devices,
         )
-        return ElasticitySolution(eps, sigma, delta, converged, eps_bar=eps_bar_out)
+        return EllipticSolution(eps, sigma, delta, eps_bar_out, status)

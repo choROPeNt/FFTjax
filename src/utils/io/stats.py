@@ -1,12 +1,13 @@
 """
 Per-increment solver stats, one row per accepted increment, written as a
 structured .npy or a flat CSV depending on the file extension (same rows).
+``StatsTable`` collects them as a problems.incremental observer.
 """
 
 import csv
 import io
 from pathlib import Path
-from typing import cast
+from typing import Any, Callable, cast
 
 import numpy as np
 
@@ -108,3 +109,56 @@ def load_table(path: str | Path) -> np.ndarray:
         return data.reshape(1) if data.shape == () else data
     else:
         raise ValueError(f"table path must end in .npy or .csv, got {path!r}")
+
+
+class StatsTable:
+    """
+    Observer (problems.incremental) collecting one row per increment: step,
+    t, dt, converged, wall_time, then ``{name}_converged/_iterations/_residual``
+    per entry of the solution's ``statuses()``, its ``macroscopic()`` and
+    ``extra(result)``, in that column order. Column types come from the first row.
+    """
+
+    def __init__(self, extra: Callable[[Any], dict[str, Any]] | None = None):
+        self.extra = extra
+        self.rows: list[dict[str, Any]] = []
+
+    def on_increment(self, result) -> None:
+        sol = result.solution
+        row: dict[str, Any] = {
+            "step": result.step, "t": result.t, "dt": result.dt,
+            "converged": bool(sol.converged), "wall_time": result.wall_time,
+        }
+        statuses = getattr(sol, "statuses", None)
+        for name, st in (statuses() if statuses else {}).items():
+            row[f"{name}_converged"] = bool(st.converged)
+            row[f"{name}_iterations"] = int(st.iterations)
+            row[f"{name}_residual"] = float(st.residual)
+        macroscopic = getattr(sol, "macroscopic", None)
+        if macroscopic is not None:
+            row.update(macroscopic())
+        if self.extra is not None:
+            row.update(self.extra(result))
+        self.rows.append(row)
+
+    @property
+    def dtype(self) -> np.dtype:
+        return np.dtype([_column(k, v) for k, v in self.rows[0].items()])
+
+    def array(self) -> np.ndarray:
+        """The rows as a structured array (subarray columns kept)."""
+        if not self.rows:
+            return np.zeros(0, dtype=[("step", "i4")])
+        dtype = self.dtype
+        return np.array([tuple(np.asarray(r[k]) for k in dtype.names) for r in self.rows], dtype=dtype)
+
+    def write(self, path: str | Path, *, comment: str | None = None) -> Path:
+        """``write_stats`` of the rows; .npy or .csv by extension."""
+        arr = self.array()
+        return write_stats(path, arr.dtype, [tuple(r) for r in arr], comment=comment)
+
+
+def _column(name: str, value: Any) -> tuple:
+    arr = np.asarray(value)
+    kind = {"b": "?", "i": "i8", "u": "i8"}.get(arr.dtype.kind, "f8")
+    return (name, kind, arr.shape) if arr.shape else (name, kind)

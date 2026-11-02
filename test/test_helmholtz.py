@@ -90,12 +90,12 @@ print(f"  analytical d   = {d_anal:.6f}")
 print(f"  mean(d_CG)     = {d_mean:.6f}")
 print(f"  std(d_CG)      = {d_std:.2e}   (should be ~0)")
 print(f"  relative error = {rel_err:.2e}   (should be <1e-6)")
-print(f"  converged      = {bool(conv_h)}")
+print(f"  converged      = {bool(conv_h.converged)}")
 print()
 print("  " + ("PASS" if rel_err < 1e-6 else "FAIL"))
 print()
 
-assert bool(conv_h)
+assert bool(conv_h.converged)
 assert rel_err < 1e-6
 
 # ── Check 2 — crack-line L, irreversibility ──────────────────────────────────
@@ -118,7 +118,7 @@ d_prev      = jnp.zeros((Nv,))
 d_out, conv_h = solve_damage_helmholtz_cg(L_crack, xi_flat, n, l0, Gc, d_prev,
                                            toler_cg=1e-8, maxiter=500)
 d_np = np.asarray(d_out).reshape(n)
-print(f"  converged = {bool(conv_h)}")
+print(f"  converged = {bool(conv_h.converged)}")
 print(f"  max(d)  = {float(jnp.max(d_out)):.4f}")
 print(f"  d at crack tip (x=40, y={j_crack}) = {d_np[40, j_crack, 0]:.4f}")
 
@@ -130,7 +130,7 @@ irrev_ok = bool(jnp.all(d_irrev >= d_out - 1e-12))
 print(f"  Irreversibility (d_new >= d_old): {'PASS' if irrev_ok else 'FAIL'}")
 print()
 
-assert bool(conv_h)
+assert bool(conv_h.converged)
 assert irrev_ok
 
 # ── Check 3 — length-scale sensitivity ───────────────────────────────────────

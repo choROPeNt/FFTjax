@@ -1,57 +1,17 @@
 """
-Thin wiring layer for the mechanical (elasticity) problem: pick a
-formulation, build C(x), pick a reference medium (lippmann_schwinger) or a
-mixed-BC control mask (displacement), solve, return the fields.
+Mechanical (elasticity) problem: build C(x), pick a formulation, solve.
 
-Scope of this first pass, matching what's actually built on the operators/
-and solvers/ stacks so far:
-- Reference-medium averaging (lippmann_schwinger only) is a plain arithmetic
-  mean of the materials' Lame parameters (matches what
-  notebooks/mechanics/lin-elastic_strain.ipynb already does by hand). This is a
-  placeholder for materialmodels/averaging.py's VoxelAveraging ABC, which
-  doesn't exist yet either -- swap it in here once built, this function's
-  signature shouldn't need to change.
-- Builds a solver (LippmannSchwingerSolver or DisplacementBasedSolver, both
-  ElasticitySolver) and calls .solve() -- not the plain solve_* functions --
-  so the ABC actually gets exercised by its real callers.
-- ``control`` (mixed macroscopic strain/stress BC) only has meaning for
-  formulation="displacement" -- lippmann_schwinger's reference-medium
-  approach can't do stress-controlled macroscopic directions, so a nonzero
-  control there raises a clear error rather than silently ignoring it.
-- One public entry point, ``solve_mechanics``: its ``stepping`` argument
-  picks a single full-eps_bar solve or a load-stepped one (Abaqus-*STATIC
-  style, via problems.incremental) -- it always returns list[IncrementResult]
-  regardless of ``stepping``, so callers (including a jax.vmap/jax.jit'd
-  one, see notebooks/mechanics/lin-elastic_strain_vmap.ipynb) have one consistent
-  return shape and don't need to special-case "single" against the two
-  load-stepped modes.
-
-``solve_displacement_based_nonlinear`` (bottom of this file) is a second,
-separate entry point: a Newton-outer/CG-inner driver for a nonlinear local
-constitutive law (e.g. materialmodels.inelastic.plasticity_j2.J2Plasticity),
-where the tangent depends on the unknown strain and can't be assembled once
-up front the way solve_mechanics's C_field is. It lives here rather than in
-solvers/ for the same reason problems.fracture's staggered loop does (see
-that module's docstring): it's an iterative scheme built by repeatedly
-calling solvers/ primitives (here, one linear CG solve per Newton
-iteration), not itself a reusable numerical algorithm the way
-solvers.krylov.cg.cg_solve is -- keeping it here keeps solvers/ to its usual
-habit (operate on prepared arrays, no outer-loop control flow of its own).
-Unlike solve_mechanics, it does NOT go through materialmodels.assembly
-(the caller's own ``local_update`` callable already resolves materials/phase
-into a per-voxel stress+tangent). It supports the same mixed strain/stress
-``control``/``stress_goal`` convention as solve_displacement_based, ported
-into the Newton loop: the macroscopic strain on stress-controlled
-directions is its own Newton unknown (``eps_bar_free``), accumulated across
-iterations separately from the fluctuation ``delta`` -- see
-solve_displacement_based_nonlinear's own docstring for why that separation
-matters.
+``solve_mechanics`` is the entry point (single or load-stepped, always a list
+of IncrementResult whose ``.solution`` is a ``MechanicsIncrement``).
+``solve_displacement_based_nonlinear`` is the Newton-CG driver for nonlinear
+local laws (e.g. plasticity, one ``InelasticIncrement`` per load point); it
+takes the caller's ``local_update`` instead of assembling materials.
 """
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from functools import partial
-from typing import Any, Callable, Tuple, cast
+from typing import Any, Callable, NamedTuple, Sequence, Tuple
 from math import prod
 
 from jax import jit
@@ -62,18 +22,123 @@ from materialmodels.assembly import assemble_C_field
 from operators.fft_distributed import distributed_fft_flat, distributed_ifft_flat
 from operators.galerkin import build_galerkin_projector
 from operators.green import build_freq_grid, build_reference_green_operator, nyquist_safe_xi
-from post.fields import compute_displacement, field_to_grid, to_voigt, von_mises
-from problems.incremental import IncrementResult, solve_automatic, solve_fixed, solve_path
+from post.fields import homogenize, macroscopic_response, mechanical_fields
+from problems.incremental import IncrementResult, Observer, solve_stepping
+from solvers.elliptic.base import EllipticSolver
 from solvers.elliptic.vector.displacement_based import DisplacementBasedSolver
 from solvers.elliptic.vector.fourier_galerkin import FourierGalerkinSolver
-from solvers.elliptic.vector.lippmann_schwinger import LippmannSchwingerMixedBCSolver, LippmannSchwingerSolver
+from solvers.elliptic.vector.lippmann_schwinger import LippmannSchwingerSolver
 from solvers.elliptic.vector.mixed_bc import (
     _ZERO_CONTROL, _active_pairs, sv2sm as _sv2sm, sm2sv as _sm2sv,
 )
 from solvers.krylov.cg import cg_solve
-from solvers.solution import ElasticitySolution
-from utils.io.xdmf_writer import IncrementalWriter
-from utils.monitor import get_monitor
+from solvers.types import EllipticSolution, SolveStatus
+from utils.monitor import format_status, get_monitor
+
+FORMULATIONS = ("lippmann_schwinger", "displacement", "fourier_galerkin")
+
+
+class MechanicsIncrement(NamedTuple):
+    """One elasticity increment: an ``EllipticSolution`` under mechanics names."""
+
+    solution: EllipticSolution
+
+    @property
+    def eps(self) -> jnp.ndarray:
+        """(3, 3, Nv) strain."""
+        return self.solution.grad
+
+    @property
+    def sigma(self) -> jnp.ndarray:
+        """(3, 3, Nv) stress."""
+        return self.solution.flux
+
+    @property
+    def delta(self) -> jnp.ndarray:
+        """(3, 3, Nv) strain correction from the CG solve."""
+        return self.solution.delta
+
+    @property
+    def eps_bar(self) -> jnp.ndarray:
+        """(3, 3) macroscopic strain, stress-controlled entries solved."""
+        return self.solution.grad_bar
+
+    @property
+    def converged(self) -> jnp.ndarray:
+        return self.solution.converged
+
+    def statuses(self) -> dict[str, SolveStatus]:
+        return {"cg": self.solution.status}
+
+    def macroscopic(self) -> dict[str, Any]:
+        """Homogenized response (``post.fields.macroscopic_response``)."""
+        return macroscopic_response(*homogenize(self.eps, self.sigma))
+
+    def fields(self, n: Tuple[int, ...], L: Tuple[float, ...]) -> dict[str, np.ndarray]:
+        """Strain, stress, von Mises and displacement grids for the writer."""
+        return mechanical_fields(self.eps, self.sigma, self.eps_bar, n, L)
+
+
+class InelasticIncrement(NamedTuple):
+    """
+    One Newton solve of a stateful (plastic) material at one load point.
+
+    Attributes
+    ----------
+    eps, sigma : (3, 3, Nv) strain and stress
+    eps_p      : (3, 3, Nv) plastic strain, ``state[0]``
+    eps_bar    : (3, 3) macroscopic strain reached (stress-controlled entries solved)
+    state      : material state ``(eps_p, alpha)``; on non-convergence the
+                 last converged one (see solve_displacement_based_nonlinear)
+    converged  : Newton converged within maxiter_nr
+    n_iter     : Newton iterations run
+    """
+
+    eps:       jnp.ndarray
+    sigma:     jnp.ndarray
+    eps_p:     jnp.ndarray
+    eps_bar:   jnp.ndarray
+    state:     tuple
+    converged: bool
+    n_iter:    int
+
+    def statuses(self) -> dict[str, SolveStatus]:
+        """The Newton solve; its residual is not returned (NaN)."""
+        return {"newton": SolveStatus(self.converged, self.n_iter, float("nan"))}
+
+    def macroscopic(self) -> dict[str, Any]:
+        """Homogenized response (``post.fields.macroscopic_response``)."""
+        return macroscopic_response(*homogenize(self.eps, self.sigma))
+
+    def fields(self, n: Tuple[int, ...], L: Tuple[float, ...]) -> dict[str, np.ndarray]:
+        """``MechanicsIncrement.fields`` plus the accumulated plastic strain ``strain_p``."""
+        fields = mechanical_fields(self.eps, self.sigma, self.eps_bar, n, L)
+        fields["strain_p"] = np.asarray(self.state[1]).reshape(n).astype(np.float64)
+        return fields
+
+
+def build_elastic_solver(
+    formulation: str,
+    n:           Tuple[int, ...],
+    L:           Tuple[float, ...],
+    materials:   list,
+    scheme:      str = "rotated",
+    control:     Tuple[Tuple[int, ...], ...] = _ZERO_CONTROL,
+    toler_lin:   float = 1e-6,
+    maxiter:     int = 1000,
+    n_devices:   int | None = None,
+) -> EllipticSolver:
+    """The ``EllipticSolver`` of a formulation; parameters as ``solve_mechanics``."""
+    if formulation == "lippmann_schwinger":
+        green_op = build_reference_green_operator(n, L, materials, scheme=scheme, n_devices=n_devices)
+        return LippmannSchwingerSolver(n, green_op, control, toler_lin, maxiter, n_devices=n_devices)
+    if formulation == "displacement":
+        return DisplacementBasedSolver(n, build_freq_grid(n, L), control, toler_lin, maxiter,
+                                       n_devices=n_devices)
+    if formulation == "fourier_galerkin":
+        galerkin_op = build_galerkin_projector(n, L, scheme=scheme, n_devices=n_devices)
+        return FourierGalerkinSolver(n, galerkin_op, control, toler_lin, maxiter, n_devices=n_devices)
+    raise ValueError(f"unknown formulation {formulation!r}, expected one of {FORMULATIONS}")
 
 
 def _solve_mechanics_step(
@@ -88,196 +153,71 @@ def _solve_mechanics_step(
     stress_goal: jnp.ndarray | None = None,
     toler_lin:   float = 1e-6,
     maxiter:     int = 1000,
-    n_devices: int | None = None,
-) -> ElasticitySolution:
-    """
-    One mechanical equilibrium solve at a fixed macroscopic strain (no
-    load-stepping) -- the per-increment building block solve_mechanics
-    closes over as its ``solve_fn``. See solve_mechanics's docstring for
-    all parameters.
-    """
-    control_nonzero = any(any(row) for row in control)
-
-    # n=n opts assemble_C_field into building C_field directly as x-slabs
-    # when n_devices resolves to >1, instead of materializing the full
-    # (3,3,3,3,Nv) tensor on one device first -- this project's single
-    # largest per-voxel array, and what OOMs first on a large grid
-    # regardless of formulation (see assemble_C_field's own docstring and
-    # benchmark/benchmark_3/elastic_solve.py's investigation). Every
-    # formulation below resolves the identical device count from this same
-    # (n, n_devices) pair via its own choose_device_count call, so this
-    # stays in lockstep with whichever solver consumes C_field next.
+    n_devices:   int | None = None,
+) -> MechanicsIncrement:
+    """One solve at a fixed macroscopic strain; parameters as ``solve_mechanics``."""
+    solver = build_elastic_solver(formulation, n, L, materials, scheme, control,
+                                  toler_lin, maxiter, n_devices)
     C_field = assemble_C_field(materials, phase, n=n, n_devices=n_devices)
-
-    if formulation == "lippmann_schwinger":
-        # Reference medium + Green's operator: see module docstring for why
-        # this isn't materialmodels/averaging.py yet. n_devices=n_devices
-        # shards green_op.G's own construction the same way C_field's is
-        # above -- an equally large (3,3,3,3,Nv) tensor that OOMed on its
-        # own once C_field no longer did (benchmark_3's weave grids).
-        green_op = build_reference_green_operator(n, L, materials, scheme=scheme, n_devices=n_devices)
-
-        # Every branch here ultimately calls operators.projection.Gamma0Operator
-        # for its FFT-heavy inner apply, which auto-decomposes across
-        # jax.local_device_count() devices on its own -- n_devices only
-        # caps that auto-detection, it doesn't opt in/out of a separate
-        # formulation; on a single-device machine (n_devices=None, the
-        # default) this is the exact original single-device solve.
-        if control_nonzero:
-            solver = LippmannSchwingerMixedBCSolver(
-                n, green_op, control, toler_lin, maxiter, n_devices=n_devices,
-            )
-            return solver.solve(C_field, eps_bar, stress_goal)
-        else:
-            # stress_goal here (if given) is in LippmannSchwingerMixedBCSolver's
-            # macroscopic (3,3) convention, NOT the plain LippmannSchwingerSolver's
-            # unrelated per-voxel (3,3,Nv) one -- forwarding it unconditionally
-            # would either silently mean something different or (differing shape)
-            # crash inside solve_lippmann_schwinger's broadcasting. With no active
-            # stress-controlled direction there's nothing for it to apply to
-            # anyway, so it's correctly ignored here, matching
-            # problems.fracture._staggered_loop's equivalent dispatch.
-            solver = LippmannSchwingerSolver(n, green_op, toler_lin, maxiter, n_devices=n_devices)
-            return solver.solve(C_field, eps_bar)
-    elif formulation == "displacement":
-        xi_flat = build_freq_grid(n, L)
-        solver = DisplacementBasedSolver(n, xi_flat, control, toler_lin, maxiter, n_devices=n_devices)
-        return solver.solve(C_field, eps_bar, stress_goal)
-    elif formulation == "fourier_galerkin":
-        galerkin_op = build_galerkin_projector(n, L, scheme=scheme, n_devices=n_devices)
-
-        solver = FourierGalerkinSolver(n, galerkin_op, control, toler_lin, maxiter, n_devices=n_devices)
-        return solver.solve(C_field, eps_bar, stress_goal)
-    else:
-        raise ValueError(
-            f"unknown formulation {formulation!r}, expected 'lippmann_schwinger', "
-            f"'displacement', or 'fourier_galerkin'"
-        )
+    return MechanicsIncrement(solver.solve(C_field, eps_bar, stress_goal))
 
 
 def solve_mechanics(
-    n:           Tuple[int, ...],
-    L:           Tuple[float, ...],
-    phase:       jnp.ndarray,
-    materials:   list,
-    eps_bar:     jnp.ndarray,
-    stepping:    str = "single",
-    formulation: str = "lippmann_schwinger",
-    scheme:      str = "rotated",
-    control:     Tuple[Tuple[int, ...], ...] | None = None,
-    stress_goal: jnp.ndarray | None = None,
-    toler_lin:   float = 1e-6,
-    maxiter:     int = 1000,
-    n_devices: int | None = None,
-    dt:          float | None = None,
-    dt_init:     float = 0.1,
-    dt_min:      float = 1e-4,
-    dt_max:      float = 0.5,
-    factor_inc:  float = 1.5,
-    factor_dec:  float = 0.5,
+    n:            Tuple[int, ...],
+    L:            Tuple[float, ...],
+    phase:        jnp.ndarray,
+    materials:    list,
+    eps_bar:      jnp.ndarray,
+    stepping:     str = "single",
+    formulation:  str = "lippmann_schwinger",
+    scheme:       str = "rotated",
+    control:      Tuple[Tuple[int, ...], ...] | None = None,
+    stress_goal:  jnp.ndarray | None = None,
+    toler_lin:    float = 1e-6,
+    maxiter:      int = 1000,
+    n_devices:    int | None = None,
+    dt:           float | None = None,
+    dt_init:      float = 0.1,
+    dt_min:       float = 1e-4,
+    dt_max:       float = 0.5,
+    factor_inc:   float = 1.5,
+    factor_dec:   float = 0.5,
     max_cutbacks: int = 5,
-    max_steps:   int = 1000,
-    writer:       IncrementalWriter | None = None,
-    orientation:  jnp.ndarray | None = None,
-    on_increment: Callable[[IncrementResult, float], None] | None = None,
+    max_steps:    int = 1000,
+    observers:    Sequence[Observer] = (),
 ) -> list[IncrementResult]:
     """
-    Solve the mechanical equilibrium problem on a phase-labelled periodic
-    voxel grid under a prescribed macroscopic strain (and, for
-    formulation="displacement", optionally mixed strain/stress control),
-    optionally load-stepped up to eps_bar (Abaqus-*STATIC style).
+    Mechanical equilibrium on a phase-labelled periodic grid under a
+    macroscopic strain, optionally with mixed strain/stress control and load stepping.
 
     Parameters
     ----------
-    n, L        : grid shape and physical domain size
-    phase       : (Nv,) int      phase index per voxel (0-based)
-    materials   : list           each implements .elastic_stiffness_tensor(), .lam, .mu
-                  (see materialmodels.elastic.isotropic.LinearElasticIsotropic)
-    eps_bar     : (3, 3)         macroscopic strain at t=1 (the full load);
-                  entries where ``control == 1`` are ignored (solved for
-                  instead)
-    stepping    : "single"    -- one solve at the full eps_bar (default).
-                  "fixed"     -- equal load-fraction increments of size ``dt``
-                                 (problems.incremental.solve_fixed).
-                  "automatic" -- adaptive load-fraction step, grown on
-                                 convergence, cut back and retried on
-                                 non-convergence (problems.incremental.
-                                 solve_automatic; dt_init/_min/_max,
-                                 factor_inc/_dec, max_cutbacks, max_steps all
-                                 forwarded to it).
-    formulation : "lippmann_schwinger" (reference-medium; mixed BC via an
-                  outer iterative correction, Michel et al 1999, see
-                  solvers.elliptic.vector.lippmann_schwinger.
-                  solve_lippmann_schwinger_mixed_bc and notes/controll.md),
-                  "displacement" (true heterogeneous tangent, supports mixed
-                  BC via a bordered CG system), or "fourier_galerkin"
-                  (Vondrejc et al 2014 -- no reference medium, supports mixed
-                  BC via the DC-bin identity scheme, Lucarini & Segurado
-                  2019a; see operators.galerkin.GalerkinProjector and
-                  solvers.elliptic.vector.mixed_bc)
-    scheme      : "standard" (GreenOperatorBasic / GalerkinProjector, standard) or
-                  "rotated" (GreenOperatorWillot / GalerkinProjector, rotated)
-                  -- used by formulation="lippmann_schwinger" and "fourier_galerkin"
-    control     : (3, 3) 0/1 mask, 1 = stress-controlled, 0 = strain-controlled.
-                  None (default) = pure strain BC (all zero). Supported by
-                  all three formulations.
-    stress_goal : formulation-specific -- see ElasticitySolver.solve's
-                  docstring. lippmann_schwinger (control all-zero only):
-                  (3, 3, Nv) per-voxel target stress field or None (zero).
-                  Otherwise (any formulation with nonzero ``control``,
-                  displacement, fourier_galerkin): (3, 3) macroscopic target
-                  stress, used only on ``control``-marked entries.
-    toler_lin, maxiter : CG tolerance / iteration cap
-    n_devices : caps the device count every formulation auto-detects for
-                  domain-decomposing its FFT calls -- "lippmann_schwinger"
-                  (any control) and "fourier_galerkin" via
-                  operators.projection.Gamma0Operator, "displacement" via
-                  operators.fft_distributed.distributed_fft_flat (see
-                  solvers.elliptic.vector.displacement_based). None
-                  (default) uses whatever jax.local_device_count() reports;
-                  on a single-device machine (the common case) this is a
-                  no-op, the exact original single-device solve for every
-                  formulation.
+    n, L        : grid shape and domain size
+    phase       : (Nv,) int phase index
+    materials   : material per phase
+    eps_bar     : (3, 3) macroscopic strain at t = 1; stress-controlled entries ignored
+    stepping    : "single" (one solve), "fixed" (increments of ``dt``) or
+                  "automatic" (adaptive with cutbacks, see problems.incremental)
+    formulation : "lippmann_schwinger" (reference medium; mixed BC by outer
+                  correction), "displacement" (true tangent, bordered CG) or
+                  "fourier_galerkin" (no reference medium, DC-identity mixed BC)
+    scheme      : "standard" or "rotated" (lippmann_schwinger, fourier_galerkin)
+    control     : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
+    stress_goal : (3, 3) macroscopic target stress, stress-controlled entries only (None = 0)
+    toler_lin, maxiter : CG tolerance and iteration cap
+    n_devices   : device cap for domain decomposition (None = all)
     dt, dt_init, dt_min, dt_max, factor_inc, factor_dec, max_cutbacks, max_steps :
-                  load-stepping controls, forwarded to solve_fixed/
-                  solve_automatic -- see problems.incremental. ``dt`` is
-                  required for stepping="fixed"; the rest are only used by
-                  stepping="automatic".
-    writer        : if given, gets one write_increment(step, fields, time=t)
-                  call per *accepted* increment (never for a failed cutback
-                  attempt -- see problems.incremental's on_increment docs) --
-                  strain/stress/von_mises/displacement, plus phase (and
-                  orientation, if given). This is the only part of this
-                  function that knows about XDMF/HDF5 output; the caller
-                  still owns opening/closing the writer (its file path is a
-                  script/config concern, not this problem-wiring layer's).
-    orientation   : (3, Nv) float, only used for the ``writer`` output
-                  (constant across increments); pass None to omit it from
-                  the fields.
-    on_increment  : an additional, caller-supplied callback
-                  ``(result, write_time) -> None`` invoked once per accepted
-                  increment (after the writer, if any) -- e.g. a print/log
-                  callback, so progress is reported live as each increment
-                  converges rather than only after the whole solve returns.
-                  ``write_time`` is the wall-clock seconds spent in this
-                  function's own post-processing + write_increment call (0.0
-                  if ``writer`` is None) -- kept separate from
-                  ``result.wall_time`` (which is the solve alone, measured
-                  in problems.incremental) so a caller can tell solve cost
-                  and write cost apart instead of only seeing their sum.
+                  load-stepping controls (``dt`` required for "fixed")
+    observers   : per-increment observers (IncrementalWriter, Monitor,
+                  StatsTable, callables), see problems.incremental
 
     Returns
     -------
-    list[IncrementResult] -- always a list, even for stepping="single" (one
-    element, t=1.0), so callers have one consistent return shape regardless
-    of the stepping choice. Each element's ``.solution`` is an
-    ElasticitySolution; its ``.eps_bar`` is None unless
-    formulation="displacement", in which case it's the macroscopic strain
-    with any stress-controlled entries filled in.
+    list[IncrementResult], one per increment; ``.solution`` is a MechanicsIncrement
     """
     control = control if control is not None else _ZERO_CONTROL
 
-    def solve_fn(t: float) -> ElasticitySolution:
+    def solve_fn(t: float) -> MechanicsIncrement:
         return _solve_mechanics_step(
             n, L, phase, materials, t * eps_bar,
             formulation=formulation, scheme=scheme, control=control,
@@ -285,55 +225,11 @@ def solve_mechanics(
             n_devices=n_devices,
         )
 
-    def _on_increment(result: IncrementResult) -> None:
-        write_time = 0.0
-        if writer is not None:
-            with get_monitor().stage("write") as st_write:
-                sol = cast(ElasticitySolution, result.solution)
-                eps_grid   = field_to_grid(sol.eps, n)
-                sigma_grid = field_to_grid(sol.sigma, n)
-                sigma_vm   = von_mises(sigma_grid)
-                # sol.eps_bar (displacement formulation only) is the *solved*
-                # macroscopic strain -- stress-controlled entries filled in with
-                # their actual result, e.g. Poisson contraction under a free
-                # lateral surface. The prescribed eps_bar has zeros there instead,
-                # so falling back to it would silently drop that contraction from
-                # the displacement field's macroscopic part (sol.eps itself is
-                # unaffected -- the solver embeds the true mean directly in its
-                # DC frequency mode, so stress/modulus are correct either way).
-                eps_bar_u  = sol.eps_bar if sol.eps_bar is not None else result.t * eps_bar
-                u_grid     = compute_displacement(sol.eps, eps_bar_u, n, L)
-                fields = {
-                    "phase":        np.asarray(phase).reshape(n).astype(np.float32),
-                    "strain":       to_voigt(eps_grid).astype(np.float64),
-                    "stress":       to_voigt(sigma_grid).astype(np.float64),
-                    "von_mises":    sigma_vm.astype(np.float64),
-                    "displacement": u_grid.astype(np.float64),
-                }
-                if orientation is not None:
-                    fields["orientation"] = np.asarray(orientation).T.reshape(*n, 3).astype(np.float64)
-                writer.write_increment(result.step, fields, time=result.t)
-            write_time = st_write.elapsed
-        if on_increment is not None:
-            on_increment(result, write_time)
-
-    if stepping == "single":
-        return solve_path(solve_fn, [1.0], on_increment=_on_increment)
-    elif stepping == "fixed":
-        if dt is None:
-            raise ValueError("stepping='fixed' requires dt")
-        return solve_fixed(solve_fn, dt, on_increment=_on_increment)
-    elif stepping == "automatic":
-        return solve_automatic(
-            solve_fn, dt_init=dt_init, dt_min=dt_min, dt_max=dt_max,
-            factor_inc=factor_inc, factor_dec=factor_dec,
-            max_cutbacks=max_cutbacks, max_steps=max_steps,
-            on_increment=_on_increment,
-        )
-    else:
-        raise ValueError(
-            f"unknown stepping {stepping!r}, expected 'single', 'fixed', or 'automatic'"
-        )
+    return solve_stepping(
+        solve_fn, stepping, observers, dt=dt,
+        dt_init=dt_init, dt_min=dt_min, dt_max=dt_max, factor_inc=factor_inc,
+        factor_dec=factor_dec, max_cutbacks=max_cutbacks, max_steps=max_steps,
+    )
 
 
 def solve_displacement_based_nonlinear(
@@ -625,7 +521,7 @@ def solve_displacement_based_nonlinear(
             return pack(z_du, z_sv)
 
         x0 = jnp.zeros_like(bb)
-        x_flat, cg_converged = cg_solve(A_op, bb, x0, toler_lin, maxiter_lin, M=M)
+        x_flat, cg_status = cg_solve(A_op, bb, x0, toler_lin, maxiter_lin, M=M)
 
         # Folded in here (rather than left for the caller, as the pre-fix
         # code did) so this FFT call also runs inside this jit trace: du_sol's
@@ -635,7 +531,7 @@ def solve_displacement_based_nonlinear(
         # in it, safe to stay outside).
         du_sol, sv_sol = unpack(x_flat)
         delta_update = strain_from_correction(du_sol)
-        return delta_update, sv_sol, cg_converged
+        return delta_update, sv_sol, cg_status
 
     mon = get_monitor()
     for n_iter in range(1, maxiter_nr + 1):
@@ -662,8 +558,8 @@ def solve_displacement_based_nonlinear(
             # the equation it encodes -- mean(sigma_k + C_tan : deps) = stress_goal
             # -- exactly as it was.
             bb = pack((-residual_div).reshape(-1), residual_extra)
-            delta_update, sv_sol, cg_converged = _cg_correction(C_tan_k, bb)
-            it.note("cg=ok" if bool(cg_converged) else "cg=NOT converged")
+            delta_update, sv_sol, cg_status = _cg_correction(C_tan_k, bb)
+            it.note(format_status("cg", cg_status))
 
             delta = delta + delta_update
             eps_bar_free = eps_bar_free + sv2sm(sv_sol)

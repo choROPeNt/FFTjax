@@ -61,11 +61,9 @@ field-data output (see CLAUDE.md's IO conventions) -- one
 alongside the JSON summary in OUT_DIR, ONLY when --write-fields is passed
 (off by default -- the write itself costs real time/device memory on top
 of the solve at these grid sizes, not worth paying on every quick sweep).
-Mirrors exactly what problems.mechanics.solve_mechanics's own writer=
-support writes (field_to_grid/to_voigt/compute_displacement, same field
-names) -- done by hand here instead of passed as writer= to that function,
-so yarn_index (not a production field) can be added to the same increment
-in one call.
+Same fields as MechanicsIncrement.fields() (post.fields.mechanical_fields),
+written by hand rather than through an IncrementalWriter observer so
+yarn_index (not a production field) goes into the same increment.
 
 Usage
 -----
@@ -97,9 +95,9 @@ import numpy as np
 from materialmodels.assembly import assemble_C_field
 from materialmodels.factory import build_material
 from operators.fft_distributed import choose_device_count
-from post.fields import compute_displacement, field_to_grid, homogenize, to_voigt, von_mises
+from post.fields import homogenize
 from problems.mechanics import solve_mechanics
-from solvers.solution import ElasticitySolution
+from problems.mechanics import MechanicsIncrement
 from utils.io.reader import SimulationReader
 from utils.io.xdmf_writer import IncrementalWriter
 
@@ -266,7 +264,7 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
     def _solve():
         results = solve_mechanics(n, L, phase, materials, EPS_BAR, formulation=formulation,
                                    scheme=scheme, toler_lin=TOLER_LIN, maxiter=MAXITER)
-        sol = cast(ElasticitySolution, results[0].solution)
+        sol = cast(MechanicsIncrement, results[0].solution)
         jax.block_until_ready(sol.sigma)
         return sol
 
@@ -286,23 +284,12 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
     mem_after_write = None
     if write_fields:
         t0 = time.perf_counter()
-        eps_grid = field_to_grid(sol.eps, n)
-        sigma_grid = field_to_grid(sol.sigma, n)
-        # sol.eps_bar is populated only by formulation="displacement" (mixed
-        # strain/stress BC) -- None for lippmann_schwinger's pure strain BC,
-        # where the prescribed EPS_BAR is exactly the macroscopic strain
-        # (stepping="single", never overridden here, always reaches t=1.0).
-        eps_bar_u = sol.eps_bar if sol.eps_bar is not None else EPS_BAR
-        u_grid = compute_displacement(sol.eps, eps_bar_u, n, L)
         with IncrementalWriter(os.path.join(OUT_DIR, stem), grid_shape=n, grid_length=L) as w:
             w.write_increment(0, {
                 "phase":        np.asarray(phase_np).reshape(n).astype(np.float32),
                 "yarn_index":   np.asarray(yarn_index_np).reshape(n).astype(np.int32),
                 "orientation":  np.asarray(orientations_np).T.reshape(*n, 3).astype(np.float64),
-                "strain":       to_voigt(eps_grid).astype(np.float64),
-                "stress":       to_voigt(sigma_grid).astype(np.float64),
-                "von_mises":    von_mises(sigma_grid).astype(np.float64),
-                "displacement": np.asarray(u_grid).astype(np.float64),
+                **sol.fields(n, L),
             }, time=0.0)
         write_time_s = time.perf_counter() - t0
         output_path = os.path.join(OUT_DIR, stem + ".xdmf")

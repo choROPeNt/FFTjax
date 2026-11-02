@@ -6,9 +6,9 @@ from typing import Tuple
 
 import jax.numpy as jnp
 
-from solvers.elliptic.vector.base import ElasticitySolver
+from solvers.elliptic.base import EllipticSolver
 from solvers.elliptic.vector.mixed_bc import _HasG, _ZERO_CONTROL, solve_mixed_bc_dc_identity
-from solvers.solution import ElasticitySolution
+from solvers.types import EllipticSolution, SolveStatus
 
 
 def solve_fourier_galerkin(
@@ -21,7 +21,7 @@ def solve_fourier_galerkin(
     toler_lin:         float = 1e-4,
     maxiter:           int = 1000,
     n_devices:       int | None = None,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
     Fourier-Galerkin scheme (Vondrejc et al 2014; Lucarini, Upadhyay & Segurado
     2022, alg. 5) with mixed strain/stress BC: ``solve_mixed_bc_dc_identity``
@@ -42,7 +42,7 @@ def solve_fourier_galerkin(
     -------
     eps, sigma, delta : (3, 3, Nv) strain, stress, strain correction
     eps_bar_out       : (3, 3) macroscopic strain, stress-controlled entries solved
-    converged         : bool
+    status            : SolveStatus of the CG solve
     """
     control = control if control is not None else _ZERO_CONTROL
     macro_stress_goal = jnp.zeros((3, 3)) if macro_stress_goal is None else macro_stress_goal
@@ -52,8 +52,8 @@ def solve_fourier_galerkin(
     )
 
 
-class FourierGalerkinSolver(ElasticitySolver):
-    """ElasticitySolver for ``solve_fourier_galerkin``; mixed BC via ``control``."""
+class FourierGalerkinSolver(EllipticSolver):
+    """EllipticSolver for ``solve_fourier_galerkin``; mixed BC via ``control``."""
 
     def __init__(
         self,
@@ -73,13 +73,13 @@ class FourierGalerkinSolver(ElasticitySolver):
 
     def solve(
         self,
-        C_field:     jnp.ndarray,
-        eps_bar:     jnp.ndarray,
-        stress_goal: jnp.ndarray | None = None,
-    ) -> ElasticitySolution:
-        eps, sigma, delta, eps_bar_out, converged = solve_fourier_galerkin(
-            self.n, C_field, self.galerkin_op, eps_bar,
-            self.control, stress_goal, self.toler_lin, self.maxiter,
+        K_field:   jnp.ndarray,
+        grad_bar:  jnp.ndarray,
+        flux_goal: jnp.ndarray | None = None,
+    ) -> EllipticSolution:
+        eps, sigma, delta, eps_bar_out, status = solve_fourier_galerkin(
+            self.n, K_field, self.galerkin_op, grad_bar,
+            self.control, flux_goal, self.toler_lin, self.maxiter,
             n_devices=self.n_devices,
         )
-        return ElasticitySolution(eps, sigma, delta, converged, eps_bar=eps_bar_out)
+        return EllipticSolution(eps, sigma, delta, eps_bar_out, status)

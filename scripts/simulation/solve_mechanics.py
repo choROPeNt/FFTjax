@@ -71,8 +71,10 @@ Output
     <output>/<jobname>[_<case>].h5
     <output>/<jobname>[_<case>].xdmf
     <output>/<jobname>[_<case>]_stats.npy   -- one structured-array row per
-        accepted increment: step, t, dt, converged, wall_time, write_time,
-        eps_bar_voigt (6,), sigma_bar_voigt (6,) -- np.load(path) to read.
+        accepted increment: step, t, dt, converged, wall_time,
+        cg_{converged,iterations,residual}, eps_bar (6,), sigma_bar (6,) in
+        Voigt order, mises_stress, pressure -- np.load(path) to read
+        (utils.io.stats.StatsTable).
     <output>/<jobname>_cases_summary.csv    -- sweeps only: one row per case
         with the final homogenized eps and sigma in Voigt order
         (11, 22, 33, 12, 13, 23), i.e. what an effective 6x6 is built from.
@@ -82,7 +84,6 @@ import argparse
 import sys
 from contextlib import nullcontext
 from pathlib import Path
-from typing import cast
 
 import h5py
 import numpy as np
@@ -93,23 +94,13 @@ import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on 
 import jax.numpy as jnp
 
 from materialmodels.factory import build_material
-from post.fields import homogenize, to_voigt
 from problems.mechanics import solve_mechanics
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases
-from solvers.solution import ElasticitySolution
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
+from utils.io.stats import StatsTable
 from utils.io.xdmf_writer import IncrementalWriter
-from utils.monitor import add_log_level_argument, get_monitor, monitor_from
-
-# per-increment solver + homogenization stats, saved to <stem>_stats.npy --
-# one structured-array row per accepted increment.
-_STATS_DTYPE = np.dtype([
-    ("step", "i4"), ("t", "f8"), ("dt", "f8"), ("converged", "?"),
-    ("wall_time", "f8"), ("write_time", "f8"),
-    ("eps_bar_voigt", "f8", (6,)), ("sigma_bar_voigt", "f8", (6,)),
-])
-
+from utils.monitor import add_log_level_argument, monitor_from
 
 def main():
     parser = argparse.ArgumentParser(
@@ -268,46 +259,23 @@ def _write_summary(stem: str, summaries: list[dict]) -> None:
 def run_case(*, name, stem, eps_bar, control, stress_goal, n, L, phase, phase_np,
              materials, orientations_np, mcfg, scfg, mode, write_fields, src) -> dict:
     """
-    One load case: solve (single/fixed/automatic all go through the same API),
-    write its increments, stats and metadata, and return a summary row.
-
-    The writer is handed to solve_mechanics so it writes each accepted
-    increment itself, as it is produced -- on_increment prints live for the
-    same reason, instead of only after the whole solve returns.
+    One load case: solve with the writer and a stats table as observers
+    (each accepted increment is written, and reported by the active monitor,
+    as it is produced), then write stats and metadata; returns a summary row.
     """
-    stats_rows = []
-
-    def _report(r, write_time):
-        sol = cast(ElasticitySolution, r.solution)
-        eps_bar_out, sigma_bar = homogenize(sol.eps, sol.sigma)
-        # Fields for the monitor's step line, which adds the clock and the
-        # solve/write/total split -- see utils.monitor.
-        mon = get_monitor()
-        mon.note(f"t={r.t:.4f}  dt={r.dt:.4f}  converged={bool(sol.converged)}", kind="increment")
-        # Voigt order: [11, 22, 33, 12, 13, 23]
-        eps_v   = to_voigt(np.asarray(eps_bar_out))
-        sigma_v = to_voigt(np.asarray(sigma_bar))
-        mon.detail(f"           eps_bar   voigt = [{' '.join(f'{v: .4e}' for v in eps_v)}]", kind="increment")
-        mon.detail(f"           sigma_bar voigt = [{' '.join(f'{v: .4e}' for v in sigma_v)}]", kind="increment")
-        stats_rows.append((
-            r.step, r.t, r.dt, bool(sol.converged),
-            r.wall_time, write_time, eps_v, sigma_v,
-        ))
-
-    writer_cm = (IncrementalWriter(stem, grid_shape=n, grid_length=L)
+    stats = StatsTable()
+    static = {
+        "phase":       phase_np.reshape(n).astype(np.float32),
+        "orientation": orientations_np.T.reshape(*n, 3).astype(np.float64),
+    }
+    writer_cm = (IncrementalWriter(stem, grid_shape=n, grid_length=L, static_fields=static)
                  if write_fields != "none" else nullcontext(None))
     with writer_cm as w:
         if w is not None and write_fields == "all":
-            # step 0 -- undeformed initial condition (t=0), so the output has a
-            # zero-strain reference frame before the first accepted increment.
-            w.write_increment(0, {
-                "phase":        phase_np.reshape(n).astype(np.float32),
-                "strain":       np.zeros((*n, 6)),
-                "stress":       np.zeros((*n, 6)),
-                "von_mises":    np.zeros(n),
-                "displacement": np.zeros((*n, 3)),
-                "orientation":  orientations_np.T.reshape(*n, 3).astype(np.float64),
-            }, time=0.0)
+            # step 0: the undeformed reference frame (t = 0)
+            w.write_increment(0, {**static, "strain": np.zeros((*n, 6)), "stress": np.zeros((*n, 6)),
+                                  "von_mises": np.zeros(n), "displacement": np.zeros((*n, 3))},
+                              time=0.0)
 
         results = solve_mechanics(
             n, L, phase, materials, eps_bar,
@@ -326,13 +294,11 @@ def run_case(*, name, stem, eps_bar, control, stress_goal, n, L, phase, phase_np
             factor_dec   = float(scfg.get("factor_dec", 0.5)),
             max_cutbacks = int(scfg.get("max_cutbacks", 5)),
             max_steps    = int(scfg.get("max_steps", 1000)),
-            writer       = w,
-            orientation  = jnp.array(orientations_np),
-            on_increment = _report,
+            observers    = [o for o in (w, stats) if o is not None],
         )
 
-    final_sol = cast(ElasticitySolution, results[-1].solution)
     final = results[-1]
+    final_sol = final.solution
     with h5py.File(stem + ".h5", "a") as f:
         f.attrs["n"] = np.array(n, dtype=int)
         f.attrs["L"] = np.array(L, dtype=float)
@@ -357,18 +323,17 @@ def run_case(*, name, stem, eps_bar, control, stress_goal, n, L, phase, phase_np
         f.attrs["converged"]   = bool(final_sol.converged)
         f.attrs["t_final"]     = float(final.t)
 
-    stats = np.array(stats_rows, dtype=_STATS_DTYPE)
-    stats_path = f"{stem}_stats.npy"
-    np.save(stats_path, stats)
+    stats_path = stats.write(f"{stem}_stats.npy")
+    table = stats.array()
 
     if write_fields != "none":
         print(f"Written → {stem}.h5 / .xdmf")
-    print(f"Written → {stats_path}  (structured array: {_STATS_DTYPE.names})")
+    print(f"Written → {stats_path}  (structured array: {table.dtype.names})")
 
     return {
         "name": name or "single", "ok": bool(final_sol.converged),
-        "eps_voigt": stats["eps_bar_voigt"][-1], "sig_voigt": stats["sigma_bar_voigt"][-1],
-        "wall": float(np.sum(stats["wall_time"])), "stem": stem,
+        "eps_voigt": table["eps_bar"][-1], "sig_voigt": table["sigma_bar"][-1],
+        "wall": float(np.sum(table["wall_time"])), "stem": stem,
     }
 
 

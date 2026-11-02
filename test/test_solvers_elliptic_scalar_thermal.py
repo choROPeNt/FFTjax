@@ -53,7 +53,7 @@ grad_bar = jnp.array([1.0, 0.5, -0.3])
 grad_T, flux, T_prime, delta, grad_bar_out, converged = solve_thermal_conduction(
     n, K_homog, xi_flat, grad_bar, toler_lin=1e-10, maxiter=2000,
 )
-assert bool(converged)
+assert bool(converged.converged)
 assert float(jnp.max(jnp.abs(T_prime))) < 1e-8, "homogeneous medium must have zero fluctuation"
 flux_bar = jnp.mean(flux, axis=-1)
 assert jnp.allclose(flux_bar, -k1 * grad_bar, atol=1e-8)
@@ -78,7 +78,7 @@ grad_bar_x = jnp.array([1.0, 0.0, 0.0])
 _, flux, _, _, _, converged = solve_thermal_conduction(
     n, K_field, xi_flat, grad_bar_x, toler_lin=1e-10, maxiter=2000,
 )
-assert bool(converged)
+assert bool(converged.converged)
 flux_bar = jnp.mean(flux, axis=-1)
 k_eff_x = -float(flux_bar[0]) / float(grad_bar_x[0])
 assert abs(k_eff_x - k_eff_series) < 1e-4, (k_eff_x, k_eff_series)
@@ -88,7 +88,7 @@ grad_bar_y = jnp.array([0.0, 1.0, 0.0])
 _, flux, _, _, _, converged = solve_thermal_conduction(
     n, K_field, xi_flat, grad_bar_y, toler_lin=1e-10, maxiter=2000,
 )
-assert bool(converged)
+assert bool(converged.converged)
 flux_bar = jnp.mean(flux, axis=-1)
 k_eff_y = -float(flux_bar[1]) / float(grad_bar_y[1])
 assert abs(k_eff_y - k_eff_parallel) < 1e-4, (k_eff_y, k_eff_parallel)
@@ -111,7 +111,7 @@ grad_T, flux, T_prime, delta, grad_bar_out, converged = solve_thermal_conduction
     n, K_field, xi_flat, grad_bar_x, control=control, flux_goal=flux_goal,
     toler_lin=1e-10, maxiter=3000,
 )
-assert bool(converged)
+assert bool(converged.converged)
 flux_bar = jnp.mean(flux, axis=-1)
 assert abs(float(flux_bar[1]) - float(flux_goal[1])) < 1e-4
 assert abs(float(flux_bar[2]) - float(flux_goal[2])) < 1e-4

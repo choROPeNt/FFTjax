@@ -64,7 +64,7 @@ from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from operators.fft_distributed import choose_device_count
 from problems.mechanics import solve_mechanics
-from solvers.solution import ElasticitySolution
+from problems.mechanics import MechanicsIncrement
 
 GRID_SIZES = [16, 24, 32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 512]
 OOM_EXIT_CODE = 137  # conventional 128 + SIGKILL(9), also used when we catch the error ourselves
@@ -96,14 +96,14 @@ SOLVER_FORMULATIONS: list[tuple[str, str, str]] = [
 ]
 
 
-def _solve_one(n, L, phase, formulation: str, scheme: str) -> ElasticitySolution:
+def _solve_one(n, L, phase, formulation: str, scheme: str) -> MechanicsIncrement:
     """One solve_mechanics call -- solve_mechanics always wraps its result in
     list[IncrementResult] (stepping="single" always gives exactly one)."""
     results = solve_mechanics(
         n, L, phase, MATERIALS, EPS_BAR, formulation=formulation, scheme=scheme,
         toler_lin=TOLER_LIN, maxiter=MAXITER,
     )
-    return cast(ElasticitySolution, results[0].solution)
+    return cast(MechanicsIncrement, results[0].solution)
 
 
 def bench(N, repeats=None):
