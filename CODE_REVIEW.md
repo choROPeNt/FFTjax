@@ -28,7 +28,7 @@ code change needed, an existing config key), **open**, **ruled out**.
 | R10 | robustness | Full-step Newton cycles across a kink (period 2), with accurate linear solves | **setting** `newton_line_search: 4`; confirmed in full runs (T3), pinned in `CLAUDE.md` |
 | R13 | **bug** | `solve_fracture.py` held every increment's fields on the GPU for the whole run: a 152^3 run filled 32 GB after 26 increments | **fixed** (2026-11-14, uncommitted) |
 | R4 | robustness | CG returns its last iterate, not its best | opt-in added (`linear_solver: cg_best`); measured: no gain |
-| R11 | performance | CG matvec: complex FFTs of full 3x3 fields, unknown transformed twice per iteration | open; 2.15x measured |
+| R11 | performance | CG matvec: complex FFTs of full 3x3 fields, unknown transformed twice per iteration | step 1 done (real FFTs, 6 components): same results, 2.2–2.4x per CG iteration at 152^3; step 2 open |
 | R6 | clarity | `scheme` is ignored for `formulation: displacement`, but written to the output as `rotated` | open |
 | R7 | performance | Plastic return + tangent evaluated on fibre voxels and discarded | open, minor |
 | R8 | clarity | `build_willot_freq` is not Willot's rotated scheme | open, not on the DP path |
@@ -254,7 +254,44 @@ displacement unknown kept in Fourier space between preconditioner and operator
 run time, so this is the largest remaining factor that needs no change of
 method. It needs a CG with its inner products taken in Fourier space
 (Parseval, half-spectrum weights) and care with the DC-bin and Nyquist
-conventions; not started.
+conventions.
+
+**Step 1, done 2026-11-14** (`build_newton_kernels(matvec="lean")`, the default
+on one device; `operators/mandel.py`): real FFTs and 6 Mandel components, the
+tangent handed from the residual to the correction as (6, 6, Nv). CG and its
+real-space unknown are unchanged; `matvec="full"` is the old path and what
+several devices still use. Measured (`sim/sim/18_lean_matvec`), on the CPU
+unless stated:
+
+- operator and preconditioner against the full ones on the same input: 2e-15
+  relative on random non-symmetric tangents (7 grids: odd, even, mixed, one
+  layer; 5 control masks), 3e-15 on the stored 24^3 damaged plastic states
+  (`test/test_problems_mechanics_lean_matvec.py`, `tools/t0_stored_states.py`);
+- CG on those states: the same iterations (460 / 460 to 1e-3 with 64 capped
+  voxels, 1,259 / 1,259 to 1e-7);
+- 24^3 reproducer to 5 %: the same 26 increments, 176 sweeps and 760 Newton
+  iterations, sigma_zz within 1.1e-12 relative at every load point;
+- time in the Newton solves of that run, on the CPU: 4,727 s -> 2,435 s (1.94x);
+- GPU, 152^3, per CG iteration in the compiled correction: 87 -> 39 ms and
+  98 -> 41 ms in two measurements, **2.2–2.4x**, taken next to a running
+  152^3 job (absolute times inflated). At 60^3 the gain could not be measured
+  next to that job: the time per iteration follows the turn-taking of the two
+  jobs, not the work;
+- GPU, one 60^3 increment replayed (5,379 capped voxels): the same 10 sweeps,
+  sigma_zz 1.6e-6 apart. The full code is as far from its own production run
+  of that increment: CG stops at its cap, unconverged, in most corrections
+  there, and the iterate it stops at depends on round-off.
+
+The 2.15x above compared two separately timed calls with one, on a GPU that
+may have been shared; it is not a measurement of this change.
+
+Whole sweeps on the GPU, measured in production (tangled 152^3, increment 30,
+the GPU to itself in both runs): the 107 sweeps the old code had done took
+9.82 h, the same sweeps with the lean matvec 4.43 h, **2.22x**. The damage
+change is identical in every one of them to the 4 printed digits, with 453
+Newton iterations in both.
+
+Step 2 (unknown kept in Fourier space) is not started.
 
 ---
 

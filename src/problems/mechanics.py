@@ -59,9 +59,12 @@ import jax.numpy as jnp
 import numpy as np
 
 from materialmodels.assembly import assemble_C_field
-from operators.fft_distributed import distributed_fft_flat, distributed_ifft_flat
+from operators.fft_distributed import choose_device_count, distributed_fft_flat, distributed_ifft_flat
 from operators.galerkin import build_galerkin_projector
 from operators.green import build_freq_grid, build_reference_green_operator, nyquist_safe_xi
+from operators.mandel import (
+    MANDEL_IJ, MANDEL_OF, SQRT2, mandel_to_sym, mandel_to_tangent, sym_to_mandel, tangent_to_mandel,
+)
 from post.fields import compute_displacement, field_to_grid, to_voigt, von_mises
 from problems.incremental import IncrementResult, solve_automatic, solve_fixed, solve_path
 from solvers.elliptic.vector.displacement_based import DisplacementBasedSolver
@@ -338,6 +341,7 @@ def solve_mechanics(
 
 
 _LINEAR_SOLVERS = ("cg", "cg_best", "gmres")
+_MATVECS = ("lean", "full")
 
 
 class NewtonKernels:
@@ -355,18 +359,26 @@ class NewtonKernels:
     and compiled afresh on every call: at 24^3 with a Drucker-Prager matrix
     that was 3.5 s of every staggered sweep, 44 % of its time, and 22 s (83 %)
     with a tabulated + exponential hardening law (FINDINGS.md F20).
+
+    ``matvec`` is how the operator and preconditioner of the correction are
+    evaluated ("lean" or "full", see build_newton_kernels). The tangent that
+    ``residual`` returns is in the form ``correction`` takes -- (6, 6, Nv)
+    Mandel for "lean", (3, 3, 3, 3, Nv) for "full" -- and is meant to be handed
+    from the one to the other, nothing else.
     """
 
     __slots__ = ("local_update", "config", "zero_mean", "residual", "correction",
-                 "linear_system")
+                 "linear_system", "matvec")
 
-    def __init__(self, local_update, config, zero_mean, residual, correction, linear_system):
+    def __init__(self, local_update, config, zero_mean, residual, correction, linear_system,
+                 matvec="full"):
         self.local_update = local_update
         self.config = config
         self.zero_mean = zero_mean
         self.residual = residual
         self.correction = correction
         self.linear_system = linear_system     # not jitted: (C_tan, iq, C0) -> (A_op, M)
+        self.matvec = matvec
 
     def check(self, local_update, config) -> None:
         """Raise if these kernels were built for a different problem than the
@@ -394,6 +406,7 @@ def build_newton_kernels(
     maxiter_lin:   int = 1000,
     n_devices:     int | None = None,
     linear_solver: str = "cg",
+    matvec:        str | None = None,
 ) -> NewtonKernels:
     """
     Compile the residual evaluation and the linearized correction of
@@ -407,22 +420,59 @@ def build_newton_kernels(
     has to come in through ``local_args``.
 
     Parameters are solve_displacement_based_nonlinear's own; they must match
-    the call the kernels are used in (checked there).
+    the call the kernels are used in (checked there). The one exception:
+
+    matvec : "lean", "full" or None -- how the operator and the preconditioner
+             of the Newton correction are evaluated; they are the same linear
+             maps either way (test/test_problems_mechanics_lean_matvec.py:
+             equal to round-off), so this is a cost setting, not a model one.
+             "full": complex FFTs of the whole spectrum, strain and stress as
+             (3, 3) fields, the tangent as (3, 3, 3, 3, Nv). "lean": real FFTs
+             (half spectrum), strain and stress as 6 Mandel components, the
+             tangent as (6, 6, Nv); needs a single device, since the
+             slab-decomposed FFT is complex-to-complex. None (default): "lean"
+             on one device, "full" on several. CG and its real-space unknown
+             are the same in both.
     """
     if linear_solver not in _LINEAR_SOLVERS:
         raise ValueError(
             f"linear_solver must be one of {_LINEAR_SOLVERS}, got {linear_solver!r}")
+    if matvec is not None and matvec not in _MATVECS:
+        raise ValueError(f"matvec must be one of {_MATVECS} or None, got {matvec!r}")
     control = control if control is not None else _ZERO_CONTROL
     config = _kernel_config(n, control, maxiter_lin, n_devices, linear_solver)
     n = config[0]
     Nv = prod(n)
     pairs = _active_pairs(control)
+    single_device = choose_device_count(n, n_devices) == 1
+    if matvec is None:
+        matvec = "lean" if single_device else "full"
+    elif matvec == "lean" and not single_device:
+        raise ValueError("matvec='lean' needs a single device: the slab-decomposed FFT "
+                         "has no real-to-complex transform")
+    lean = matvec == "lean"
 
     def fft_(x):
         return distributed_fft_flat(x, n, n_devices=n_devices)
 
     def ifft_(x):
         return distributed_ifft_flat(x, n, n_devices=n_devices)
+
+    # Real transforms of the lean matvec. The spectrum of a real field is
+    # Hermitian, so the half with k_z >= 0 holds all of it: rfftn returns
+    # that half, (.., n0, n1, n2 // 2 + 1), and irfftn takes it back. Every
+    # symbol applied in between (i xi, K0^-1) is the same array as in the
+    # full path, cut to that half, zero frequency and Nyquist planes included.
+    n2h = n[2] // 2 + 1
+
+    def rfft_(x):
+        return jnp.fft.rfftn(x.reshape(x.shape[:-1] + n), axes=(-3, -2, -1))
+
+    def irfft_(x_hat):
+        return jnp.fft.irfftn(x_hat, s=n, axes=(-3, -2, -1)).reshape(x_hat.shape[:-3] + (Nv,))
+
+    def half(symbol):
+        return symbol.reshape(symbol.shape[:-1] + n)[..., :n2h]
 
     # ── mixed-BC bookkeeping, same convention as solve_displacement_based
     #    (shared implementation, see solvers.elliptic.vector.mixed_bc) --
@@ -494,13 +544,25 @@ def build_newton_kernels(
         residual_extra = sm2sv(sigma_sum) - Nv * sm2sv(stress_goal)       # want 0
         resid_norm = jnp.sqrt(jnp.sum(residual_div ** 2) + jnp.sum(residual_extra ** 2))
         ref_norm   = jnp.linalg.norm(sigma_k) + 1e-30
+        if lean:
+            # The tangent leaves this function only to go into ``correction``:
+            # hand it over as the (6, 6, Nv) array the lean operator contracts
+            # with, so the (3, 3, 3, 3, Nv) one does not outlive this call
+            # (36 instead of 81 numbers per voxel held during the CG solve).
+            C_tan_k = tangent_to_mandel(C_tan_k)
         return sigma_k, C_tan_k, new_state, residual_div, residual_extra, resid_norm, ref_norm
 
     def linear_system(C_tan_k, iq, C0):
         """(A_op, M): the bordered operator of one Newton correction and its
         preconditioner, as functions of the packed unknown. A_op is negative
         semidefinite, M positive definite -- test_problems_mechanics_nonlinear
-        checks exactly that on these two."""
+        checks exactly that on these two. C_tan_k is the tangent as
+        (3, 3, 3, 3, Nv), or with matvec="lean" also as (6, 6, Nv) Mandel
+        (what ``residual`` returns then)."""
+        if lean:
+            C66 = C_tan_k if C_tan_k.ndim == 3 else tangent_to_mandel(C_tan_k)
+            return lean_system(C66, iq, C0)
+
         def A_op(x_flat):
             du, sv      = unpack(x_flat)
             eps_trial   = strain_from_u(du, sv2sm(sv), iq)
@@ -553,6 +615,52 @@ def build_newton_kernels(
 
         return A_op, M
 
+    def lean_system(C66, iq, C0):
+        """linear_system's (A_op, M) for matvec="lean": the same two linear
+        maps of the same packed real unknown, evaluated with real FFTs on 6
+        Mandel components. Line by line the counterpart of the full path above,
+        whose comments (the sign of A_op, the sign of P_extra) apply unchanged.
+
+        Per application of A_op: rfft of 3 + irfft of 6 + rfft of 6 + irfft of
+        3 real fields, against fft of 3 + ifft of 9 + fft of 9 + ifft of 3
+        complex ones."""
+        iq_h = half(iq)                       # (3, n0, n1, n2h), i xi_j
+        iq_s = iq_h * (1.0 / SQRT2)           # the same, with the Mandel weight of a shear component
+
+        def A_op(x_flat):
+            du, sv = unpack(x_flat)
+            u_hat  = rfft_(du)
+            # sym. gradient: eps_ii = u_i (i xi_i); sqrt2 eps_ij = (u_i (i xi_j) + u_j (i xi_i)) / sqrt2
+            e6_hat = jnp.stack([u_hat[i] * iq_h[i] if i == j else
+                                u_hat[i] * iq_s[j] + u_hat[j] * iq_s[i]
+                                for i, j in MANDEL_IJ])
+            e6_hat = e6_hat.at[:, 0, 0, 0].set(Nv * sym_to_mandel(sv2sm(sv)).astype(e6_hat.dtype))
+            s6_hat = rfft_(jnp.einsum("abm,bm->am", C66, irfft_(e6_hat)))
+            # div: sum_j sigma_ij (i xi_j), sigma_ij = s6 / sqrt2 off the diagonal
+            div_hat = jnp.stack([
+                sum(s6_hat[MANDEL_OF[i][j]] * (iq_h[j] if i == j else iq_s[j]) for j in range(3))
+                for i in range(3)])
+            extra_out = -sm2sv(mandel_to_sym(jnp.real(s6_hat[:, 0, 0, 0])))
+            return pack(irfft_(div_hat), extra_out)
+
+        C0_ref  = mandel_to_tangent(jnp.mean(C66, axis=-1)) if C0 is None else C0
+        q       = iq_h.imag
+        K0_hat  = jnp.einsum("jxyz,ijkl,lxyz->ikxyz", q, C0_ref, q)
+        null_pt = jnp.all(q == 0.0, axis=0)
+        K0_hat  = jnp.where(null_pt[None, None], jnp.eye(3)[:, :, None, None, None], K0_hat)
+        K0_inv  = jnp.moveaxis(jnp.linalg.inv(jnp.moveaxis(K0_hat, (0, 1), (-2, -1))), (-2, -1), (0, 1))
+
+        if pairs:
+            P_extra = macro_block_preconditioner(C0_ref, pairs, Nv, C0_ref.dtype)
+
+        def M(x_flat):
+            du, sv = unpack(x_flat)
+            z_du   = irfft_(jnp.einsum("ikxyz,kxyz->ixyz", K0_inv, rfft_(du)))
+            z_sv   = jnp.linalg.solve(P_extra, sv) if pairs else sv
+            return pack(z_du, z_sv)
+
+        return A_op, M
+
     @jit
     def correction(C_tan_k, residual_div, residual_extra, iq, C0, toler_lin):
         # The extra block enters as +residual_extra, not -: A_op's extra row
@@ -598,7 +706,8 @@ def build_newton_kernels(
         delta_update = strain_from_correction(du_sol, iq)
         return delta_update, sv_sol, cg_converged, cg_relres
 
-    return NewtonKernels(local_update, config, zero_mean, residual, correction, linear_system)
+    return NewtonKernels(local_update, config, zero_mean, residual, correction, linear_system,
+                         matvec=matvec)
 
 
 def solve_displacement_based_nonlinear(
