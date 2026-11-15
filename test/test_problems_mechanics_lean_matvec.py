@@ -24,6 +24,16 @@ round-off, not to a solver tolerance:
    tolerance; a Newton solve with either takes the same iterations and gives
    the same strain.
 6. matvec is validated.
+7. matvec="fourier" (the Krylov unknown in Fourier space): the map to the
+   spectral vector is an isometry with its inverse as adjoint, for odd, even
+   and single-layer grids; the spectral pair is the lean pair seen through it
+   (A_hat T = T A, M_hat T = T M, to round-off); on the WHOLE spectral space,
+   also off the image of T, A_hat is symmetric negative semidefinite and
+   M_hat symmetric positive definite.
+8. The compiled fourier kernels against the lean ones: the same residual, the
+   correction to the CG tolerance, a Newton solve with the same iterations
+   and the same strain. A CG run on the stored pair stops after the same
+   number of iterations with either.
 
 Run from the repo root: JAX_PLATFORMS=cpu .venv/bin/python test/test_problems_mechanics_lean_matvec.py
 """
@@ -272,7 +282,7 @@ def local_update5(eps_field, state, d_field):
 kern = {mv: build_newton_kernels(n5, local_update5, control=control5, maxiter_lin=4000, matvec=mv)
         for mv in ("full", "lean")}
 default = build_newton_kernels(n5, local_update5, control=control5, maxiter_lin=4000)
-assert default.matvec == "lean", f"the default on one device must be lean, got {default.matvec!r}"
+assert default.matvec == "fourier", f"the default on one device must be fourier, got {default.matvec!r}"
 C0_5 = jnp.mean(assemble_C_field([matrix, fibre], phase5), axis=-1)
 goal = jnp.zeros((3, 3))
 out = {mv: kern[mv].residual(eps5, state0_5, (d5,), iq5, goal) for mv in kern}
@@ -328,4 +338,129 @@ except ValueError:
 else:
     raise AssertionError("an unknown matvec was accepted")
 print("[6] PASSED")
+
+# ── 7. the fourier system is the lean one seen through an isometry ───────────
+
+
+def cg_iterations(A, M, b, tol, maxiter):
+    """Preconditioned CG as jax.scipy.sparse.linalg.cg runs it (recursive
+    residual, stop at |r| <= tol |b|), returning the iteration count."""
+    atol2 = tol * tol * jnp.vdot(b, b)
+
+    def cond(v):
+        _, r, _, _, k = v
+        return (jnp.vdot(r, r) > atol2) & (k < maxiter)
+
+    def body(v):
+        x, r, gamma, p, k = v
+        Ap = A(p)
+        alpha = gamma / jnp.vdot(p, Ap)
+        x, r = x + alpha * p, r - alpha * Ap
+        z = M(r)
+        gamma_new = jnp.vdot(r, z)
+        return x, r, gamma_new, z + (gamma_new / gamma) * p, k + 1
+
+    z0 = M(b)
+    x, _, _, _, k = jax.lax.while_loop(cond, body, (jnp.zeros_like(b), b, jnp.vdot(b, z0), z0, 0))
+    return x, int(k)
+
+
+print("[7] fourier vs lean, relative difference:")
+worst7 = {"isometry": 0.0, "round trip": 0.0, "A": 0.0, "M": 0.0, "sym": 0.0, "A max": -np.inf, "M min": np.inf}
+for n, L in GRIDS:
+    Nv = int(np.prod(n))
+    iq = 1j * nyquist_safe_xi(build_freq_grid(n, L), n)
+    C_rand = random_tangent(Nv)
+    ix = np.indices(n)
+    C_el = assemble_C_field([matrix, fibre], jnp.asarray((((ix[0] + ix[1]) % 4) < 2).astype(int).ravel()))
+    w = {"isometry": 0.0, "round trip": 0.0, "A": 0.0, "M": 0.0, "sym": 0.0}
+    for mask in MASKS:
+        K = len(_active_pairs(mask))
+        k_lean = build_newton_kernels(n, dummy_update, control=mask, matvec="lean")
+        k_four = build_newton_kernels(n, dummy_update, control=mask, matvec="fourier")
+        assert k_four.matvec == "fourier" and k_lean.spectral_system is None
+        T, Tt = k_four.to_spectral, k_four.from_spectral
+        x = jnp.asarray(rng.standard_normal(3 * Nv + K))
+        x2 = jnp.asarray(rng.standard_normal(3 * Nv + K))
+        y, y2 = T(x), T(x2)
+        assert y.dtype == x.dtype and y.shape == (6 * n[0] * n[1] * (n[2] // 2 + 1) + K,)
+        w["isometry"] = max(w["isometry"], abs(float(jnp.vdot(y, y2) - jnp.vdot(x, x2))) / float(jnp.linalg.norm(x) * jnp.linalg.norm(x2)),
+                            abs(float(jnp.vdot(y, y) - jnp.vdot(x, x))) / float(jnp.vdot(x, x)))
+        w["round trip"] = max(w["round trip"], rel(Tt(y), x))
+        # adjoint = inverse, on ANY spectral vector: <T x, v> = <x, T^T v>
+        v = jnp.asarray(rng.standard_normal(y.shape[0]))
+        w["isometry"] = max(w["isometry"], abs(float(jnp.vdot(y, v) - jnp.vdot(x, Tt(v)))) / float(jnp.linalg.norm(x) * jnp.linalg.norm(v)))
+        for C0 in (None, jnp.asarray(iso(2.0, 5.0))):
+            A_l, M_l = k_lean.linear_system(C_rand, iq, C0)
+            A_h, M_h = k_four.spectral_system(C_rand, iq, C0)
+            A_r, M_r = k_four.linear_system(C_rand, iq, C0)       # the real pair of the fourier kernels = lean's
+            w["A"] = max(w["A"], block_diff(Tt(A_h(y)), A_l(x), Nv), rel(A_h(y), T(A_l(x))), block_diff(A_r(x), A_l(x), Nv))
+            w["M"] = max(w["M"], block_diff(Tt(M_h(y)), M_l(x), Nv), rel(M_h(y), T(M_l(x))), block_diff(M_r(x), M_l(x), Nv))
+        # symmetry and definiteness on the whole spectral space (elastic tangent)
+        A_h, M_h = k_four.spectral_system(C_el, iq, jnp.mean(C_el, axis=-1))
+        u = jnp.asarray(rng.standard_normal(y.shape[0]))
+        for op in (A_h, M_h):
+            w["sym"] = max(w["sym"], abs(float(jnp.vdot(u, op(v)) - jnp.vdot(v, op(u)))) / (float(jnp.linalg.norm(u)) * float(jnp.linalg.norm(op(v)))))
+        zs = [u, v, y]
+        if K:                                   # the macroscopic block on its own
+            zs.append(T(jnp.asarray(np.concatenate([np.zeros(3 * Nv), rng.standard_normal(K)]))))
+        for z in zs:
+            zAz, zMz = float(jnp.vdot(z, A_h(z))), float(jnp.vdot(z, M_h(z)))
+            worst7["A max"] = max(worst7["A max"], zAz / float(jnp.vdot(z, z)))
+            worst7["M min"] = min(worst7["M min"], zMz)
+            assert zAz <= 1e-10 * float(jnp.linalg.norm(z) * jnp.linalg.norm(A_h(z))), f"{n} {mask}: z.A_hat z = {zAz:.3e} > 0"
+            assert zMz > 0.0, f"{n} {mask}: z.M_hat z = {zMz:.3e}"
+    print(f"    n = {str(n):12s} isometry {w['isometry']:.1e}  round trip {w['round trip']:.1e}  A {w['A']:.1e}  M {w['M']:.1e}  asymmetry {w['sym']:.1e}")
+    for k in w:
+        worst7[k] = max(worst7[k], w[k])
+print(f"    whole spectral space: max z.A_hat z / z.z = {worst7['A max']:.3e} (<= 0)   min z.M_hat z = {worst7['M min']:.3e} (> 0)")
+assert max(worst7[k] for k in ("isometry", "round trip", "A", "M")) <= TOL, worst7
+assert worst7["sym"] < 1e-10, "the spectral pair must be symmetric for a symmetric tangent"
+print("[7] PASSED")
+
+# ── 8. the compiled fourier kernels, a Newton solve, CG iteration counts ─────
+
+kern["fourier"] = build_newton_kernels(n5, local_update5, control=control5, maxiter_lin=4000, matvec="fourier")
+out_h = kern["fourier"].residual(eps5, state0_5, (d5,), iq5, goal)
+e8 = {"tangent": rel(out_h[1], out["lean"][1]), "residual_div": rel(out_h[3], out["lean"][3]),
+      "residual_extra": rel(out_h[4], out["lean"][4])}
+assert max(e8.values()) == 0.0, f"the fourier residual must be the lean one: {e8}"
+cor_h = kern["fourier"].correction(out_h[1], out_h[3], out_h[4], iq5, C0_5, toler_lin)
+assert bool(cor_h[2]), f"fourier: CG did not converge to {toler_lin:.0e} (relres {float(cor_h[3]):.1e})"
+e8c = {"delta_update": rel(cor_h[0], cor["lean"][0]), "sv": rel(cor_h[1], cor["lean"][1])}
+print(f"[8] correction at toler_lin {toler_lin:.0e}, fourier vs lean: " + "  ".join(f"{k} {v:.1e}" for k, v in e8c.items())
+      + f"   relres {float(cor_h[3]):.1e} / {float(cor['lean'][3]):.1e}")
+assert max(e8c.values()) < 1e-7, f"the corrections differ by more than the CG tolerance allows: {e8c}"
+
+# iteration counts of CG on the two pairs, same right-hand side seen through T
+A_l, M_l = (jax.jit(f) for f in kern["lean"].linear_system(out["lean"][1], iq5, C0_5))
+A_h, M_h = (jax.jit(f) for f in kern["fourier"].spectral_system(out_h[1], iq5, C0_5))
+b_real = jnp.concatenate([(-out["lean"][3]).reshape(-1), out["lean"][4]])
+b_spec = kern["fourier"].to_spectral(b_real)
+its = {}
+for tol in (1e-3, 1e-7, 1e-10):
+    x_l, k_l = cg_iterations(A_l, M_l, b_real, tol, 4000)
+    x_h, k_h = cg_iterations(A_h, M_h, b_spec, tol, 4000)
+    its[tol] = (k_l, k_h)
+    assert abs(k_l - k_h) <= 1, f"CG to {tol:.0e}: {k_l} iterations on the lean pair, {k_h} on the fourier pair"
+print("    CG iterations lean / fourier: " + "   ".join(f"to {t:.0e}: {a} / {b}" for t, (a, b) in its.items()))
+
+res["fourier"] = solve_displacement_based_nonlinear(
+    n5, xi5, eps_bar5, local_update5, state0_5, toler_lin=1e-8, maxiter_lin=4000,
+    toler_nr=1e-9, maxiter_nr=40, C0=C0_5, control=control5, stress_goal=goal,
+    line_search=4, local_args=(d_solve,), kernels=kern["fourier"], return_residual=True)
+eps_h, sigma_h, _, conv_h, it_h, r_h = res["fourier"]
+e8s = {"eps": rel(eps_h, eps_l), "sigma": rel(sigma_h, sigma_l)}
+print(f"    Newton solve: lean {it_l} iterations (res {r_l:.1e}), fourier {it_h} (res {r_h:.1e}); "
+      + "  ".join(f"{k} {v:.1e}" for k, v in e8s.items()))
+assert conv_h and it_h == it_l, f"fourier: converged {conv_h}, {it_h} iterations against lean's {it_l}"
+assert max(e8s.values()) < 1e-7, f"the Newton solutions differ: {e8s}"
+for solver in ("cg_best", "gmres"):
+    k_s = {mv: build_newton_kernels(n5, local_update5, control=control5, maxiter_lin=4000, matvec=mv,
+                                    linear_solver=solver) for mv in ("lean", "fourier")}
+    c_s = {mv: k_s[mv].correction(out[("lean")][1], out["lean"][3], out["lean"][4], iq5, C0_5, 1e-9) for mv in k_s}
+    d = rel(c_s["fourier"][0], c_s["lean"][0])
+    print(f"    linear_solver={solver}: fourier vs lean correction {d:.1e}  (relres {float(c_s['fourier'][3]):.1e} / {float(c_s['lean'][3]):.1e})")
+    assert d < 1e-6, f"{solver}: fourier and lean corrections differ by {d:.1e}"
+print("[8] PASSED")
 print("ALL PASSED")

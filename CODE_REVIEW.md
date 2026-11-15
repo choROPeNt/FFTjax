@@ -28,7 +28,7 @@ code change needed, an existing config key), **open**, **ruled out**.
 | R10 | robustness | Full-step Newton cycles across a kink (period 2), with accurate linear solves | **setting** `newton_line_search: 4`; confirmed in full runs (T3), pinned in `CLAUDE.md` |
 | R13 | **bug** | `solve_fracture.py` held every increment's fields on the GPU for the whole run: a 152^3 run filled 32 GB after 26 increments | **fixed** (2026-11-14, uncommitted) |
 | R4 | robustness | CG returns its last iterate, not its best | opt-in added (`linear_solver: cg_best`); measured: no gain |
-| R11 | performance | CG matvec: complex FFTs of full 3x3 fields, unknown transformed twice per iteration | step 1 done (real FFTs, 6 components): same results, 2.2–2.4x per CG iteration at 152^3; step 2 open |
+| R11 | performance | CG matvec: complex FFTs of full 3x3 fields, unknown transformed twice per iteration | done in two steps (real FFTs + 6 components; unknown in Fourier space): same results, 2.9x per CG iteration at 152^3 |
 | R6 | clarity | `scheme` is ignored for `formulation: displacement`, but written to the output as `rotated` | open |
 | R7 | performance | Plastic return + tangent evaluated on fibre voxels and discarded | open, minor |
 | R8 | clarity | `build_willot_freq` is not Willot's rotated scheme | open, not on the DP path |
@@ -291,7 +291,33 @@ the GPU to itself in both runs): the 107 sweeps the old code had done took
 change is identical in every one of them to the 4 printed digits, with 453
 Newton iterations in both.
 
-Step 2 (unknown kept in Fourier space) is not started.
+**Step 2, done 2026-11-15** (`matvec="fourier"`, the default on one device):
+the Krylov solver iterates on the Fourier coefficients of the displacement
+instead of the field. The unknown is `[Re y, Im y, sv]` with
+`y = S rfftn(du)`, `S = sqrt(w / Nv)` and `w` = 1 on the planes `k_z = 0` and
+`k_z = n_z / 2`, 2 elsewhere. That map is an isometry with its inverse as
+adjoint, so the plain dot products of `cg_solve` (untouched, as are
+`cg_solve_best` and GMRES) are the real-space ones, and the system is the
+lean one seen through it. The two transforms of the displacement around the
+operator and both of the preconditioner cancel: 12 transforms per iteration
+instead of lean's 24, and the preconditioner is a multiplication.
+
+- the spectral pair against the lean one: 6e-16 on 7 grids and 5 masks; the
+  map is an isometry to 6e-16; symmetric and definite on the whole spectral
+  space, also off the image of real fields (`test_problems_mechanics_lean_matvec.py`,
+  parts 7 and 8);
+- CG on the stored 24^3 states: the same iterations as full and lean
+  (460 to 1e-3, 1,259 to 1e-7 with 64 capped voxels);
+- 24^3 reproducer to 5 %: the same 26 increments, 176 sweeps and 760 Newton
+  iterations as full and lean, sigma_zz within 3.9e-13 of full; 1,409 s in the
+  Newton solves on the CPU (lean 2,435 s, full 4,727 s, not run side by side);
+- GPU, 152^3, per CG iteration in the compiled correction, the three in
+  alternation next to a running 152^3 job: full 88.8 ms, lean 43.9 ms,
+  fourier 31.0 ms. **1.42x over lean** (1.33-1.47x round by round), **2.86x
+  over full**;
+- GPU, the 60^3 increment replayed: the same 10 sweeps; sigma_zz 3.2e-6 from
+  the full code and 1.6e-6 from lean. In the damage field it is 2.6e-5 from
+  the production run, where the full code's own replay is 8.6e-5 from it.
 
 ---
 

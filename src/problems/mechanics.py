@@ -54,7 +54,7 @@ from functools import partial
 from typing import Any, Callable, Tuple, cast
 from math import prod
 
-from jax import jit
+from jax import jit, lax
 import jax.numpy as jnp
 import numpy as np
 
@@ -341,7 +341,8 @@ def solve_mechanics(
 
 
 _LINEAR_SOLVERS = ("cg", "cg_best", "gmres")
-_MATVECS = ("lean", "full")
+_MATVECS = ("fourier", "lean", "full")
+_DEFAULT_MATVEC = "fourier"  # on a single device; several devices always use "full"
 
 
 class NewtonKernels:
@@ -361,17 +362,24 @@ class NewtonKernels:
     with a tabulated + exponential hardening law (FINDINGS.md F20).
 
     ``matvec`` is how the operator and preconditioner of the correction are
-    evaluated ("lean" or "full", see build_newton_kernels). The tangent that
-    ``residual`` returns is in the form ``correction`` takes -- (6, 6, Nv)
-    Mandel for "lean", (3, 3, 3, 3, Nv) for "full" -- and is meant to be handed
-    from the one to the other, nothing else.
+    evaluated ("fourier", "lean" or "full", see build_newton_kernels). The
+    tangent that ``residual`` returns is in the form ``correction`` takes --
+    (6, 6, Nv) Mandel for "fourier" and "lean", (3, 3, 3, 3, Nv) for "full" --
+    and is meant to be handed from the one to the other, nothing else.
+
+    ``linear_system`` is always the pair on the REAL packed unknown
+    (displacement fluctuation, macroscopic strain). With matvec="fourier" the
+    correction does not iterate on that pair but on ``spectral_system``'s,
+    the same two maps on the unknown in Fourier space; ``to_spectral`` and
+    ``from_spectral`` take a packed vector there and back. All three are None
+    for the other two settings.
     """
 
     __slots__ = ("local_update", "config", "zero_mean", "residual", "correction",
-                 "linear_system", "matvec")
+                 "linear_system", "matvec", "spectral_system", "to_spectral", "from_spectral")
 
     def __init__(self, local_update, config, zero_mean, residual, correction, linear_system,
-                 matvec="full"):
+                 matvec="full", spectral_system=None, to_spectral=None, from_spectral=None):
         self.local_update = local_update
         self.config = config
         self.zero_mean = zero_mean
@@ -379,6 +387,9 @@ class NewtonKernels:
         self.correction = correction
         self.linear_system = linear_system     # not jitted: (C_tan, iq, C0) -> (A_op, M)
         self.matvec = matvec
+        self.spectral_system = spectral_system  # not jitted: (C_tan, iq, C0) -> (A_hat, M_hat)
+        self.to_spectral = to_spectral
+        self.from_spectral = from_spectral
 
     def check(self, local_update, config) -> None:
         """Raise if these kernels were built for a different problem than the
@@ -422,17 +433,22 @@ def build_newton_kernels(
     Parameters are solve_displacement_based_nonlinear's own; they must match
     the call the kernels are used in (checked there). The one exception:
 
-    matvec : "lean", "full" or None -- how the operator and the preconditioner
-             of the Newton correction are evaluated; they are the same linear
-             maps either way (test/test_problems_mechanics_lean_matvec.py:
-             equal to round-off), so this is a cost setting, not a model one.
+    matvec : "fourier", "lean", "full" or None -- how the operator and the
+             preconditioner of the Newton correction are evaluated; they are
+             the same linear maps either way
+             (test/test_problems_mechanics_lean_matvec.py: equal to
+             round-off), so this is a cost setting, not a model one.
              "full": complex FFTs of the whole spectrum, strain and stress as
              (3, 3) fields, the tangent as (3, 3, 3, 3, Nv). "lean": real FFTs
              (half spectrum), strain and stress as 6 Mandel components, the
-             tangent as (6, 6, Nv); needs a single device, since the
-             slab-decomposed FFT is complex-to-complex. None (default): "lean"
-             on one device, "full" on several. CG and its real-space unknown
-             are the same in both.
+             tangent as (6, 6, Nv). "fourier": as "lean", and the Krylov
+             solver iterates on the Fourier coefficients of the displacement
+             instead of the field, which leaves 12 of lean's 24 transforms per
+             iteration (see spectral_system below). "lean" and "fourier" need
+             a single device, since the slab-decomposed FFT is
+             complex-to-complex. None (default): _DEFAULT_MATVEC on one
+             device, "full" on several. The Krylov solver itself is the same
+             in all three.
     """
     if linear_solver not in _LINEAR_SOLVERS:
         raise ValueError(
@@ -446,11 +462,12 @@ def build_newton_kernels(
     pairs = _active_pairs(control)
     single_device = choose_device_count(n, n_devices) == 1
     if matvec is None:
-        matvec = "lean" if single_device else "full"
-    elif matvec == "lean" and not single_device:
-        raise ValueError("matvec='lean' needs a single device: the slab-decomposed FFT "
+        matvec = _DEFAULT_MATVEC if single_device else "full"
+    elif matvec != "full" and not single_device:
+        raise ValueError(f"matvec={matvec!r} needs a single device: the slab-decomposed FFT "
                          "has no real-to-complex transform")
-    lean = matvec == "lean"
+    fourier = matvec == "fourier"
+    lean = matvec in ("lean", "fourier")     # real FFTs, Mandel tangent: both
 
     def fft_(x):
         return distributed_fft_flat(x, n, n_devices=n_devices)
@@ -473,6 +490,42 @@ def build_newton_kernels(
 
     def half(symbol):
         return symbol.reshape(symbol.shape[:-1] + n)[..., :n2h]
+
+    # matvec="fourier": the displacement block of the Krylov unknown is not
+    # the field du but y = S * rfftn(du), stored as a REAL vector
+    # [Re y, Im y, sv]. S = sqrt(w / Nv), with w the number of coefficients of
+    # the full spectrum that a coefficient of the half spectrum stands for: 1
+    # on the planes k_z = 0 and (even n_z) k_z = n_z / 2, which are their own
+    # mirror images, 2 on every other. With that scaling the map T: du -> y
+    # is an isometry (Parseval): the plain dot product of two such vectors IS
+    # the dot product of the two fields, and its adjoint is its inverse,
+    # T^T y = irfftn(y / S). So T A T^T and T M T^T are symmetric where A and
+    # M are, a Krylov solver that knows nothing of any of this takes the same
+    # steps on them as on A and M, and its stopping test compares the same
+    # two norms.
+    w_half = np.full(n2h, 2.0)
+    w_half[0] = 1.0
+    if n[2] % 2 == 0:
+        w_half[-1] = 1.0
+    S_h   = jnp.asarray(np.sqrt(w_half / Nv))     # (n2h,): broadcasts over (.., n0, n1, n2h)
+    S_inv = jnp.asarray(np.sqrt(Nv / w_half))
+    shape_h = (3, n[0], n[1], n2h)
+    n_h = 3 * n[0] * n[1] * n2h
+
+    def unpack_h(y):
+        return y[:n_h].reshape(shape_h), y[n_h:2 * n_h].reshape(shape_h), y[2 * n_h:]
+
+    def pack_h(re, im, sv):
+        return jnp.concatenate([re.reshape(-1), im.reshape(-1), sv])
+
+    def to_spectral(x_flat):
+        du, sv = unpack(x_flat)
+        y = rfft_(du) * S_h
+        return pack_h(jnp.real(y), jnp.imag(y), sv)
+
+    def from_spectral(y_flat):
+        re, im, sv = unpack_h(y_flat)
+        return pack(irfft_(lax.complex(re, im) * S_inv), sv)
 
     # ── mixed-BC bookkeeping, same convention as solve_displacement_based
     #    (shared implementation, see solvers.elliptic.vector.mixed_bc) --
@@ -624,8 +677,8 @@ def build_newton_kernels(
         Per application of A_op: rfft of 3 + irfft of 6 + rfft of 6 + irfft of
         3 real fields, against fft of 3 + ifft of 9 + fft of 9 + ifft of 3
         complex ones."""
-        iq_h = half(iq)                       # (3, n0, n1, n2h), i xi_j
-        iq_s = iq_h * (1.0 / SQRT2)           # the same, with the Mandel weight of a shear component
+        iq_h, K0_inv, P_extra = half_symbols(C66, iq, C0)
+        iq_s = iq_h * (1.0 / SQRT2)           # i xi_j with the Mandel weight of a shear component
 
         def A_op(x_flat):
             du, sv = unpack(x_flat)
@@ -643,16 +696,6 @@ def build_newton_kernels(
             extra_out = -sm2sv(mandel_to_sym(jnp.real(s6_hat[:, 0, 0, 0])))
             return pack(irfft_(div_hat), extra_out)
 
-        C0_ref  = mandel_to_tangent(jnp.mean(C66, axis=-1)) if C0 is None else C0
-        q       = iq_h.imag
-        K0_hat  = jnp.einsum("jxyz,ijkl,lxyz->ikxyz", q, C0_ref, q)
-        null_pt = jnp.all(q == 0.0, axis=0)
-        K0_hat  = jnp.where(null_pt[None, None], jnp.eye(3)[:, :, None, None, None], K0_hat)
-        K0_inv  = jnp.moveaxis(jnp.linalg.inv(jnp.moveaxis(K0_hat, (0, 1), (-2, -1))), (-2, -1), (0, 1))
-
-        if pairs:
-            P_extra = macro_block_preconditioner(C0_ref, pairs, Nv, C0_ref.dtype)
-
         def M(x_flat):
             du, sv = unpack(x_flat)
             z_du   = irfft_(jnp.einsum("ikxyz,kxyz->ixyz", K0_inv, rfft_(du)))
@@ -661,14 +704,93 @@ def build_newton_kernels(
 
         return A_op, M
 
+    def half_symbols(C66, iq, C0):
+        """What the lean and the fourier system share, on the half spectrum:
+        i xi (3, n0, n1, n2h), the inverse acoustic tensor of the reference
+        medium K0^-1 (3, 3, n0, n1, n2h) with the identity at the modes where
+        xi vanishes, and the macroscopic block P_extra of the preconditioner
+        (None without stress-controlled components)."""
+        iq_h    = half(iq)
+        C0_ref  = mandel_to_tangent(jnp.mean(C66, axis=-1)) if C0 is None else C0
+        q       = iq_h.imag
+        K0_hat  = jnp.einsum("jxyz,ijkl,lxyz->ikxyz", q, C0_ref, q)
+        null_pt = jnp.all(q == 0.0, axis=0)
+        K0_hat  = jnp.where(null_pt[None, None], jnp.eye(3)[:, :, None, None, None], K0_hat)
+        K0_inv  = jnp.moveaxis(jnp.linalg.inv(jnp.moveaxis(K0_hat, (0, 1), (-2, -1))), (-2, -1), (0, 1))
+        P_extra = macro_block_preconditioner(C0_ref, pairs, Nv, C0_ref.dtype) if pairs else None
+        return iq_h, K0_inv, P_extra
+
+    def strain6_hat(re, im, gq):
+        """Mandel strain spectrum (real part, imaginary part) of a displacement
+        spectrum re + i im: eps_ii = u_i (i q_i), sqrt2 eps_ij = (u_i (i q_j)
+        + u_j (i q_i)) / sqrt2, with the real symbol q = gq. Multiplying by
+        i q swaps the parts: Re = -q Im(u), Im = q Re(u)."""
+        gs = gq * (1.0 / SQRT2)
+        e_re = jnp.stack([-(gq[i] * im[i]) if i == j else -(gs[j] * im[i] + gs[i] * im[j])
+                          for i, j in MANDEL_IJ])
+        e_im = jnp.stack([gq[i] * re[i] if i == j else gs[j] * re[i] + gs[i] * re[j]
+                          for i, j in MANDEL_IJ])
+        return e_re, e_im
+
+    def spectral_system(C_tan_k, iq, C0):
+        """(A_hat, M_hat) for matvec="fourier": T A T^T and T M T^T of the
+        lean pair (A, M), on the real vector [Re y, Im y, sv] (see the comment
+        at S_h above). The two transforms of the displacement that open and
+        close A, and both of M, cancel against T^T and T:
+
+            A_hat: strain spectrum from y -> irfft of 6 -> C : eps -> rfft of 6
+                   -> divergence spectrum                    (12 transforms)
+            M_hat: K0^-1 y, coefficient by coefficient        (none)
+
+        The scaling S is folded into the two symbols. Both maps take
+        Hermitian-consistent spectra to such spectra, so the iteration never
+        leaves the image of T. A component outside it (the planes k_z = 0 and
+        n_z / 2 hold twice the numbers a real field needs) can only arise as
+        round-off; irfftn ignores it, so it never reaches the strain."""
+        C66 = C_tan_k if C_tan_k.ndim == 3 else tangent_to_mandel(C_tan_k)
+        iq_h, K0_inv, P_extra = half_symbols(C66, iq, C0)
+        q    = iq_h.imag
+        gq   = q * S_inv                       # gradient symbol, un-scaling y
+        dq   = q * S_h                         # divergence symbol, scaling the result
+        dq_s = dq * (1.0 / SQRT2)
+
+        def A_hat(y_flat):
+            re, im, sv   = unpack_h(y_flat)
+            e_re, e_im   = strain6_hat(re, im, gq)
+            e_re         = e_re.at[:, 0, 0, 0].set(Nv * sym_to_mandel(sv2sm(sv)))
+            s6_hat       = rfft_(jnp.einsum("abm,bm->am", C66, irfft_(lax.complex(e_re, e_im))))
+            s_re, s_im   = jnp.real(s6_hat), jnp.imag(s6_hat)
+            # div: sum_j sigma_ij (i q_j); again Re = -q Im, Im = q Re
+            sym = lambda i, j: (dq[j] if i == j else dq_s[j])
+            div_re = jnp.stack([-sum(s_im[MANDEL_OF[i][j]] * sym(i, j) for j in range(3)) for i in range(3)])
+            div_im = jnp.stack([sum(s_re[MANDEL_OF[i][j]] * sym(i, j) for j in range(3)) for i in range(3)])
+            extra_out = -sm2sv(mandel_to_sym(s_re[:, 0, 0, 0]))
+            return pack_h(div_re, div_im, extra_out)
+
+        def M_hat(y_flat):
+            re, im, sv = unpack_h(y_flat)
+            z_re = jnp.einsum("ikxyz,kxyz->ixyz", K0_inv, re)
+            z_im = jnp.einsum("ikxyz,kxyz->ixyz", K0_inv, im)
+            z_sv = jnp.linalg.solve(P_extra, sv) if pairs else sv
+            return pack_h(z_re, z_im, z_sv)
+
+        return A_hat, M_hat
+
     @jit
     def correction(C_tan_k, residual_div, residual_extra, iq, C0, toler_lin):
         # The extra block enters as +residual_extra, not -: A_op's extra row
         # is negated (see linear_system), so its RHS is negated with it, which
         # leaves the equation it encodes -- mean(sigma_k + C_tan : deps) =
         # stress_goal -- exactly as it was.
-        bb = pack((-residual_div).reshape(-1), residual_extra)
-        A_op, M = linear_system(C_tan_k, iq, C0)
+        if fourier:
+            # The same system, seen through T (see S_h): right-hand side
+            # T b, unknown T x. Everything below this branch is unchanged.
+            y_b  = rfft_(-residual_div) * S_h
+            bb   = pack_h(jnp.real(y_b), jnp.imag(y_b), residual_extra)
+            A_op, M = spectral_system(C_tan_k, iq, C0)
+        else:
+            bb = pack((-residual_div).reshape(-1), residual_extra)
+            A_op, M = linear_system(C_tan_k, iq, C0)
 
         x0 = jnp.zeros_like(bb)
         if linear_solver == "gmres":
@@ -702,12 +824,23 @@ def build_newton_kernels(
         # (strain_from_correction), same as A_op's own eps_trial above; sv_sol
         # is the macroscopic-strain correction, applied by the caller via
         # sv2sm (that part has no FFT in it, safe to stay outside the trace).
-        du_sol, sv_sol = unpack(x_flat)
-        delta_update = strain_from_correction(du_sol, iq)
+        if fourier:
+            # The strain of the solution straight from its spectrum, mean
+            # zeroed as strain_from_correction does.
+            re, im, sv_sol = unpack_h(x_flat)
+            e_re, e_im = strain6_hat(re, im, half(iq).imag * S_inv)
+            e6_hat = lax.complex(e_re, e_im).at[:, 0, 0, 0].set(0.0)
+            delta_update = mandel_to_sym(irfft_(e6_hat))
+        else:
+            du_sol, sv_sol = unpack(x_flat)
+            delta_update = strain_from_correction(du_sol, iq)
         return delta_update, sv_sol, cg_converged, cg_relres
 
     return NewtonKernels(local_update, config, zero_mean, residual, correction, linear_system,
-                         matvec=matvec)
+                         matvec=matvec,
+                         spectral_system=spectral_system if fourier else None,
+                         to_spectral=to_spectral if fourier else None,
+                         from_spectral=from_spectral if fourier else None)
 
 
 def solve_displacement_based_nonlinear(
