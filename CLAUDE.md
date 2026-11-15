@@ -36,20 +36,31 @@ Two quantities must be preserved when porting eta between configs:
 
 They scale differently, so **a single eta satisfies both only if the configs
 use the same strain per step** (`dt_max * eps_target`). Keep new configs at
-**0.2% strain per step** and the conversion stays a single factor.
+**0.05% strain per step** and the conversion stays a single factor.
 
-**Pinned values** (Gc/l0 = 4.0 N/mm², 0.2% strain per step):
+**Pinned values** (Gc/l0 = 4.0 N/mm², 0.05% strain per step; the step was
+0.2% until 2026-11-14, eta is unchanged):
 
 | config | eps_target | dt_max | eta | eta/dt | lag |
 |---|---|---|---|---|---|
-| `fracture_mini_eta_sweep.yaml` | 10% | 0.02 | **0.025** | 1.25 | 0.0625% |
-| `fracture_uni_transverse_pp.yaml` | 2% | 0.10 | **0.125** | 1.25 | 0.0625% |
+| `fracture_mini_eta_sweep.yaml` | 10% | 0.005 | **0.025** | 5 | 0.0625% |
+| BD-Z 60^3 (`sim/sim/16_snap_cost/configs/z_cap1000_dt01.yaml`) | 5% | 0.01 | **0.05** | 5 | 0.0625% |
+| `fracture_uni_transverse_pp.yaml`, `fracture_drucker_prager_example.yaml` | 2% | 0.025 | **0.125** | 5 | 0.0625% |
 
-Pinned by the 10-run sweep in `sim/sim/12_mini_eta/` (uni/bi/tri × eta,
-2026-09-19). The error is linear in eta; at 0.025 mini units it is +0.5 to
-+0.9% on peak stress and dissipated work against the eta → 0 limit, versus
-+2 to +3.6% at 4× that eta. Full evidence and method: section 00 of
-`sim/sim/12_mini_eta/HANDOFF.md`.
+**eta** was pinned by the 10-run sweep in `sim/sim/12_mini_eta/` (uni/bi/tri
+× eta, 2026-09-19), run at 0.2% strain per step. There the error is linear in
+eta; at 0.025 mini units it is +0.5 to +0.9% on peak stress and dissipated
+work against the eta → 0 limit, versus +2 to +3.6% at 4× that eta. Full
+evidence and method: section 00 of `sim/sim/12_mini_eta/HANDOFF.md`.
+
+**The step** was pinned by `sim/sim/16_snap_cost/` (BD-Z 60^3, `FINDINGS.md`
+F33). At 0.2% per step a crack crosses the section inside one increment and
+the crack pattern changes (one crack instead of two, 29% less post-peak
+work), with the pinned eta and with 4× eta. At 0.05% and below the peak and
+the pattern are converged, with eta/4 as well. The curve between the peak and
+the end of the snap is not: half the step raises the work in that interval by
+8%, a quarter of eta lowers it by 14%. **Quote that interval as
+regularization-dependent.**
 
 **Two traps:**
 
@@ -67,9 +78,23 @@ change — decide it before tuning further production values.
 
 ## Phase-field fracture: other settings that are not free
 
-- **`maxiter_st: 200`**, not 40. At 40 the rejected attempts took 58-76% of
-  wall time; at 20 the runs entered a cutback death spiral (a crack running at
-  fixed strain is re-run from scratch after every rejection).
+- **`maxiter_st: 1000`** is a safety net, not a budget. An attempt that runs
+  out of sweeps is discarded and re-run from scratch, and cutting the step
+  does not shorten a jump (`FINDINGS.md` F30). At 40 the rejected attempts
+  took 58-76% of wall time, at 20 the runs entered a cutback death spiral, at
+  200 BD-Z 60^3 spent 1,000 of its 1,727 sweeps on them. At 0.05% strain per
+  step the longest increment of BD-Z 60^3 took 79 sweeps. **Not a way through
+  a snap at a larger step:** at 0.2% the snap is one increment of 250 sweeps
+  and ends in a different crack pattern (F31, F33).
+- **`toler_st_abs: 3e-3`** on the 3D cells. On identical steps through the
+  BD-Z 60^3 snap it gives the curve of 1e-3 within 0.05 MPa after the snap and
+  0.5% in work, in 30% fewer sweeps, at 0.2% and at 0.05% strain per step; at
+  24^3, 3e-4 / 1e-3 / 3e-3 agree within 0.23 MPa (`FINDINGS.md` F34). It is a
+  threshold on the damage change per sweep and can stop a slowly running
+  crack: one burst at 60^3 came one step late (1.0 MPa at one load point).
+  **Not for the 2D example config**, which keeps `1e-4`: there both bursts
+  came a step late with 3e-3 (10 MPa at one load point), while 1e-3 agrees
+  with 1e-4 within 0.13 MPa. Check a new kind of cell before relying on it.
 - **`toler_lin: 1e-3`, `maxiter_cg: 4000`, `newton_line_search: 4`** for a
   Drucker-Prager matrix (the Newton path), all three together. `toler_lin` is
   there only the accuracy of each Newton correction; equilibrium is set by

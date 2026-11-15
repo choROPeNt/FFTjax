@@ -26,6 +26,7 @@ code change needed, an existing config key), **open**, **ruled out**.
 | R5 | robustness | Newton never tested the iterate its last correction produced | **fixed** |
 | R9 | robustness | `toler_lin 1e-7` + `maxiter_cg 500`: too strict where CG is easy, too few where it is hard | **setting** `toler_lin: 1e-3`, `maxiter_cg: 4000`; confirmed in full runs (T3), pinned in `CLAUDE.md` |
 | R10 | robustness | Full-step Newton cycles across a kink (period 2), with accurate linear solves | **setting** `newton_line_search: 4`; confirmed in full runs (T3), pinned in `CLAUDE.md` |
+| R13 | **bug** | `solve_fracture.py` held every increment's fields on the GPU for the whole run: a 152^3 run filled 32 GB after 26 increments | **fixed** (2026-11-14, uncommitted) |
 | R4 | robustness | CG returns its last iterate, not its best | opt-in added (`linear_solver: cg_best`); measured: no gain |
 | R11 | performance | CG matvec: complex FFTs of full 3x3 fields, unknown transformed twice per iteration | open; 2.15x measured |
 | R6 | clarity | `scheme` is ignored for `formulation: displacement`, but written to the output as `rotated` | open |
@@ -276,6 +277,28 @@ gradient is not better here, so this is a labelling issue.
 `operators/green.py`: `xi_eff_j = (2/h_j) sin(xi_j h_j / 2)`. Willot (2015) has
 an additional factor `prod_{l != j} cos(xi_l h_l / 2)`. Not on the DP path; not
 checked numerically.
+
+## R13. Every increment's fields stayed on the GPU — bug, fixed 2026-11-14
+
+`problems.incremental.solve_automatic` (and `solve_fixed`) return the list of
+all increments, each with its full solution, and `solve_fracture.py` used only
+the last one. The others stayed alive on the device: about 0.9 GB per
+increment at 152^3. Unnoticed at 60^3 (0.04–0.06 GB per increment) and in the
+September tangled run (7 increments).
+
+Seen in `sim/sim/17_tangled` (`tangled_tol3`, 100 increments planned): GPU
+memory 6.5 GB after the first increment, 19 GB after 8, 31–32 of 32.6 GB
+after 26. From increment 20 on the time per Newton iteration rose from 5–6 s
+to 36 s; restarted from the checkpoint of increment 26 with the fix, the same
+increment (t = 0.27) cost 5.5–6.6 s per Newton iteration and 34–43 s per
+sweep against 88–250 s, with 5–11.5 GB in use.
+
+Fix: `keep_solutions` (default True, unchanged) on `solve_automatic`,
+`solve_fixed` and `solve_fracture_incremental`; with False an increment's
+solution is dropped from the list once the next one is accepted.
+`solve_fracture.py` passes False. `test/test_problems_incremental.py` [9].
+Not checked: `solve_mechanics.py` / `solve_inelastic.py`, which use the same
+steppers.
 
 ## R12. Damage CG preconditioner mismatched at the Nyquist planes — minor, measured, open
 

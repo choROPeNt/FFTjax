@@ -397,6 +397,14 @@ def main():
             factor_dec   = float(scfg.get("factor_dec", 0.5)),
             max_cutbacks = int(scfg.get("max_cutbacks", 5)),
             max_steps    = int(scfg.get("max_steps", 1000)),
+            # What the stepper does after an attempt that ran out of sweeps
+            # (problems.incremental.solve_automatic). Both off unless set.
+            factor_dec_exhausted = (None if scfg.get("factor_dec_exhausted") is None
+                                    else float(scfg["factor_dec_exhausted"])),
+            hold_until_passed = bool(scfg.get("hold_until_passed", False)),
+            # Every increment is written below and only the last solution is
+            # used after the loop: do not hold the others on the device.
+            keep_solutions = False,
             writer       = w,
             orientation  = jnp.array(orientations_np),
             on_increment = _report,

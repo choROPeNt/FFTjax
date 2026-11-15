@@ -1147,6 +1147,9 @@ def solve_fracture_incremental(
     t_start:      float = 0.0,
     first_step:   int = 1,
     write_checkpoint: bool = False,
+    factor_dec_exhausted: float | None = None,
+    hold_until_passed: bool = False,
+    keep_solutions: bool = True,
 ) -> list[IncrementResult]:
     """
     solve_fracture, load-stepped up to the target eps_bar (Abaqus-*STATIC
@@ -1184,6 +1187,21 @@ def solve_fracture_incremental(
     problems.mechanics.solve_mechanics's docstring; the only difference is
     the extra "damage" field written per increment here.
     All other parameters are solve_fracture's own.
+
+    ``factor_dec_exhausted``, ``hold_until_passed`` (stepping="automatic"
+    only) are problems.incremental.solve_automatic's rules for attempts that
+    run out of their budget, with an attempt's effort = its staggered sweeps
+    / ``maxiter_st``: a larger cut after an attempt that ran out of sweeps,
+    and no growth back into a load that was just rejected. Both off by
+    default. They limit the damage when ``maxiter_st`` is hit; they do not
+    replace a ``maxiter_st`` large enough for a crack that runs at fixed
+    strain (FINDINGS.md F30-F32).
+
+    ``keep_solutions=False`` (stepping="fixed" or "automatic") keeps only
+    the last increment's solution in the returned list; the earlier ones are
+    dropped as the run goes (problems.incremental.solve_automatic). Use it
+    with ``writer``: on a large grid the solutions of a whole run do not fit
+    on the device.
 
     Checkpoint / restart
     --------------------
@@ -1344,13 +1362,18 @@ def solve_fracture_incremental(
     elif stepping == "fixed":
         if dt_step is None:
             raise ValueError("stepping='fixed' requires dt_step")
-        return solve_fixed(solve_fn, dt_step, on_increment=_on_increment)
+        return solve_fixed(solve_fn, dt_step, on_increment=_on_increment,
+                           keep_solutions=keep_solutions)
     elif stepping == "automatic":
         return solve_automatic(
             solve_fn, dt_init=dt_init, dt_min=dt_min, dt_max=dt_max,
             factor_inc=factor_inc, factor_dec=factor_dec,
             max_cutbacks=max_cutbacks, max_steps=max_steps,
             on_increment=_on_increment, t_start=t_start, first_step=first_step,
+            effort=lambda sol: int(sol.iter_staggered) / maxiter_st,
+            factor_dec_exhausted=factor_dec_exhausted,
+            hold_until_passed=hold_until_passed,
+            keep_solutions=keep_solutions,
         )
     else:
         raise ValueError(

@@ -126,16 +126,20 @@ fracture:
 
   # Viscous regularisation, in LOAD-FRACTION units: it enters only as eta/dt,
   # with dt the step in t in [0, 1]. 0.125 is the pinned value for this
-  # config's 2 % target strain at dt_max 0.10 (0.2 % strain per step) -- see
+  # config's 2 % target strain at dt_max 0.025 (0.05 % strain per step) -- see
   # CLAUDE.md before changing eps_bar or dt_max. 1e-6 would be inert.
   eta: 0.125
   d_thres: 0.95     # hybrid irreversibility threshold
 
-  toler_st_abs: 1.0e-4            # staggered fixed-point convergence
+  toler_st_abs: 1.0e-4            # staggered fixed-point convergence. NOT the
+                                   # 3e-3 pinned for 3D cells in CLAUDE.md: on
+                                   # this 2D cell 3e-3 stops a running crack
+                                   # early and the stress drop comes a step late
   toler_st_rel: 1.0e-5
-  maxiter_st:   200               # not less: at 40 rejected attempts ate most
-                                   # of the wall time, at 20 runs spiralled into
-                                   # cutbacks (see CLAUDE.md)
+  maxiter_st:   1000              # a safety net, not a budget: an attempt that
+                                   # runs out of sweeps is discarded and re-run;
+                                   # the longest increment here needs ~80
+                                   # (see CLAUDE.md)
 
   # Ceiling on damage -- a conditioning regularization and a modelling change:
   # a crack keeps (1 - d_cap)^2 + k_res of its stiffness and never fully opens.
@@ -149,13 +153,20 @@ fracture:
   # instead of accepting a non-equilibrium state.
   stepping:
     mode:         automatic
-    dt_init:      0.05
+    dt_init:      0.025
     dt_min:       1.0e-4
-    dt_max:       0.10
+    dt_max:       0.025           # 0.05 % strain per step: a larger step lets a crack
+                                   # cross the section in one increment (CLAUDE.md)
     factor_inc:   1.5
     factor_dec:   0.5
     max_cutbacks: 8
     max_steps:    2000
+    # Optional, both off by default: what the stepper does after an attempt
+    # that ran out of sweeps (maxiter_st). They limit what such rejections
+    # cost; they do not replace a maxiter_st above the length of a jump
+    # (FINDINGS.md F30-F32).
+    # factor_dec_exhausted: 0.25   # cut by this instead of factor_dec
+    # hold_until_passed:    true   # no growth before the rejected load is passed
 
   # Also write the plastic strain TENSOR eps_p (Voigt 6), on top of the scalar
   # `strain_p` (= alpha) and `plastic_work` (= W_p) always written when a phase

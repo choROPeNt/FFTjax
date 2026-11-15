@@ -10,6 +10,303 @@ shear-free BC) are in `CLAUDE.md`, not repeated here.
 
 ---
 
+## 2026-11-13, later — rejected snap attempts: the sweep cap, the stepper, the step size (`sim/sim/16_snap_cost/`)
+
+Follow-up to F28 and F29. Three levels: T0 = the existing `bi_z_fix2` /
+`bi_z_fix3` outputs; T1 = the 24^3 reproducer
+(`15_code_review/tools/repro.py --r 0.35 --seed 0.6 --pinned`), with the sweep
+cap scaled down to 15 where a rejected jump is wanted (its jump needs 33);
+T2 = BD-Z 60^3 restarted from `bi_z_fix2` increment 11 (t = 0.41). The pass
+criteria were written down before the runs; two were not met and are reported
+as such. All tables, commands and logs: `sim/sim/16_snap_cost/README.md`.
+
+### F30. A jump cannot be subdivided; cutting the step only locates it
+
+- **T1, cap 15, plain stepper: 13 rejected attempts.** The step is bisected
+  from 0.04 down to 0.0009, and every attempt that crosses t ~ 0.6237 runs out
+  of sweeps; the increments accepted in between stop short of that load, in 3–6
+  sweeps each. The run gets across only at dt ~ 0.001, where eta/dt is ~50 MPa
+  (pinned: 1.25; Gc/l0 = 4). The cutbacks did not resolve the jump, they raised
+  the viscosity until it fitted the cap.
+- **T0, 60^3.** The snap window 0.41 < t <= 0.54 costs 384 sweeps in accepted
+  increments in `fix2` (8 increments, dt 0.0075–0.032) and 331 in `fix3`
+  (3 increments, dt 0.02–0.04); the sum of d over the cell grows by 51 and 60
+  per sweep. What differs is what was thrown away: 1,000 and 200 sweeps.
+- A rejection cannot be foreseen from the increment before it: `fix2`'s last
+  two followed accepted increments of 16 and 12 sweeps.
+
+So a sweep cap below the length of a jump costs (cap) x (bisection attempts)
+and changes eta/dt on the way. This is the mechanism behind the `maxiter_st`
+note in `CLAUDE.md` (58–76 % of the wall time at 40, a death spiral at 20) and
+behind F6 ("at every dt tried"); F28 is the same thing at 200.
+
+### F31. With the cap above the jump nothing is rejected: BD-Z to 5 % in ~550 sweeps instead of 1,727
+
+`z_cap1000_tol1`: `bi_z_fix2.yaml` with `maxiter_st: 1000`, steps of 0.04,
+restarted at t = 0.41.
+
+| | `bi_z_fix2` (cap 200) | `bi_z_fix3` (cap 200, 3e-3) | cap 1000 |
+|---|---|---|---|
+| snap window 0.41 < t <= 0.53/0.54: sweeps accepted + rejected | 384 + 1,000 | 331 + 200 | **300 + 0** |
+| whole run to 5 %: sweeps, rejected attempts | 1,727, 5 | 670, 1 | **~550** (37 before the restart + 513), **0** |
+| sweeps with a failed Newton | 0 | 0 | 0 (mean 4.1, max 9 iterations) |
+
+- The jump is one increment of **250 sweeps**: 2.05 -> 2.25 %, 25.21 -> 8.97
+  MPa, 2,317 capped voxels. `fix2` stopped the same attempt at 200 and threw it
+  away, then two more.
+- Alone on the GPU a sweep cost 14.7 s in the jump and 13.4 s after it: about
+  2 h for the whole run. `fix2` took 9 h 11 on a shared GPU, ~6.7 h at these
+  rates.
+- Criterion (<= 500 sweeps for the window, no rejection): met.
+- **This is not the accurate way through, and not even much cheaper than the
+  accurate one: F33.**
+
+### F32. Stepper rules for an attempt that ran out of sweeps limit the waste; they do not remove it
+
+T1, cap 15 (the jump is rejected by construction):
+
+| stepper | rejected | sweeps accepted / wasted / total |
+|---|---|---|
+| cap 200, nothing rejected | 0 | 176 / 0 / **176** |
+| plain (cut 0.5, grow 1.5) | 13 | 236 / 195 / 431 |
+| `factor_dec_exhausted: 0.25` (larger cut after running out of sweeps) | 11 | 275 / 165 / 440 |
+| `hold_until_passed` (no growth before the rejected load is passed) | 7 | 309 / 105 / 414 |
+| **both** | 4 | 248 / **60** / 308 |
+| no growth after an increment that used >= half its sweeps | 10 | 246 / 150 / 396 |
+| all three | 6 | 298 / 90 / 388 |
+
+- Criterion (waste at most half of the plain stepper's): met by the pair only.
+  Both are in `problems.incremental.solve_automatic` as opt-in keys of
+  `stepping:`; defaults unchanged, whole suite 37 of 37.
+- The third rule was taken out again: it fails alone and makes the pair worse.
+  T0 had predicted it (F30, last bullet).
+- Even the pair needs 1.75x the sweeps of the run that never rejects.
+- Not met: "accepted sweeps are conserved within 25 %". They rise 34–56 % with
+  small steps, since every increment has a floor of 3–5 sweeps.
+
+### F33. The step through a jump is an accuracy parameter, and 0.2 % strain per step is too coarse for it
+
+**24^3, nothing rejected in any run** (cap 200; "work" = integral of sigma_zz
+d eps_zz to 5 %, relative to the smallest step):
+
+| dt_max (strain per step) | eta | eta/dt | cap reached at | sweeps | sigma_zz at 4.45 / 5 % | work | work after 2.85 % |
+|---|---|---|---|---|---|---|---|
+| 0.005 (0.025 %) | 0.05 | 10 | 3.15 % | 611 | 6.76 / 3.86 | reference | reference |
+| 0.01 (0.05 %) | 0.05 | 5 | 3.15 % | 387 | 6.73 / 3.82 | +0.15 % | -0.9 % |
+| 0.01 | 0.0125 | 1.25 | 3.15 % | 376 | 6.65 / 3.71 | +0.12 % | -1.8 % |
+| 0.02 (0.1 %) | 0.05 | 2.5 | 3.10 % | 261 | 6.44 / 3.51 | -1.0 % | -0.8 % |
+| **0.04 (0.2 %), the pinned pair** | **0.05** | **1.25** | **3.05 %** | **176** | **5.49 / 2.84** | **-3.5 %** | **-12.4 %** |
+| 0.04 | 0.2 | 5 | 3.25 % | 149 | 6.61 / 3.80 | +0.12 % | -1.7 % |
+
+- **It converges with the step, and 0.2 % per step is not there.** The jump is
+  triggered 0.1 % strain early, more voxels crack (456 capped against 368–400),
+  and the tail ends 1.0 MPa low (5.5 % of the 18.5 MPa peak). 0.05 % per step is
+  within 0.05 MPa and 0.2 % in work. The peak is unaffected (18.47–18.69).
+- **Not the tolerance.** On the 0.04 steps, `toler_st_abs` 3e-4 / 1e-3 / 3e-3
+  give -3.8 / -3.5 / -3.5 % in work (F34).
+- **Not eta as such, at 24^3** (at 60^3 eta does matter at small steps, see
+  below). At steps of 0.01 a fourfold change of eta moves the tail by 0.11
+  MPa. A big step is over-driven only with a weak viscosity: 0.04 with
+  eta/dt 5 agrees with the small steps (and pays +0.9 % on the peak, the known
+  price of a larger eta).
+- **Consistent with F16**: at t = 0.61 this increment has two solutions, and
+  the big step lands on the cracked one before the smooth branch has ended.
+- **Not cured by solving the damage bounds** (`damage_bounds: solve`, the
+  `bsolve` variant of F16–F17). Steps of 0.04 against 0.01 with it: cap at
+  3.05 against 3.10 %, sigma_zz at 5 % 2.05 against 2.61 MPa, work -4.9 %. The
+  same step dependence, on the reproducer's lower `bsolve` curve (F17).
+- **The rejections were hiding it.** The capped runs of F32, forced into small
+  steps by their cutbacks, are within -0.2 to -0.6 % of the converged work. A
+  cap below the jump is an expensive and accidental way to refine the step.
+
+**60^3.** The one-step jump of F31 ends in **one** through-crack (planes
+z = 42–48). Every run that crossed the snap in smaller steps ends in **two**
+partial cracks (z = 43–49 and around z = 0) with 8–11 % more damage: `bi_z_fix`,
+`fix2`, `fix3`, and `z_cap1000_dt01`, the same restart with steps of 0.01 and
+the high cap, in which nothing was rejected.
+
+| | steps in the snap | sigma_zz at 2.25 / 2.65 / 2.85 / 3.45 / 4.05 / 5 % | sum d at 5 % | work 2.05–5 % [MPa %] |
+|---|---|---|---|---|
+| `z_cap1000_tol1` | one of 0.04 | 8.97 / 7.62 / 6.90 / 5.14 / 4.70 / 4.57 | 42,325 | 19.03 |
+| `fix3` (3e-3) | 0.02–0.04 | 17.29 / 7.66 / 7.14 / 5.82 / 5.25 / 4.76 | 45,718 | 21.86 |
+| `bi_z_fix` | 0.011–0.038 | 20.80 / 7.75 / 7.25 / 5.87 / 5.26 / 4.72 | 46,542 | 23.97 |
+| `fix2` | 0.0075–0.021, then 0.032, 0.04 | 22.65 / 8.98 / 7.90 / 6.08 / 5.40 / 4.77 | 46,597 | 25.03 |
+| `z_cap1000_dt01` | 0.01 throughout | 22.24 / 12.55 / 8.76 / 6.44 / 5.53 / 4.82 | 46,853 | 26.78 |
+| `z_eta20` (eta x 4, from t = 0) | 0.04 throughout | 16.90 / 8.11 / 7.26 / 5.25 / 4.74 / 4.56 | 42,034 | 21.21 |
+
+- The post-peak work rises monotonically as the steps shrink; the one-step
+  jump has 29 % less of it than steps of 0.01. Wherever a run took a big step
+  inside the snap, the stress dropped in that step (`fix2`: 18.9 -> 9.9 MPa in
+  its step of 0.021).
+- **Small steps are not the expensive option.** `z_cap1000_dt01`: 59
+  increments, 926 sweeps, none rejected, the longest increment 79 sweeps (it
+  would have passed the old cap of 200), 0 failed Newton; 2 h 19 alone on the
+  GPU at 8.8 s per sweep. The one-step run needs fewer sweeps (513) that cost
+  13–15 s each: about 2 h. `fix2` as run: 1,727 sweeps, 9 h 11 (shared GPU).
+  The rejections of F28 came from steps too big for the snap, not from the
+  snap as such.
+- **A larger eta does not replace the small steps at 60^3.** `z_eta20`: the
+  whole run from t = 0 with eta 0.2 (4x the pin, eta/dt 5) at the production
+  step of 0.04, cap 1000. Nothing rejected, 0 failed Newton, but the jump
+  takes two increments of 244 and 219 sweeps (2.05 -> 2.25 -> 2.45 %), and
+  the run ends in the **one-crack** pattern of the one-step run (per plane
+  within 3 % of it, sum d 42,034 against 42,325). Post-peak work 21.21 MPa %:
+  21 % below the steps of 0.01. It also costs more than they do, 813 sweeps
+  and 2 h 54 alone on the GPU, and lifts the stress before the snap by 2.2 %
+  (25.76 against 25.21 MPa at 2.05 %).
+- **The 24^3 reproducer cannot see this.** There the same change (0.04, eta
+  x 4) reproduced the small-step tail. Its cell has one crack and a jump of 33
+  sweeps; what the step decides at 60^3 is which of two competing cracks
+  grows. A step-size or eta conclusion from T1 has to be confirmed at T2.
+- **Steps of 0.01 are not step-converged at 60^3 either** (`z_cap1000_dt005`:
+  the same restart with steps of 0.005, stopped past t = 0.65). Converged:
+  the peak (25.26 against 25.24 MPa) and the pattern (the same two cracks,
+  within 11 % per plane). Not converged: the stress inside the snap and just
+  after it. Finer steps hold it longer, +1.0 to +2.8 MPa between 2.15 and
+  2.8 %, still +0.39 / +0.29 MPa at 3.05 / 3.25 %. Work from 2.05 to 3.25 %:
+
+  | step | 0.04 | 0.01 | 0.005 | extrapolated to 0 |
+  |---|---|---|---|---|
+  | work 2.05–3.25 % [MPa %] | 10.67 | 17.01 | 18.32 | ~19.6 |
+  | against the extrapolation | -46 % | -13 % | -7 % | |
+
+  The two differences (6.34 for a factor 4, 1.31 for a factor 2) fit a
+  first-order error in the step; the limit is that fit, not a measurement. My
+  criterion (0.25 MPa after the snap, 3 % in work) was not met: 0.39 MPa,
+  7.7 %. Halving the step cost 32 % more sweeps and 6 % more wall time (727
+  sweeps, 1 h 37 for the window, longest increment 93 sweeps).
+- **What decides the pattern is how far the first crack runs in one
+  increment.** Voxels with d > 0.5 in the fullest plane of crack A (z ~ 45, of
+  3,600) when it stops for the first time: 2,771 in the one-step run and 2,783
+  with 4x eta (two steps of 0.04); crack B (z ~ 59) then never forms (270 and 283
+  per plane at 5 %). With steps of 0.01 and 0.005 crack A is at 1,264 and 780
+  at t = 0.48 when B nucleates, and at t = 0.65 the two are level (1,935 /
+  1,462 and 1,809 / 1,552 per plane).
+- **eta matters at small steps at 60^3** (`z_cap1000_dt01_eta0125`: steps of
+  0.01 with a quarter of the pinned eta, stopped at t = 0.65). The snap starts
+  one step earlier, in an increment of 172 sweeps (19.43 MPa at 2.10 %
+  against 25.24), the stress stays 0.5–5.8 MPa lower through the snap and is
+  still -0.41 / -0.27 MPa at 3.05 / 3.25 %; work from 2.05 to 3.25 % 14.66
+  against 17.01 MPa % (-14 %). The same two cracks, within 4 % per plane. Not
+  cheaper: 595 sweeps and 2 h 00 for the window against 551 and 1 h 31. At
+  24^3 the same factor in eta had moved the tail by 0.11 MPa.
+- **Side by side (to t = 0.65), the pattern follows the strain step, not
+  eta:**
+
+  | step | eta | eta/dt | cracks | sigma_zz at 3.25 % | work 2.05–3.25 % |
+  |---|---|---|---|---|---|
+  | 0.04 | 0.05 | 1.25 | **one** | 5.40 | 10.67 |
+  | 0.04 | 0.2 | 5 | **one** | 5.59 | 12.78 |
+  | 0.01 | 0.0125 | 1.25 | two | 6.75 | 14.66 |
+  | 0.01 | 0.05 | 5 | two | 7.02 | 17.01 |
+  | 0.005 | 0.05 | 10 | two | 7.31 | 18.32 |
+
+  Robust wherever the steps are 0.05 % strain or smaller: the peak
+  (25.24–25.26 MPa) and the two cracks. Set by the regularization, by eta and
+  the step together: the curve from the peak to the end of the snap, and
+  through it the stress just after (0.56 MPa spread at 3.25 %).
+- The extra work of the small-step runs is not viscous dissipation. The
+  backward-Euler estimate sum (eta/dt) <(delta d)^2> is 3.8 MPa % for the one
+  step and 4.6 for steps of 0.01 (t = 0.41 to 1), against 19.0 and 26.8 of
+  work. It is 17–20 % of the post-peak work at the pinned eta, 12.4 MPa %
+  (59 %) with 4x eta.
+
+**What this touches.** eta was pinned by a sweep over eta at a FIXED 0.2 %
+strain per step and `maxiter_st: 200` (`12_mini_eta`): that sweep cannot see a
+step-size error, and its "eta -> 0" reference was taken at that step. Its
+"+0.5 to +0.9 % on peak stress and dissipated work" does not describe a snap
+crossed in small steps: there a factor 4 in eta is 14 % of the work in the
+snap interval (peak unchanged).
+
+### F34. `toler_st_abs` is a second-order question next to the step
+
+T1, the same 26 steps of 0.04 for all three (reference 3e-4):
+
+| `toler_st_abs` | sweeps | largest \|sigma_zz - reference\| from 2.85 % on | work |
+|---|---|---|---|
+| 3e-4 | 248 | – | reference |
+| 1e-3 | 176 | 0.23 MPa (1.2 % of the peak), at the jump; <= 0.05 after it | +0.2 % |
+| 3e-3 | 153 | 0.23 MPa, in the tail (4.45 %) | +0.3 % |
+
+13 % fewer sweeps for 3e-3, and a difference an order of magnitude below the
+step's (F33).
+
+T2, BD-Z 60^3, both restarted at t = 0.41 on the same 15 steps of 0.04
+(`z_cap1000_tol1`, `z_cap1000_tol3`; nothing rejected in either):
+
+| `toler_st_abs` | sweeps (jump increment / to 5 %) | sigma_zz at 2.25 / 2.85 / 4.05 / 5 % | capped voxels, sum d at 5 % |
+|---|---|---|---|
+| 1e-3 | 250 / 513 | 8.969 / 6.895 / 4.703 / 4.571 | 7,197, 42,325 |
+| 3e-3 | 203 / **357** | 9.025 / 6.903 / 4.705 / 4.572 | 7,191, 42,334 |
+
+- **30 % fewer sweeps, the same answer**: 0.056 MPa apart in the jump
+  increment (0.2 % of the peak), at most 0.012 MPa at every later load point
+  (criterion: 0.25), the same single crack plane by plane, work within 0.1 %.
+- This settles F29: the 5.8 MPa between `fix2` and `fix3` inside the snap was
+  the step sequence, not the tolerance.
+- With F8 (uni_y, bi_x) that is three cells on which 3e-3 is accurate.
+
+**At the pinned step of 0.05 % strain (2026-11-14, after the user pinned
+3e-3).** The comparisons above are on steps of 0.2 %.
+
+- BD-Z 60^3, the same 24 steps of 0.01 through the snap, 3e-3 against 1e-3:
+  392 against 551 sweeps; after the snap +0.04 / +0.02 MPa at 3.05 / 3.25 %,
+  work from 2.05 to 3.25 % +0.5 %, the same two cracks. Criterion met. Inside
+  the snap within 0.15 MPa except at one load point: +1.02 MPa at 2.45 %,
+  where 3e-3 accepted after 7 sweeps a state in which 1e-3 went on for 57;
+  the burst came one step later.
+- The 2D DP example (94 x 98, 40 steps of 0.05 %), 1e-4 / 1e-3 / 3e-3: 517 /
+  365 / 202 sweeps. 1e-3 agrees with 1e-4 within 0.13 MPa at every load
+  point. 3e-3 does not: both bursts are cut short (12 and 33 sweeps against
+  51–57 and 75–85) and the stress drop comes one step late, +2.2 and +10.0
+  MPa at 1.80 and 1.85 %, +0.3 MPa at 2 %. Criterion (0.43 MPa at every load
+  point) not met.
+- So 3e-3 is not a converged-enough threshold in general: it is a bound on
+  the damage change per sweep, and a slowly running crack falls under it.
+  Pinned for the 3D cells with that caveat; the example config keeps 1e-4.
+  For a new kind of cell (the tangled 152^3 one) it is unverified.
+
+### Decided (2026-11-14) and still open
+
+**Decided by the user on 2026-11-14: eta stays at its pin, and the step is at
+most 0.05 % strain** (`dt_max` = a quarter of the old value; eta/dt at
+`dt_max` goes from 1.25 to 5, the damage lag stays 0.0625 %). Recorded in the
+eta section of `CLAUDE.md`. What that choice means, from F33:
+
+- Converged at this step: the peak and the crack pattern. Not converged: the
+  work between the peak and the end of the snap, 13 % below the extrapolated
+  limit (7 % at half the step), and that interval also moves with eta (-14 %
+  for a quarter of it). Quote it as regularization-dependent.
+- Cost at 60^3 (BD-Z, alone on the GPU, from 2.05 to 5 %): 926 sweeps,
+  2 h 16 of solver time, nothing rejected, the longest increment 79 sweeps.
+- Ruled out: 0.2 % per step with the cap raised (one crack, 29 % less
+  post-peak work), and 0.2 % per step with eta x 4 (one crack as well, 780
+  sweeps, 2 h 52; it had passed at 24^3).
+
+The DP example config (2D, 94 x 98, 2 % target) was moved to the new step and
+run once: 40 increments, 517 sweeps, 10 min, against 11 / 202 / 8 min at the
+old step; nothing rejected in either, the longest increment 80 sweeps. Peak
+42.83 against 42.85 MPa at 1.25 %. The softening starts later, +5.0 MPa at
+1.65 % and +1.2 MPa at 2 %, work to 2 % +4.6 %: the same direction as F33
+(`sim/sim/16_snap_cost/runs/example_dt025.log`).
+
+Also pinned on 2026-11-14 (user): `maxiter_st: 1000` as a safety net, and
+`toler_st_abs: 3e-3`. The tolerance was then checked at the new step: it
+holds at 60^3 and fails on the 2D example (F34, last block), so its pin in
+`CLAUDE.md` is for the 3D cells and the example config keeps 1e-4.
+
+Still open:
+
+- **`toler_st_abs` for a new kind of cell.** 3e-3 saves about 30 % of the
+  sweeps where it holds; 1e-3 has agreed with the tighter values in every
+  comparison made (24^3, 60^3, 2D).
+- A stepper that goes small only where an attempt needs many sweeps: not
+  built. It would save part of the 550 sweeps that steps of 0.05 % spend
+  after the snap.
+- Then the list of "Open (2026-11-13)" below, from its third point on.
+
+---
+
 ## 2026-11-13 — BD-Z 60^3 with the three solver settings (`sim/sim/15_code_review/`)
 
 Readout of the two full runs F25 left pending: `bi_z_fix2` (`toler_lin: 1e-3`,

@@ -66,7 +66,8 @@ class IncrementResult(NamedTuple):
     t:         float      # cumulative load fraction reached, 0 < t <= 1 (solve_path:
                            # the path value, any sign)
     dt:        float      # this increment's load-fraction size (solve_path: signed)
-    solution:  Solution   # whatever solve_fn(t) returned
+    solution:  Solution   # whatever solve_fn(t) returned; None for every increment
+                           # but the last when the stepper ran with keep_solutions=False
     wall_time: float      # seconds spent on this increment, wall-clock (includes
                            # any failed cutback attempts before the accepted one)
 
@@ -75,6 +76,7 @@ def solve_fixed(
     solve_fn: Callable[[float], Solution],
     dt: float,
     on_increment: Callable[[IncrementResult], None] | None = None,
+    keep_solutions: bool = True,
 ) -> list[IncrementResult]:
     """
     Equal load-fraction increments of size ``dt`` from 0 to 1. ``dt`` is a
@@ -89,6 +91,8 @@ def solve_fixed(
     signature matches solve_automatic's for a common caller, e.g.
     problems.mechanics.solve_mechanics writing each accepted increment to
     disk as it's produced rather than only at the end).
+
+    ``keep_solutions=False``: see solve_automatic.
     """
     if not (0.0 < dt <= 1.0):
         raise ValueError(f"dt must be in (0, 1], got {dt}")
@@ -106,6 +110,8 @@ def solve_fixed(
             if not converged:
                 raise RuntimeError(f"Increment {step}/{n_steps} (t={t:.4f}) did not converge")
             result = IncrementResult(step=step, t=t, dt=dt_actual, solution=sol, wall_time=wall_time)
+            if not keep_solutions and results:
+                results[-1] = results[-1]._replace(solution=None)
             results.append(result)
             if on_increment is not None:
                 on_increment(result)
@@ -189,6 +195,10 @@ def solve_automatic(
     on_increment: Callable[[IncrementResult], None] | None = None,
     t_start:      float = 0.0,
     first_step:   int   = 1,
+    effort:       Callable[[Solution], float] | None = None,
+    factor_dec_exhausted: float | None = None,
+    hold_until_passed: bool = False,
+    keep_solutions: bool = True,
 ) -> list[IncrementResult]:
     """
     Adaptive load-fraction step: grows by ``factor_inc`` after a converged
@@ -197,10 +207,42 @@ def solve_automatic(
     ``dt_min``). Raises RuntimeError if an increment exhausts its cutback
     budget, or the run exceeds ``max_steps`` before reaching t=1.
 
+    Two optional rules limit what a run pays for attempts that run out of
+    their iteration budget (a staggered loop stopped at its sweep cap is
+    thrown away whole -- FINDINGS.md F28, F30-F32). Both are off by default,
+    and the step sequence is then exactly what it was before they existed.
+    They are the second line of defence: the first is a budget large enough
+    that a jump fits into it, because a jump cannot be subdivided by cutting
+    the step (F30).
+
+    - ``factor_dec_exhausted`` (needs ``effort``): the cut after an attempt
+      that ran out of its budget, in place of ``factor_dec``. ``effort``
+      maps an attempt's solution to the fraction of its iteration budget it
+      used; >= 1 means it was still iterating when it was stopped, as opposed
+      to an attempt that failed early (a diverged Newton). The driver stays
+      solver-agnostic: the caller owns what "budget" means
+      (problems.fracture: staggered sweeps / maxiter_st).
+    - ``hold_until_passed``: no growth until the load has passed the load of
+      the last rejected attempt -- the step that was cut to get through a
+      hard stretch is kept through it, instead of being grown straight back
+      into it.
+
+    Measured together (24^3 reproducer, sweep cap below the jump's length,
+    sim/sim/16_snap_cost): 60 sweeps in rejected attempts against 195 with
+    neither; either one alone does not halve them (165, 105).
+
     ``on_increment``, if given, is called exactly once per *accepted*
     increment -- never on a failed cutback attempt, since those don't
     represent real progress (e.g. shouldn't be written to disk as if they
     were).
+
+    ``keep_solutions=False`` drops an increment's solution from the returned
+    list as soon as the next increment is accepted (its ``solution`` becomes
+    None; step, t, dt and wall_time stay), so only the last one is held. For a
+    caller that writes every increment in ``on_increment`` and needs only the
+    final state: with the default every increment's fields stay alive for the
+    whole run, on the device they were computed on -- about 0.9 GB each for a
+    152^3 fracture increment, which filled a 32 GB GPU after 26 increments.
 
     ``t_start`` (default 0) is the load fraction the path starts from -- a
     restart from a written increment; the caller's solve_fn must already
@@ -219,9 +261,16 @@ def solve_automatic(
             f"require 0 < dt_min <= dt_init <= dt_max, got {dt_min}, {dt_init}, {dt_max}"
         )
 
+    if effort is None and factor_dec_exhausted is not None:
+        raise ValueError("factor_dec_exhausted needs effort, the attempt's used "
+                         "fraction of its iteration budget")
+    if factor_dec_exhausted is not None and not (0.0 < factor_dec_exhausted < 1.0):
+        raise ValueError(f"factor_dec_exhausted must be in (0, 1), got {factor_dec_exhausted}")
+
     mon = get_monitor()
     results = []
     t, dt, step = float(t_start), dt_init, first_step - 1
+    t_hold = float("-inf")   # hold_until_passed: load of the last rejected attempt
 
     while t < 1.0:
         if step - first_step + 1 >= max_steps:
@@ -237,10 +286,15 @@ def solve_automatic(
                 sol, converged = _solve_attempt(mon, solve_fn, t_trial, dt, attempt + 1)
                 if converged:
                     break
-                dt_failed, dt = dt, max(dt * factor_dec, dt_min)
+                t_hold = max(t_hold, t_trial)
+                exhausted = effort is not None and effort(sol) >= 1.0
+                cut = (factor_dec_exhausted
+                       if exhausted and factor_dec_exhausted is not None else factor_dec)
+                dt_failed, dt = dt, max(dt * cut, dt_min)
                 # Shown at the default level: a cutback is rare, and without
                 # this line a run of them looks like one very slow increment.
-                mon.log("increment", f"cutback: t={t_trial:.5f} not converged, "
+                mon.log("increment", f"cutback: t={t_trial:.5f} not converged"
+                                     + (" (out of iterations)" if exhausted else "") + ", "
                                      + (f"retrying dt {dt_failed:.5f} -> {dt:.5f}"
                                         if attempt < max_cutbacks else "no cutbacks left"))
             wall_time = time.perf_counter() - t0
@@ -253,9 +307,14 @@ def solve_automatic(
 
             t = t_trial
             result = IncrementResult(step=step, t=t, dt=dt, solution=sol, wall_time=wall_time)
+            if not keep_solutions and results:
+                results[-1] = results[-1]._replace(solution=None)
             results.append(result)
             if on_increment is not None:
                 on_increment(result)
-        dt = min(dt * factor_inc, dt_max)
+        # The 1e-12 is for a load reached in several cut steps, which lands
+        # on the rejected load only to round-off.
+        if not (hold_until_passed and t < t_hold - 1e-12):
+            dt = min(dt * factor_inc, dt_max)
 
     return results
