@@ -76,7 +76,10 @@ Output
         damage_max (homogenized via post.fields.macroscopic_response).
         ``stats`` is an optional config key, default "<jobname>_stats.npy"
         -- its extension (.npy or .csv) picks the format, see
-        utils.io.stats.write_stats.
+        utils.io.stats.write_stats. Rewritten after every accepted
+        increment, so a run that is killed keeps the rows of what it had
+        accepted. A restarted run writes its own file (its jobname), with
+        the increments after the restart.
 """
 
 import argparse
@@ -100,7 +103,7 @@ from problems.utils.loadcases import BASE_COMPONENTS, driven_component, free_sur
 from solvers.solution import FractureSolution
 from utils.config import load_config
 from utils.io.reader import SimulationReader, read_fracture_checkpoint, read_increment
-from utils.io.stats import write_stats
+from utils.io.stats import checkpoint_stats, write_stats
 from utils.io.xdmf_writer import IncrementalWriter
 from utils.monitor import add_log_level_argument, get_monitor, monitor_from
 
@@ -230,6 +233,9 @@ def main():
             -1 if sol.iter_nr is None else int(sol.iter_nr),
             0.0 if sol.alpha is None else float(jnp.max(sol.alpha)),
         ))
+        # After every accepted increment, not only at the end: a killed run
+        # keeps the homogenized response of what it had accepted.
+        checkpoint_stats(stats_path, _STATS_DTYPE, stats_rows)
 
     # A stateful phase-field material (phasefield_drucker_prager) switches
     # problems.fracture to its Newton mechanical sub-solve. Report it, because

@@ -139,6 +139,7 @@ from problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voig
 from solvers.solution import InelasticSolution
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
+from utils.io.stats import checkpoint_stats, write_stats
 from utils.io.xdmf_writer import IncrementalWriter
 from utils.monitor import add_log_level_argument, get_monitor, monitor_from
 
@@ -186,6 +187,7 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
     print(f"Case   : {case.describe()}")
 
     stats_rows = []
+    stats_path = f"{stem}_stats.npy"
     # Carried from one load point to the next by solve_fn: the plastic state
     # and the last point's strain (the Newton warm start). A non-converged
     # point ends the path (problems.incremental.solve_path), so what it leaves
@@ -269,6 +271,9 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
                            f"tau_avg={tau_avg: .4f} MPa{extra}", kind="increment")
         stats_rows.append((step, gamma, bool(converged), int(sol.n_iter), r.wall_time,
                            tau_avg, sig_bar, eps_bar_out))
+        # After every step, not only at the end: a killed run keeps the rows
+        # of what it had done.
+        checkpoint_stats(stats_path, _STATS_DTYPE, stats_rows)
 
         _, alpha_step = sol.state
         # Resolved macroscopic strain, not eps_bar_step: compute_displacement
@@ -332,8 +337,7 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
         f.attrs["max_alpha"]      = float(jnp.max(alpha_final))
 
     stats = np.array(stats_rows, dtype=_STATS_DTYPE)
-    stats_path = f"{stem}_stats.npy"
-    np.save(stats_path, stats)
+    write_stats(stats_path, _STATS_DTYPE, stats_rows)
 
     print(f"  plastic voxels: {n_plastic}/{Nv}   max accumulated plastic strain: "
           f"{float(jnp.max(alpha_final)):.4e}")

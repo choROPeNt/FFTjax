@@ -8,10 +8,17 @@ same rows either way, format chosen purely by the destination path's
 extension (the optional ``stats:`` key in each script's YAML config, default
 ``<jobname>_stats.npy``), so switching format never changes what's recorded,
 only how it's stored.
+
+The scripts rewrite the file after every accepted increment
+(``checkpoint_stats``), so a run that is killed -- by hand, by a full GPU, by
+the end of a job's time -- keeps the rows of everything it had accepted. A
+file written only at the end of the run is lost exactly when it is wanted.
 """
 
 import csv
 import io
+import os
+import warnings
 from pathlib import Path
 from typing import cast
 
@@ -106,16 +113,26 @@ def write_stats(
               mis-splits it -- see scripts/postprocessing/plot_homogenized.py's
               own loader for that workaround.
 
+    The file is replaced in one step (written next to ``path`` as
+    ``<name>.tmp``, then renamed over it): a reader, or a run killed in the
+    middle of a write, finds the previous complete file or the new one, never
+    a truncated one. That is what makes it safe to call after every
+    increment.
+
     Returns
     -------
     ``Path(path)``, for a convenient one-line "Written -> ..." print
     """
     path = Path(path)
+    if path.suffix not in (".npy", ".csv"):
+        raise ValueError(f"stats path must end in .npy or .csv, got {path!r}")
+    tmp = path.with_name(path.name + ".tmp")
     if path.suffix == ".npy":
-        np.save(path, np.array(rows, dtype=dtype))
-    elif path.suffix == ".csv":
+        with open(tmp, "wb") as fh:           # a handle: np.save(<name>) would append ".npy"
+            np.save(fh, np.array(rows, dtype=dtype))
+    else:
         flat = flatten_structured(np.array(rows, dtype=dtype))
-        with open(path, "w", newline="") as fh:
+        with open(tmp, "w", newline="") as fh:
             if comment:
                 for line in comment.splitlines():
                     fh.write(f"# {line}\n" if line else "#\n")
@@ -127,9 +144,27 @@ def write_stats(
                     (int(v) if isinstance(v, (bool, np.bool_)) else v)
                     for v in row
                 )
-    else:
-        raise ValueError(f"stats path must end in .npy or .csv, got {path!r}")
+    os.replace(tmp, path)
     return path
+
+
+def checkpoint_stats(path: str | Path, dtype: np.dtype, rows: list[tuple]) -> None:
+    """
+    ``write_stats`` for a run in progress: called by the solve_*.py scripts
+    after every accepted increment with all rows so far, so the file on disk
+    always holds what the run has accepted.
+
+    A write that fails (the file open in another program on a Windows drive,
+    a full disk) is reported as a warning and does not stop the run: the rows
+    stay in memory and the next increment writes them again. The scripts'
+    final ``write_stats`` at the end of the run is not guarded -- a failure
+    there is reported as the error it is.
+    """
+    try:
+        write_stats(path, dtype, rows)
+    except OSError as exc:
+        warnings.warn(f"stats file {path} not written after increment {len(rows)} ({exc}); "
+                      "the run continues and writes it again at the next increment", stacklevel=2)
 
 
 def load_table(path: str | Path) -> np.ndarray:

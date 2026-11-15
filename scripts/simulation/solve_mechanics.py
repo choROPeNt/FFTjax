@@ -99,6 +99,7 @@ from problems.utils.loadcases import LoadCase, resolve_cases, select_cases
 from solvers.solution import ElasticitySolution
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
+from utils.io.stats import checkpoint_stats, write_stats
 from utils.io.xdmf_writer import IncrementalWriter
 from utils.monitor import add_log_level_argument, get_monitor, monitor_from
 
@@ -276,6 +277,7 @@ def run_case(*, name, stem, eps_bar, control, stress_goal, n, L, phase, phase_np
     same reason, instead of only after the whole solve returns.
     """
     stats_rows = []
+    stats_path = f"{stem}_stats.npy"
 
     def _report(r, write_time):
         sol = cast(ElasticitySolution, r.solution)
@@ -293,6 +295,9 @@ def run_case(*, name, stem, eps_bar, control, stress_goal, n, L, phase, phase_np
             r.step, r.t, r.dt, bool(sol.converged),
             r.wall_time, write_time, eps_v, sigma_v,
         ))
+        # After every accepted increment, not only at the end: a killed run
+        # keeps the homogenized response of what it had accepted.
+        checkpoint_stats(stats_path, _STATS_DTYPE, stats_rows)
 
     writer_cm = (IncrementalWriter(stem, grid_shape=n, grid_length=L)
                  if write_fields != "none" else nullcontext(None))
@@ -358,8 +363,7 @@ def run_case(*, name, stem, eps_bar, control, stress_goal, n, L, phase, phase_np
         f.attrs["t_final"]     = float(final.t)
 
     stats = np.array(stats_rows, dtype=_STATS_DTYPE)
-    stats_path = f"{stem}_stats.npy"
-    np.save(stats_path, stats)
+    write_stats(stats_path, _STATS_DTYPE, stats_rows)
 
     if write_fields != "none":
         print(f"Written → {stem}.h5 / .xdmf")

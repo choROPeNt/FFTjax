@@ -26,7 +26,8 @@ code change needed, an existing config key), **open**, **ruled out**.
 | R5 | robustness | Newton never tested the iterate its last correction produced | **fixed** |
 | R9 | robustness | `toler_lin 1e-7` + `maxiter_cg 500`: too strict where CG is easy, too few where it is hard | **setting** `toler_lin: 1e-3`, `maxiter_cg: 4000`; confirmed in full runs (T3), pinned in `CLAUDE.md` |
 | R10 | robustness | Full-step Newton cycles across a kink (period 2), with accurate linear solves | **setting** `newton_line_search: 4`; confirmed in full runs (T3), pinned in `CLAUDE.md` |
-| R13 | **bug** | `solve_fracture.py` held every increment's fields on the GPU for the whole run: a 152^3 run filled 32 GB after 26 increments | **fixed** (2026-11-14, uncommitted) |
+| R13 | **bug** | `solve_fracture.py` held every increment's fields on the GPU for the whole run: a 152^3 run filled 32 GB after 26 increments | **fixed** (2026-11-14) |
+| R14 | **bug** | The stats file (homogenized response per increment) was written only at the end of a run: a killed run had none | **fixed** (2026-11-15) |
 | R4 | robustness | CG returns its last iterate, not its best | opt-in added (`linear_solver: cg_best`); measured: no gain |
 | R11 | performance | CG matvec: complex FFTs of full 3x3 fields, unknown transformed twice per iteration | done in two steps (real FFTs + 6 components; unknown in Fourier space): same results, 2.9x per CG iteration at 152^3 |
 | R6 | clarity | `scheme` is ignored for `formulation: displacement`, but written to the output as `rotated` | open |
@@ -362,6 +363,28 @@ solution is dropped from the list once the next one is accepted.
 `solve_fracture.py` passes False. `test/test_problems_incremental.py` [9].
 Not checked: `solve_mechanics.py` / `solve_inelastic.py`, which use the same
 steppers.
+
+## R14. A killed run had no stats file — bug, fixed 2026-11-15
+
+`solve_fracture.py`, `solve_mechanics.py` and `solve_inelastic.py` collected one
+row per accepted increment (the homogenized strain and stress among them) and
+wrote `<jobname>_stats.npy` after the load path. A run that was killed — by
+hand, by a full GPU, at the end of a job's time — left no file. Seen in
+`sim/sim/17_tangled`: the first three pieces of the 152^3 run were all killed,
+so the curve had to be taken from the `sigma_bar voigt` lines of the logs
+(5 digits) or recomputed from the fields.
+
+Fix: the scripts rewrite the file after every accepted increment
+(`utils.io.stats.checkpoint_stats`). `write_stats` now replaces the file in one
+step (temporary file, then rename), so a kill in the middle of a write leaves
+the previous complete file; a failed write during a run is a warning, not the
+end of the run. `test/test_utils_io_stats.py`: each of the three scripts is
+killed with 3 rows on disk and the file agrees with what was printed. Control:
+the `solve_mechanics.py` of before had printed 156 increments after 25 s and
+had no file.
+
+Takes effect at the next start of a run; a restarted run writes its own file
+with the increments after the restart.
 
 ## R12. Damage CG preconditioner mismatched at the Nyquist planes — minor, measured, open
 
