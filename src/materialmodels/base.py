@@ -24,12 +24,42 @@ class ConstitutiveModel(ABC):
         ...
 
 
-class ConductivityModel(ABC):
-    """Fourier's law as the FFT solver needs it: ``q = -K grad T`` (rank 2, so not a ConstitutiveModel)."""
+class TransportModel(ABC):
+    """
+    Linear rank-2 transport law ``flux = -K grad u`` as the scalar FFT solvers
+    need it, with the storage ``capacity`` of the transient equation
+    ``capacity du/dt + div(flux) = source``. Rank 2, so not a ConstitutiveModel.
+    """
+
+    capacity: float = 1.0
+
+    @abstractmethod
+    def transport_tensor(self) -> jnp.ndarray:
+        """(3, 3) ``K_ij``, or (3, 3, Nv) for a per-voxel orientation."""
+        ...
+
+
+class ConductivityModel(TransportModel):
+    """Fourier's law ``q = -K grad T``; ``capacity`` is the volumetric heat capacity rho c_p."""
+
+    def transport_tensor(self) -> jnp.ndarray:
+        return self.conductivity_tensor()
 
     @abstractmethod
     def conductivity_tensor(self) -> jnp.ndarray:
         """(3, 3) conductivity ``K_ij``."""
+        ...
+
+
+class DiffusivityModel(TransportModel):
+    """Fick's law ``J = -D grad c``; ``capacity`` is 1 (concentration per volume)."""
+
+    def transport_tensor(self) -> jnp.ndarray:
+        return self.diffusivity_tensor()
+
+    @abstractmethod
+    def diffusivity_tensor(self) -> jnp.ndarray:
+        """(3, 3) diffusivity ``D_ij``."""
         ...
 
 

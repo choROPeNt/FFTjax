@@ -1,8 +1,8 @@
 """
 Scalar elliptic FFT-CG solves: the AT2 phase-field damage equation
 (``solve_damage_helmholtz_cg``, scalar or per-voxel Gc) and steady-state
-thermal conduction homogenization (``solve_thermal_conduction``,
-``ThermalConductionSolver``).
+scalar transport homogenization -- heat conduction or Fickian diffusion
+(``solve_scalar_transport``, ``ScalarTransportSolver``).
 """
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
@@ -274,11 +274,11 @@ _ZERO_CONTROL_1D = (0, 0, 0)
 
 
 @partial(jax.jit, static_argnames=("n", "control", "maxiter", "n_devices"))
-def solve_thermal_conduction(
+def solve_scalar_transport(
     n:          tuple[int, ...],
     K_field:    jnp.ndarray,
     xi_flat:    jnp.ndarray,
-    grad_T_bar: jnp.ndarray,
+    grad_bar:   jnp.ndarray,
     control:    tuple[int, int, int] = _ZERO_CONTROL_1D,
     flux_goal:  jnp.ndarray | None = None,
     toler_lin:  float = 1e-6,
@@ -287,41 +287,41 @@ def solve_thermal_conduction(
     n_devices: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
-    Steady-state heat conduction with mixed gradient/flux BC; the scalar
-    analogue of ``solve_displacement_based``.
+    Steady periodic scalar transport (heat conduction, Fickian diffusion)
+    with mixed gradient/flux BC; the scalar analogue of ``solve_displacement_based``.
 
-    With T = grad_T_bar . x + T' (T' periodic) and q = -K grad T, solves
+    With u = grad_bar . x + u' (u' periodic) and flux = -K grad u, solves
 
-        div(K grad T') = -div(K grad_T_bar)
+        div(K grad u') = -div(K grad_bar)
 
-    by CG for ``pack(T', sv)``; the gradient correction of flux-controlled
+    by CG for ``pack(u', sv)``; the gradient correction of flux-controlled
     directions sits in the DC bin of the gradient.
 
     Parameters
     ----------
-    n          : grid shape (static)
-    K_field    : (3, 3, Nv) conductivity (materialmodels.assembly.assemble_K_field)
-    xi_flat    : (3, Nv) frequencies
-    grad_T_bar : (3,) macroscopic gradient; flux-controlled entries ignored
-    control    : (3,) static 0/1 mask, 1 = flux-controlled
-    flux_goal  : (3,) target flux, flux-controlled entries only (None = 0)
-    toler_lin  : CG relative tolerance
-    maxiter    : CG iteration cap (static)
-    K0         : (3, 3) reference conductivity for the preconditioner
-                 1/(xi.K0.xi); default: voxel mean of K_field
-    n_devices  : device cap for the FFTs (None = all)
+    n         : grid shape (static)
+    K_field   : (3, 3, Nv) conductivity or diffusivity (materialmodels.assembly.assemble_K_field)
+    xi_flat   : (3, Nv) frequencies
+    grad_bar  : (3,) macroscopic gradient; flux-controlled entries ignored
+    control   : (3,) static 0/1 mask, 1 = flux-controlled
+    flux_goal : (3,) target flux, flux-controlled entries only (None = 0)
+    toler_lin : CG relative tolerance
+    maxiter   : CG iteration cap (static)
+    K0        : (3, 3) reference tensor for the preconditioner 1/(xi.K0.xi);
+                default: voxel mean of K_field
+    n_devices : device cap for the FFTs (None = all)
 
     Returns
     -------
-    grad_T, flux   : (3, Nv) temperature gradient and heat flux
-    T_prime        : (Nv,) periodic fluctuation, not the absolute temperature
-    delta          : (3, Nv) gradient correction
-    grad_T_bar_out : (3,) macroscopic gradient, flux-controlled entries solved
-    status         : SolveStatus of the CG solve
+    grad, flux   : (3, Nv) gradient and flux
+    u_prime      : (Nv,) periodic fluctuation, defined up to a constant
+    delta        : (3, Nv) gradient correction
+    grad_bar_out : (3,) macroscopic gradient, flux-controlled entries solved
+    status       : SolveStatus of the CG solve
     """
     Nv = prod(n)
     active = tuple(i for i in range(3) if control[i])
-    control_arr = jnp.asarray(control, dtype=grad_T_bar.dtype)
+    control_arr = jnp.asarray(control, dtype=grad_bar.dtype)
 
     iq = 1j * nyquist_safe_xi(xi_flat, n)
 
@@ -371,11 +371,11 @@ def solve_thermal_conduction(
         extra_out  = -full2sv(jnp.real(q_hat[:, 0]))
         return pack(div_flat, extra_out)
 
-    grad0    = jnp.ones((3, Nv)) * (grad_T_bar * (1.0 - control_arr))[:, None]
+    grad0    = jnp.ones((3, Nv)) * (grad_bar * (1.0 - control_arr))[:, None]
     q0       = -jnp.einsum('ijm,jm->im', K_field, grad0)
     q0_hat   = fft_vec(q0)
     bb_div   = -ifft_(jnp.sum(iq * q0_hat, axis=0))
-    fg       = jnp.zeros((3,), dtype=grad_T_bar.dtype) if flux_goal is None else flux_goal
+    fg       = jnp.zeros((3,), dtype=grad_bar.dtype) if flux_goal is None else flux_goal
     bb_extra = full2sv(jnp.real(q0_hat[:, 0])) - Nv * full2sv(fg)
     bb       = pack(bb_div, bb_extra)
 
@@ -391,7 +391,7 @@ def solve_thermal_conduction(
         return ifft_(k0_inv * fft_(r))
 
     if active:
-        basis = jnp.eye(len(active), dtype=grad_T_bar.dtype)
+        basis = jnp.eye(len(active), dtype=grad_bar.dtype)
         P_extra = jnp.stack([
             Nv * full2sv(jnp.einsum('ij,j->i', K0_ref, sv2full(basis[idx])))
             for idx in range(len(active))
@@ -405,19 +405,19 @@ def solve_thermal_conduction(
     x0 = jnp.zeros_like(bb)
     x_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter, M=M)
 
-    T_prime, sv_sol = unpack(x_flat)
+    u_prime, sv_sol = unpack(x_flat)
     dgrad_bar_free  = sv2full(sv_sol)
 
-    delta  = grad_from_T(T_prime, dgrad_bar_free)
-    grad_T = grad0 + delta
-    flux   = -jnp.einsum('ijm,jm->im', K_field, grad_T)
-    grad_T_bar_out = grad_T_bar * (1.0 - control_arr) + dgrad_bar_free
+    delta  = grad_from_T(u_prime, dgrad_bar_free)
+    grad = grad0 + delta
+    flux   = -jnp.einsum('ijm,jm->im', K_field, grad)
+    grad_bar_out = grad_bar * (1.0 - control_arr) + dgrad_bar_free
 
-    return grad_T, flux, T_prime, delta, grad_T_bar_out, status
+    return grad, flux, u_prime, delta, grad_bar_out, status
 
 
-class ThermalConductionSolver(EllipticSolver):
-    """EllipticSolver for ``solve_thermal_conduction``; mixed BC via ``control``."""
+class ScalarTransportSolver(EllipticSolver):
+    """EllipticSolver for ``solve_scalar_transport``; mixed BC via ``control``."""
 
     def __init__(
         self,
@@ -443,8 +443,8 @@ class ThermalConductionSolver(EllipticSolver):
         grad_bar:  jnp.ndarray,
         flux_goal: jnp.ndarray | None = None,
     ) -> EllipticSolution:
-        grad_T, flux, T_prime, delta, grad_T_bar_out, status = solve_thermal_conduction(
+        grad, flux, u_prime, delta, grad_bar_out, status = solve_scalar_transport(
             self.n, K_field, self.xi_flat, grad_bar, control=self.control, flux_goal=flux_goal,
             toler_lin=self.toler_lin, maxiter=self.maxiter, K0=self.K0, n_devices=self.n_devices,
         )
-        return EllipticSolution(grad_T, flux, delta, grad_T_bar_out, status, potential=T_prime)
+        return EllipticSolution(grad, flux, delta, grad_bar_out, status, potential=u_prime)

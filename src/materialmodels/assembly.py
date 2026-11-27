@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import jax.numpy as jnp
 
-from materialmodels.base import ConductivityModel, ConstitutiveModel
+from materialmodels.base import ConstitutiveModel, TransportModel
 from materialmodels.phasefield.degradation import degradation_at2
 from operators.fft_distributed import choose_device_count, shard_x_slabs, x_slab_shard_map, x_slab_spec
 
@@ -132,22 +132,23 @@ class _LocalFieldMaterial:
 
 
 def assemble_K_field(
-    materials: Sequence[ConductivityModel],
+    materials: Sequence[TransportModel],
     phase: jnp.ndarray,
 ) -> jnp.ndarray:
     """
-    Per-voxel conductivity from a sharp phase assignment (assemble_C_field for rank 2).
+    Per-voxel transport tensor (conductivity or diffusivity) from a sharp
+    phase assignment (assemble_C_field for rank 2).
 
     Parameters
     ----------
-    materials : ConductivityModel per phase (0-based)
+    materials : TransportModel per phase (0-based)
     phase     : (Nv,) int phase index
 
     Returns
     -------
     K_field : (3, 3, Nv)
     """
-    K_per_material = [m.conductivity_tensor() for m in materials]
+    K_per_material = [m.transport_tensor() for m in materials]
 
     if all(K.ndim == 2 for K in K_per_material):
         K_stack = jnp.stack(K_per_material, axis=-1)
@@ -170,7 +171,12 @@ def assemble_K_field(
     return K_field
 
 
-def describe_materials(materials: Sequence[ConstitutiveModel | ConductivityModel]) -> None:
+def assemble_capacity_field(materials: Sequence[TransportModel], phase: jnp.ndarray) -> jnp.ndarray:
+    """(Nv,) storage capacity (rho c_p, or 1 for diffusion) from a sharp phase assignment."""
+    return jnp.asarray([float(m.capacity) for m in materials])[phase]
+
+
+def describe_materials(materials: Sequence[ConstitutiveModel | TransportModel]) -> None:
     """Print each material with its phase index."""
     for i, m in enumerate(materials):
         print(f"phase {i}: {m}")

@@ -1,5 +1,5 @@
 """
-Standalone test for solvers/elliptic/scalar.py's solve_thermal_conduction --
+Standalone test for solvers/elliptic/scalar.py's solve_scalar_transport --
 the scalar (heat conduction) analogue of solvers/elliptic/vector/
 displacement_based.py's solve_displacement_based, validated against known
 analytical cases the way notes/TARGET_LAYOUT.md's tests/solvers/elliptic/
@@ -39,7 +39,7 @@ import numpy as np
 from operators.green import build_freq_grid
 from materialmodels.assembly import assemble_K_field
 from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
-from solvers.elliptic.scalar import solve_thermal_conduction
+from solvers.elliptic.scalar import solve_scalar_transport
 
 # ── [1] homogeneous medium: T' == 0, flux_bar == -k * grad_T_bar exactly ────
 n = (16, 4, 4)
@@ -50,7 +50,7 @@ Nv = int(np.prod(n))
 k1, k2 = 2.0, 8.0
 K_homog = assemble_K_field([ThermalConductivityIsotropic(k1)], jnp.zeros(Nv, dtype=int))
 grad_bar = jnp.array([1.0, 0.5, -0.3])
-grad_T, flux, T_prime, delta, grad_bar_out, converged = solve_thermal_conduction(
+grad_T, flux, T_prime, delta, grad_bar_out, converged = solve_scalar_transport(
     n, K_homog, xi_flat, grad_bar, toler_lin=1e-10, maxiter=2000,
 )
 assert bool(converged.converged)
@@ -75,7 +75,7 @@ k_eff_series   = 1.0 / (vf / k1 + vf / k2)   # gradient normal to layers
 k_eff_parallel = vf * k1 + vf * k2            # gradient in-plane
 
 grad_bar_x = jnp.array([1.0, 0.0, 0.0])
-_, flux, _, _, _, converged = solve_thermal_conduction(
+_, flux, _, _, _, converged = solve_scalar_transport(
     n, K_field, xi_flat, grad_bar_x, toler_lin=1e-10, maxiter=2000,
 )
 assert bool(converged.converged)
@@ -85,7 +85,7 @@ assert abs(k_eff_x - k_eff_series) < 1e-4, (k_eff_x, k_eff_series)
 assert abs(float(flux_bar[1])) < 1e-8 and abs(float(flux_bar[2])) < 1e-8
 
 grad_bar_y = jnp.array([0.0, 1.0, 0.0])
-_, flux, _, _, _, converged = solve_thermal_conduction(
+_, flux, _, _, _, converged = solve_scalar_transport(
     n, K_field, xi_flat, grad_bar_y, toler_lin=1e-10, maxiter=2000,
 )
 assert bool(converged.converged)
@@ -107,7 +107,7 @@ K_field = assemble_K_field(materials, phase)
 
 control = (0, 1, 1)
 flux_goal = jnp.array([0.0, -0.7, 0.3])
-grad_T, flux, T_prime, delta, grad_bar_out, converged = solve_thermal_conduction(
+grad_T, flux, T_prime, delta, grad_bar_out, converged = solve_scalar_transport(
     n, K_field, xi_flat, grad_bar_x, control=control, flux_goal=flux_goal,
     toler_lin=1e-10, maxiter=3000,
 )

@@ -3,7 +3,7 @@ Correctness check for the scalar FFT-CG solvers' automatic domain
 decomposition (``solvers/elliptic/scalar.py``): ``solve_damage_helmholtz_cg``
 with a scalar Gc and with a per-voxel Gc (needs a distributed
 gradient/divergence, not just a Laplacian), and
-``solve_thermal_conduction`` (its own DC-bin macroscopic-gradient trick,
+``solve_scalar_transport`` (its own DC-bin macroscopic-gradient trick,
 pure gradient-BC and mixed flux-BC). All three use
 ``operators.fft_distributed.distributed_fft_flat``/``distributed_ifft_flat``
 as drop-in replacements for their own ``fft_``/``ifft_`` closures -- see
@@ -38,7 +38,7 @@ from materialmodels.assembly import assemble_K_field
 from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
 from operators.green import build_freq_grid
 from solvers.elliptic.scalar import (
-    solve_damage_helmholtz_cg, solve_thermal_conduction,
+    solve_damage_helmholtz_cg, solve_scalar_transport,
 )
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
@@ -111,7 +111,7 @@ def test_thermal_conduction_pure_gradient_bc_distributed_matches_single_device()
     grad_T_bar = jnp.array([1.0e-2, 0.0, 0.0])
 
     out = _compare(
-        solve_thermal_conduction, N, K_field, xi_flat, grad_T_bar,
+        solve_scalar_transport, N, K_field, xi_flat, grad_T_bar,
         toler_lin=1e-10, maxiter=500,
     )
     converged = out[-1]
@@ -133,7 +133,7 @@ def test_thermal_conduction_mixed_flux_bc_distributed_matches_single_device():
     control = (0, 1, 0)  # flux-controlled in y
 
     out = _compare(
-        solve_thermal_conduction, N, K_field, xi_flat, grad_T_bar, control,
+        solve_scalar_transport, N, K_field, xi_flat, grad_T_bar, control,
         toler_lin=1e-10, maxiter=500,
     )
     converged = out[-1]

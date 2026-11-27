@@ -11,13 +11,16 @@ class ThermalConductivityIsotropic(ConductivityModel):
 
     Parameters
     ----------
-    k    : thermal conductivity
-    name : display label
+    k      : thermal conductivity
+    name   : display label
+    rho_cp : volumetric heat capacity (density times specific heat), used by
+             transient solves only
     """
 
-    def __init__(self, k: float, name: str = ""):
-        self.k    = float(k)
-        self.name = name
+    def __init__(self, k: float, name: str = "", rho_cp: float = 1.0):
+        self.k        = float(k)
+        self.name     = name
+        self.capacity = float(rho_cp)
 
     def conductivity_tensor(self) -> jnp.ndarray:
         """(3, 3) conductivity ``K_ij``."""
@@ -29,4 +32,4 @@ class ThermalConductivityIsotropic(ConductivityModel):
 
     def __repr__(self) -> str:
         tag = f" ({self.name})" if self.name else ""
-        return f"ThermalConductivityIsotropic{tag}: k={self.k:.3g}"
+        return f"ThermalConductivityIsotropic{tag}: k={self.k:.3g}  rho_cp={self.capacity:.3g}"

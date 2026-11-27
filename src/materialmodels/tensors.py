@@ -1,5 +1,6 @@
 """
-4th-order stiffness utilities: Voigt conversion, rotation, symmetry checks.
+Material tensor utilities: 4th-order Voigt conversion, rotation and symmetry
+checks, and the rank-2 transversely isotropic transport tensor.
 
 Voigt conversion is numpy (once per material); rotation is jax.numpy (per voxel).
 2nd-order Voigt lives in post.fields.
@@ -101,6 +102,21 @@ def rotate_tensor4_field(R_field: jnp.ndarray, C4: jnp.ndarray) -> jnp.ndarray:
     """One local ``C4`` rotated per voxel: (3, 3, Nv) x (3, 3, 3, 3) -> (3, 3, 3, 3, Nv)."""
     return jnp.einsum('iav,jbv,kcv,ldv,abcd->ijklv',
                        R_field, R_field, R_field, R_field, C4)
+
+
+def transverse_isotropic_tensor2(a_L: float, a_T: float, fiber_dir: jnp.ndarray) -> jnp.ndarray:
+    """
+    ``a_T I + (a_L - a_T) d (x) d`` for the unit fiber direction d: (3,) ->
+    (3, 3), or a per-voxel (3, Nv) -> (3, 3, Nv). A zero d is taken as Z
+    (see rotation_from_direction).
+    """
+    d = jnp.asarray(fiber_dir, dtype=float)
+    norm = jnp.linalg.norm(d, axis=0, keepdims=True)
+    degenerate = norm < 1e-12
+    z_hat = jnp.array([0.0, 0.0, 1.0]).reshape((3,) + (1,) * (d.ndim - 1))
+    d = jnp.where(degenerate, z_hat, d / jnp.where(degenerate, 1.0, norm))
+    eye = jnp.eye(3).reshape((3, 3) + (1,) * (d.ndim - 1))
+    return a_T * eye + (a_L - a_T) * jnp.einsum('i...,j...->ij...', d, d)
 
 
 def isotropic_equivalent_lame(C4: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:

@@ -1,0 +1,36 @@
+# Transient heat conduction in a carbon/epoxy cross-section RVE: the fibers
+# carry a volumetric heat source (e.g. Joule heating), the matrix none.
+# Units: mm, s, W, J, K -- so k in W/(mm K), rho_cp in J/(mm^3 K), source in W/mm^3.
+# `input` must already exist -- generate it with scripts/preprocessing/generate_rve.py.
+#
+#   python scripts/simulation/solve_transport.py configs/simulation/thermal_example.yaml
+
+thermal:
+  input: output/generation/rve_random_small_phi-0.35_seed-67.xdmf
+
+  materials:                         # indexed by 0-based phase id (0 = matrix, 1 = fiber)
+    - model: thermal_isotropic
+      k:      2.0e-4                 # 0.20 W/(m K)
+      rho_cp: 1.32e-3                # 1200 kg/m^3 * 1100 J/(kg K)
+      name:   epoxy matrix
+    - model: thermal_transverse_isotropic
+      k_L:    1.05e-2                # 10.5 W/(m K) along the fiber
+      k_T:    8.4e-4                 # 0.84 W/(m K) across
+      rho_cp: 1.32e-3                # 1760 kg/m^3 * 750 J/(kg K)
+      fiber_dir: [0.0, 0.0, 1.0]     # out of the cross-section plane
+      name:   carbon fiber
+
+  analysis: transient                # steady | transient
+  grad_bar: [0.0, 0.0, 0.0]          # no macroscopic gradient: T' is the temperature
+  t_end:    0.1                      # s -- a few times the cell's relaxation time L^2 rho_cp / k
+  n_steps:  20
+  initial:  0.0                      # K above ambient, scalar or per phase
+  source:   [0.0, 1.0e-2]            # W/mm^3 (1e7 W/m^3), fibers only
+
+  toler_lin: 1.0e-8
+  maxiter:   1000
+  write_fields: true
+
+output:    output/simulation
+jobname:   rve_heat_transient
+log_level: increment

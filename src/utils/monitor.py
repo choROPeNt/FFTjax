@@ -273,7 +273,7 @@ def _add(table: dict[str, list], kind: str, seconds: float) -> None:
 
 # Step-line labels of common macroscopic() scalars.
 _SHORT = {"mises_stress": "mises", "pressure": "p", "damage_mean": "d_mean",
-          "damage_max": "d_max", "flux_magnitude": "|q|"}
+          "damage_max": "d_max", "flux_magnitude": "|flux|"}
 
 
 def format_status(name: str, status) -> str:

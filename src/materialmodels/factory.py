@@ -1,12 +1,15 @@
-"""Build a ConstitutiveModel from a YAML config entry, selected by its ``model`` key."""
+"""Build a material model (mechanical, thermal, diffusion) from a YAML config entry, selected by its ``model`` key."""
 
-from materialmodels.base import ConstitutiveModel
+from materialmodels.base import ConstitutiveModel, TransportModel
+from materialmodels.diffusion.fickian import DiffusivityIsotropic, DiffusivityTransverseIsotropic
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
 from materialmodels.inelastic.hardening import build_hardening
 from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
 from materialmodels.inelastic.plasticity_j2 import J2Plasticity
 from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
+from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
+from materialmodels.thermal.transverse_isotropic import ThermalConductivityTransverseIsotropic
 
 _MODELS = {
     "isotropic_elastic":    LinearElasticIsotropic,
@@ -14,10 +17,14 @@ _MODELS = {
     "phasefield_isotropic": PhaseFieldIsotropic,
     "j2_plasticity":        J2Plasticity,
     "drucker_prager":       DruckerPrager,
+    "thermal_isotropic":    ThermalConductivityIsotropic,
+    "thermal_transverse_isotropic":   ThermalConductivityTransverseIsotropic,
+    "diffusion_isotropic":            DiffusivityIsotropic,
+    "diffusion_transverse_isotropic": DiffusivityTransverseIsotropic,
 }
 
 
-def build_material(cfg: dict, orientations=None) -> ConstitutiveModel:
+def build_material(cfg: dict, orientations=None) -> ConstitutiveModel | TransportModel:
     """
     Material from one ``materials:`` entry, e.g.
     ``{"model": "isotropic_elastic", "E": 3.0e3, "nu": 0.35, "name": "epoxy"}``.
@@ -27,7 +34,7 @@ def build_material(cfg: dict, orientations=None) -> ConstitutiveModel:
 
     - ``hardening`` (plasticity): a ``{"law": ...}`` mapping, built into an
       IsotropicHardening; without it, ``sigma_y0``/``H`` give linear hardening.
-    - ``fiber_dir`` (required for transverse_isotropic, no silent Z default):
+    - ``fiber_dir`` (required for every ``*transverse_isotropic`` model, no silent Z default):
       ``[x, y, z]`` for one direction, or ``from_input`` for the per-voxel
       ``orientations`` passed in.
 
@@ -48,9 +55,9 @@ def build_material(cfg: dict, orientations=None) -> ConstitutiveModel:
     if hardening_cfg is not None:
         kwargs["hardening"] = build_hardening(hardening_cfg)
 
-    if model == "transverse_isotropic" and fiber_dir_cfg is None:
+    if model.endswith("transverse_isotropic") and fiber_dir_cfg is None:
         raise ValueError(
-            f"material {cfg.get('name', '')!r}: model 'transverse_isotropic' requires "
+            f"material {cfg.get('name', '')!r}: model {model!r} requires "
             "an explicit fiber_dir -- either a literal direction "
             "(fiber_dir: [x, y, z]) or fiber_dir: from_input for a per-voxel "
             "orientation field. There's no config-level default: silently assuming "

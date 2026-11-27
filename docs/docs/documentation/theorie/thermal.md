@@ -1,6 +1,6 @@
 # Thermal Conduction
 
-`solvers.elliptic.scalar.solve_thermal_conduction` solves steady-state heat conduction on a
+`solvers.elliptic.scalar.solve_scalar_transport` solves steady-state heat conduction on a
 periodic voxel grid — the scalar analogue of the [displacement-based elastic
 solve](mechanical#three-formulations-one-problem), mirrored line-for-line rather than re-derived:
 the unknown rank drops from a displacement vector to a scalar temperature, so a symmetrized strain

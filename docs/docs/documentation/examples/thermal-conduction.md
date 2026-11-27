@@ -18,7 +18,7 @@ where $\overline{\nabla T}$ is the prescribed macroscopic gradient and $T'$ is a
 fluctuation (mean zero — a gauge choice, only $\nabla T'$ is physically meaningful). One difference
 from the elastic case worth flagging up front: a gradient/flux pair is a plain 3-vector, not a
 symmetric 2nd-order tensor like strain/stress — there's no Voigt-6 form for it
-(`post.fields.macroscopic_thermal_response` reports plain `(grad_T_bar, flux_bar)` vectors, not a
+(`post.fields.macroscopic_transport_response` reports plain `(grad_T_bar, flux_bar)` vectors, not a
 6-component `to_voigt` pair). Full derivation: [Thermal Conduction](../theorie/thermal.md).
 
 ## Two-phase laminate — closed-form validation
@@ -113,7 +113,7 @@ idealized parallel circuit or worse than an idealized series one.
 
 ```python
 from generation.rve import make_square_composite_rve
-from post.fields import macroscopic_thermal_response, vector_field_to_grid
+from post.fields import macroscopic_transport_response, vector_field_to_grid
 
 phi, r_fiber, dx = 0.5, 0.005, 0.0002
 phase_np, n, L, phi_act = make_square_composite_rve(
@@ -129,7 +129,7 @@ sol = results[0].solution
 
 grad_bar = jnp.mean(sol.grad_T, axis=-1)
 flux_bar = jnp.mean(sol.flux, axis=-1)
-resp = macroscopic_thermal_response(grad_bar, flux_bar)
+resp = macroscopic_transport_response(grad_bar, flux_bar)
 
 k_eff_x = -float(flux_bar[0]) / float(grad_T_bar[0])
 

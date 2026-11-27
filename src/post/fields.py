@@ -124,25 +124,27 @@ def macroscopic_response(
     return out
 
 
-def macroscopic_thermal_response(
-    grad_T_bar: jnp.ndarray,
+def macroscopic_transport_response(
+    grad_bar: jnp.ndarray,
     flux_bar: jnp.ndarray,
     *,
+    names: tuple[str, str] = ("grad_T_bar", "flux_bar"),
     scalars: dict[str, np.ndarray] | None = None,
 ) -> dict[str, np.ndarray]:
     """
-    Thermal analogue of ``macroscopic_response`` (vectors, no Voigt form).
+    Scalar-transport (heat, diffusion) analogue of ``macroscopic_response``
+    (vectors, no Voigt form).
 
     Returns
     -------
-    dict with "grad_T_bar", "flux_bar" (3,), "flux_magnitude" |flux_bar| and
-    ``{name}_mean``/``{name}_max`` per scalar
+    dict with ``names`` -> the (3,) gradient and flux averages,
+    "flux_magnitude" |flux_bar| and ``{name}_mean``/``{name}_max`` per scalar
     """
-    grad_v  = np.asarray(grad_T_bar)
+    grad_v  = np.asarray(grad_bar)
     flux_v  = np.asarray(flux_bar)
     out: dict[str, np.ndarray] = {
-        "grad_T_bar":     grad_v,
-        "flux_bar":       flux_v,
+        names[0]:         grad_v,
+        names[1]:         flux_v,
         "flux_magnitude": float(np.linalg.norm(flux_v)),
     }
     for name, field in (scalars or {}).items():
@@ -260,3 +262,21 @@ def mechanical_fields(
         "von_mises":    von_mises(sigma_grid).astype(np.float64),
         "displacement": compute_displacement(eps, jnp.asarray(eps_bar), grid_n, grid_L).astype(np.float64),
     }
+
+
+def scalar_potential_field(
+    u_prime: jnp.ndarray,
+    grad_bar: jnp.ndarray,
+    grid_n: tuple,
+    grid_L: tuple,
+) -> np.ndarray:
+    """
+    Absolute scalar field ``u = grad_bar . x + u'`` (temperature,
+    concentration) at voxel centers: (Nv,) -> (*grid_n), float64.
+    """
+    ndim = len(grid_n)
+    dx = tuple(Li / ni for Li, ni in zip(grid_L, grid_n))
+    x_c = [np.arange(grid_n[k]) * dx[k] + dx[k] / 2 for k in range(ndim)]
+    X = np.stack(np.meshgrid(*x_c, indexing="ij"))
+    macro = np.einsum("i,i...->...", np.asarray(grad_bar, dtype=np.float64)[:ndim], X)
+    return (macro + np.asarray(u_prime).reshape(grid_n)).astype(np.float64)
