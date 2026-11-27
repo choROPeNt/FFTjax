@@ -69,6 +69,55 @@ def cg_solve(A, b, x0, tol, maxiter, M=None):
     return jax.lax.custom_linear_solve(A, b, solve, symmetric=True, has_aux=True)
 
 
+def cg_solve_best(A, b, x0, tol, maxiter, M=None):
+    """
+    ``cg_solve`` returning, when capped unconverged, the smallest-residual
+    iterate instead of the last. CG's residual is far from monotone on an
+    ill-conditioned system (a cracked DP Newton correction exceeds |b| in 10-20
+    of the first 500 iterations; CODE_REVIEW.md R4), and a correction with
+    relres >= 1 is worse than none; the best iterate never is. Same iteration
+    and stopping test as jax.scipy cg, so a converging solve is unchanged; a
+    breakdown returns the best finite iterate. Not reverse-differentiable.
+
+    Returns
+    -------
+    x      : solution, or the best iterate if capped
+    status : SolveStatus of the returned x
+    """
+    M_op = (lambda v: v) if M is None else M
+    atol2 = jnp.square(tol) * jnp.vdot(b, b).real
+
+    r0 = b - A(x0)
+    z0 = M_op(r0)
+    gamma0 = jnp.vdot(r0, z0).real
+    rs0 = jnp.vdot(r0, r0).real
+
+    def cond_fun(v):
+        _, _, _, _, k, rs, _, _ = v
+        return (rs > atol2) & (k < maxiter)
+
+    def body_fun(v):
+        x, r, gamma, p, k, _, x_best, rs_best = v
+        Ap = A(p)
+        alpha = gamma / jnp.vdot(p, Ap).real
+        x_new = x + alpha * p
+        r_new = r - alpha * Ap
+        z_new = M_op(r_new)
+        gamma_new = jnp.vdot(r_new, z_new).real
+        p_new = z_new + (gamma_new / gamma) * p
+        rs_new = jnp.vdot(r_new, r_new).real
+        better = rs_new < rs_best            # False for NaN: a breakdown never wins
+        return (x_new, r_new, gamma_new, p_new, k + 1, rs_new,
+                jnp.where(better, x_new, x_best), jnp.where(better, rs_new, rs_best))
+
+    init = (x0, r0, gamma0, z0, 0, rs0, x0, rs0)
+    x_last, _, _, _, n_iter, rs_last, x_best, _ = jax.lax.while_loop(cond_fun, body_fun, init)
+    x = jnp.where(rs_last <= atol2, x_last, x_best)
+    r_norm = jnp.linalg.norm(b - A(x))
+    b_norm = jnp.linalg.norm(b)
+    return x, SolveStatus(r_norm <= tol * b_norm, n_iter, r_norm / jnp.where(b_norm > 0.0, b_norm, 1.0))
+
+
 def cg_solve_diff(A, b, x0, tol, maxiter, M=None):
     """
     ``cg_solve`` with implicit differentiation (``jax.lax.custom_linear_solve``).

@@ -65,6 +65,32 @@ def sm2sv(sm: jnp.ndarray, pairs: Tuple[Tuple[int, int], ...]) -> jnp.ndarray:
     return jnp.stack([sm[i, j] if i == j else sm[i, j] + sm[j, i] for i, j in pairs])
 
 
+def macro_block_preconditioner(C0_ref: jnp.ndarray, pairs: Tuple[Tuple[int, int], ...],
+                               Nv: int, dtype) -> jnp.ndarray:
+    """
+    Macro-strain block ``P = +Nv sm2sv . C0 . sv2sm`` of the bordered
+    displacement system's preconditioner (``z_sv = solve(P, r_sv)``).
+
+    POSITIVE on purpose: A = -E^H C E is negative semidefinite on both blocks
+    and the displacement block of M is +K0^-1, so CG works on the SPD -A only
+    with M positive definite. The former ``-Nv`` sign made M indefinite and CG
+    2.5-3x slower (24^3 plastic fiber cell: 826 -> 275 iterations;
+    CODE_REVIEW.md R1).
+
+    Parameters
+    ----------
+    C0_ref : (3, 3, 3, 3) reference stiffness
+    pairs  : active (i, j) pairs (non-empty)
+    Nv     : voxel count (the macro rows are voxel sums)
+    dtype  : dtype of the unknowns
+    """
+    basis = jnp.eye(len(pairs), dtype=dtype)
+    return jnp.stack([
+        Nv * sm2sv(jnp.einsum("ijkl,kl->ij", C0_ref, sv2sm(basis[k], pairs)), pairs)
+        for k in range(len(pairs))
+    ], axis=1)
+
+
 def _isotropic_stiffness(lam, mu) -> jnp.ndarray:
     """(3, 3, 3, 3) isotropic stiffness from Lame parameters.
 

@@ -7,17 +7,19 @@ from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
 from materialmodels.inelastic.hardening import build_hardening
 from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
 from materialmodels.inelastic.plasticity_j2 import J2Plasticity
+from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
 from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
 from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
 from materialmodels.thermal.transverse_isotropic import ThermalConductivityTransverseIsotropic
 
 _MODELS = {
-    "isotropic_elastic":    LinearElasticIsotropic,
-    "transverse_isotropic": TransverseIsotropic,
-    "phasefield_isotropic": PhaseFieldIsotropic,
-    "j2_plasticity":        J2Plasticity,
-    "drucker_prager":       DruckerPrager,
-    "thermal_isotropic":    ThermalConductivityIsotropic,
+    "isotropic_elastic":              LinearElasticIsotropic,
+    "transverse_isotropic":           TransverseIsotropic,
+    "phasefield_isotropic":           PhaseFieldIsotropic,
+    "j2_plasticity":                  J2Plasticity,
+    "drucker_prager":                 DruckerPrager,
+    "phasefield_drucker_prager":      PhaseFieldDruckerPrager,
+    "thermal_isotropic":              ThermalConductivityIsotropic,
     "thermal_transverse_isotropic":   ThermalConductivityTransverseIsotropic,
     "diffusion_isotropic":            DiffusivityIsotropic,
     "diffusion_transverse_isotropic": DiffusivityTransverseIsotropic,
@@ -37,6 +39,9 @@ def build_material(cfg: dict, orientations=None) -> ConstitutiveModel | Transpor
     - ``fiber_dir`` (required for every ``*transverse_isotropic`` model, no silent Z default):
       ``[x, y, z]`` for one direction, or ``from_input`` for the per-voxel
       ``orientations`` passed in.
+    - ``phasefield_drucker_prager``: ``Gc`` and ``a_f`` are required; this
+      model switches problems.fracture to its Newton mechanical sub-solve,
+      which needs ``formulation: displacement``.
 
     Parameters
     ----------

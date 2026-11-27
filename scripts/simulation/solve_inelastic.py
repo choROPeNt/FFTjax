@@ -107,11 +107,11 @@ Output
         write_plastic_strain_tensor is enabled.
     <output>/<jobname>[_<case>]_stats.npy   -- one structured-array row per step
         (utils.io.stats.StatsTable): step, t (= gamma), dt, converged,
-        wall_time, newton_{converged,iterations,residual} (residual NaN: not
-        returned by the Newton driver), the full homogenized eps_bar and sigma_bar (Voigt,
-        under mixed BC eps_bar carries the strain solved on stress-controlled
-        directions), mises_stress, pressure, then gamma and tau_avg
-        (homogenized sigma[i,j]). np.load(path) to read.
+        wall_time, newton_{converged,iterations,residual}, the full
+        homogenized eps_bar and sigma_bar (Voigt, under mixed BC eps_bar
+        carries the strain solved on stress-controlled directions),
+        mises_stress, pressure, then gamma and tau_avg (homogenized
+        sigma[i,j]). np.load(path) to read.
 """
 
 import argparse
@@ -134,7 +134,7 @@ from materialmodels.factory import build_material
 from operators.green import build_freq_grid
 from post.fields import field_to_grid, to_voigt
 from problems.incremental import IncrementResult, solve_path
-from problems.mechanics import InelasticIncrement, solve_displacement_based_nonlinear
+from problems.mechanics import InelasticIncrement, build_newton_kernels, solve_displacement_based_nonlinear
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voigt_label
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
@@ -166,6 +166,11 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
     # keep eps_bar out of the solved-for directions and to keep the warm start
     # from double-counting them (see the load loop below).
     control_arr = jnp.zeros((3, 3)) if control is None else jnp.asarray(control, dtype=jnp.float64)
+    # The Newton solve's compiled pieces, once per case (they depend on the
+    # control mask): every load point of the path then reuses them instead of
+    # tracing and compiling the residual and the CG correction afresh.
+    kernels = build_newton_kernels(n, local_update, control=control,
+                                   maxiter_lin=solver.get("maxiter_lin", 1000))
 
     print(f"Case   : {case.describe()}")
 
@@ -208,16 +213,18 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
             # control_arr so the strain-controlled entries stay with
             # eps0_step and are not counted twice.
             eps_bar_free_init = jnp.mean(eps_prev_full, axis=-1) * control_arr
-            eps, sigma, state, converged, n_iter = solve_displacement_based_nonlinear(
+            eps, sigma, state, converged, n_iter, residual = solve_displacement_based_nonlinear(
                 n, xi_flat, eps_bar_step, local_update, carry["state"],
                 delta_init=delta_init,
                 control=control, stress_goal=stress_goal,
                 eps_bar_free_init=eps_bar_free_init,
+                kernels=kernels, return_residual=True,
                 **solver,
             )
             sol = InelasticIncrement(eps=eps, sigma=sigma, eps_p=state[0],
                                     eps_bar=jnp.mean(eps, axis=-1), state=state,
-                                    converged=converged, n_iter=n_iter)
+                                    converged=converged, n_iter=n_iter,
+                                    residual=float(residual))
         carry["eps_prev"] = sol.eps
         carry["state"]    = sol.state
         return sol

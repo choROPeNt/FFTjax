@@ -13,6 +13,7 @@ ParaView's Warp By Vector needs.
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import os
+from typing import Collection
 import jax
 import numpy as np
 import h5py
@@ -48,6 +49,10 @@ class IncrementalWriter:
     origin      : grid origin, default zeros
     static_fields : {name: array} added to every ``on_increment`` write
                     (phase, orientation, ...)
+    optional_fields : names from the solution's ``optional_fields()`` to also
+                    write (e.g. {"eps_p"})
+    checkpoint    : write all of them plus each increment's ``dt``, what a
+                    restart needs (utils.io.reader.read_fracture_checkpoint)
 
     As a problems.incremental observer it writes each increment's
     ``solution.fields(grid_shape, grid_length)`` at ``time=result.t``.
@@ -62,6 +67,8 @@ class IncrementalWriter:
         grid_length: tuple[float, ...],
         origin: tuple[float, ...] | None = None,
         static_fields: dict[str, np.ndarray | jax.Array] | None = None,
+        optional_fields: Collection[str] = (),
+        checkpoint: bool = False,
     ):
         if len(grid_shape) not in (2, 3):
             raise ValueError("grid_shape must be 2-D or 3-D")
@@ -74,6 +81,8 @@ class IncrementalWriter:
         self.grid_spacing = tuple(Li / ni for Li, ni in zip(grid_length, grid_shape))
         self.origin = origin if origin is not None else tuple(0.0 for _ in grid_shape)
         self.static_fields = dict(static_fields or {})
+        self.optional_fields = frozenset(optional_fields)
+        self.checkpoint = checkpoint
 
         os.makedirs(os.path.dirname(base_path) or ".", exist_ok=True)
 
@@ -90,6 +99,7 @@ class IncrementalWriter:
         fields: dict[str, np.ndarray | jax.Array],
         time: float | None = None,
         point_fields: set[str] | frozenset[str] | None = None,
+        attrs: dict[str, float] | None = None,
     ) -> None:
         """
         Write one increment (and rewrite the XDMF, so it is always valid on disk).
@@ -101,7 +111,12 @@ class IncrementalWriter:
                        (*grid_shape, k); JAX arrays allowed
         time         : XDMF time value (default: the increment index)
         point_fields : names to write node-centered (see module docstring)
+        attrs        : extra per-increment metadata, stored as attributes of the
+                       increment's HDF5 group (not in the XDMF), e.g. the step size
+                       a restart needs (problems.fracture.solve_fracture_incremental)
         """
+        if attrs is not None and "time" in attrs:
+            raise ValueError("attrs may not set 'time' -- pass it as time=")
         grp = self._h5.require_group(f"increment_{increment:06d}")
         written: list[tuple[str, str]] = []
 
@@ -120,15 +135,26 @@ class IncrementalWriter:
             grp.create_dataset(name, data=arr, compression="gzip", compression_opts=4)
             written.append((name, "point" if is_point else "cell"))
 
-        self._h5.flush()
         time_val = float(increment) if time is None else float(time)
+        # Also in the HDF5 itself (the XDMF is only a view of it), so a
+        # restart can read back the load fraction an increment was written at.
+        grp.attrs["time"] = time_val
+        for key, value in (attrs or {}).items():
+            grp.attrs[key] = value
+        self._h5.flush()
         self._increments.append((increment, written, time_val))
         self._write_xdmf()
 
     def on_increment(self, result) -> None:
-        """Observer hook: ``static_fields`` plus the solution's ``fields()``."""
-        fields = result.solution.fields(self.grid_shape, self.grid_length)
-        self.write_increment(result.step, {**self.static_fields, **fields}, time=result.t)
+        """Observer hook: ``static_fields``, the solution's ``fields()`` and the
+        requested ``optional_fields()``."""
+        sol = result.solution
+        fields = {**self.static_fields, **sol.fields(self.grid_shape, self.grid_length)}
+        if (self.checkpoint or self.optional_fields) and hasattr(sol, "optional_fields"):
+            fields.update({k: v for k, v in sol.optional_fields(self.grid_shape).items()
+                           if self.checkpoint or k in self.optional_fields})
+        self.write_increment(result.step, fields, time=result.t,
+                             attrs={"dt": result.dt} if self.checkpoint else None)
 
     def close(self) -> None:
         """Flush and close the HDF5 file. XDMF is already up to date."""

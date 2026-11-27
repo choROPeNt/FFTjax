@@ -2,6 +2,8 @@
 Readers for FFTjax file formats; all return numpy arrays in XYZ C-order.
 
     read_xdmf  simulation output .h5/.xdmf (or a bare .h5, given L or dx)
+    read_increment            one increment's fields and attributes, no n/L needed
+    read_fracture_checkpoint  a fracture increment's restart state, solver layout
     read_vtu   TexGen / generate_weave voxel mesh
     read_vti   vtkImageData field file
     read_npz   numpy archive (e.g. preprocessing output)
@@ -10,12 +12,13 @@ Readers for FFTjax file formats; all return numpy arrays in XYZ C-order.
     >>> n, L, fields = read_xdmf("output/simulation/myrun.h5")
     >>> n, L, phase, orient, yarn_index, vf = read_vtu("data/200.vtu")
     >>> n, L, phase = read_npy("geom.npy", dx=(0.001, 0.001, 0.001))
+    >>> ck = read_fracture_checkpoint("output/simulation/myrun.h5", 12)
 """
 
 from __future__ import annotations
 
 import warnings
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # used for VTU/VTI parsing
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +43,8 @@ def _resolve_grid_length(
         "or dx=(dx,dy,dz)"
     )
 
+
+# ── XDMF / HDF5 ──────────────────────────────────────────────────────────────
 
 def read_xdmf(
     path: str | Path,
@@ -72,6 +77,7 @@ def read_xdmf(
 
     fields: dict[str, np.ndarray] = {}
     with h5py.File(h5_path, "r") as f:
+        # grid metadata (stored as root attributes by IncrementalWriter / preproc)
         if "n" in f.attrs and "L" in f.attrs:
             n = tuple(int(v) for v in np.array(f.attrs["n"]))
             L_out = tuple(float(v) for v in np.array(f.attrs["L"]))
@@ -90,13 +96,18 @@ def read_xdmf(
                 ds = grp[name]
                 assert isinstance(ds, h5py.Dataset)
                 arr = np.array(ds)
-                if arr.ndim == 3:
+                # IncrementalWriter stores spatial dims in ZYX (XDMF
+                # CoRectMesh convention) -- transpose back to XYZ.
+                if arr.ndim == 3:                    # scalar (nz, ny, nx)
                     arr = arr.transpose(2, 1, 0)
-                elif arr.ndim == 4:
+                elif arr.ndim == 4:                  # vector/tensor (nz, ny, nx, k)
                     arr = arr.transpose(2, 1, 0, 3)
                 fields[name] = arr
         else:
-            # Bare .h5: datasets taken as stored (no ZYX convention to undo).
+            # Bare .h5: no IncrementalWriter attrs/structure, so no ZYX
+            # storage convention to undo either -- each top-level dataset is
+            # taken at face value (same as read_npy), physical length
+            # supplied by the caller since the file can't carry it itself.
             dataset_names = [name for name in f.keys() if isinstance(f[name], h5py.Dataset)]
             if not dataset_names:
                 raise KeyError(
@@ -111,6 +122,151 @@ def read_xdmf(
     return n, L_out, fields   # type: ignore[return-value]
 
 
+def _open_h5_for_reading(h5_path: Path):
+    """
+    h5py.File(path, "r"), retried without HDF5 file locking when the file is
+    still open in its writer (errno 11): every flushed increment reads fine,
+    and a stalled run is the one worth restarting.
+    """
+    import h5py
+
+    try:
+        return h5py.File(h5_path, "r")
+    except OSError as exc:
+        if "lock" not in str(exc).lower():
+            raise
+        warnings.warn(
+            f"{h5_path} is locked, probably still open in the run writing it -- "
+            "reading it without HDF5 file locking (its completed increments are "
+            "complete on disk)",
+            stacklevel=3,
+        )
+        return h5py.File(h5_path, "r", locking=False)
+
+
+def read_increment(
+    path: str | Path,
+    increment: int,
+    ndim: int = 3,
+) -> tuple[dict[str, np.ndarray], dict[str, object]]:
+    """
+    One increment of an IncrementalWriter file in XYZ grid order, plus the
+    increment group's attributes (time; dt on a fracture checkpoint). Needs no
+    n/L root attributes, so an unfinished or running run is readable.
+
+    Parameters
+    ----------
+    path      : .h5 or .xdmf path
+    increment : increment number (group increment_<increment:06d>)
+    ndim      : spatial axes (3; stored reversed, undone here)
+
+    Returns
+    -------
+    fields : dict[name -> array]
+    attrs  : dict[name -> value]
+    """
+    h5_path = Path(path).with_suffix(".h5")
+    if not h5_path.exists():
+        raise FileNotFoundError(f"HDF5 file not found: {h5_path}")
+
+    spatial = tuple(range(ndim - 1, -1, -1))
+    fields: dict[str, np.ndarray] = {}
+    with _open_h5_for_reading(h5_path) as f:
+        grp_name = f"increment_{increment:06d}"
+        if grp_name not in f:
+            available = sorted(int(k.split("_")[1]) for k in f.keys() if k.startswith("increment_"))
+            raise KeyError(f"increment {increment} not found in {h5_path}; available: {available}")
+        grp = f[grp_name]
+        attrs = {k: (v.item() if isinstance(v, np.generic) else v) for k, v in grp.attrs.items()}
+        for name, ds in grp.items():
+            arr = np.asarray(ds)
+            if arr.ndim < ndim:
+                raise ValueError(
+                    f"field {name!r} of {h5_path} has shape {arr.shape}, fewer than "
+                    f"ndim={ndim} spatial axes")
+            fields[name] = arr.transpose(spatial + tuple(range(ndim, arr.ndim)))
+    return fields, attrs
+
+
+def read_fracture_checkpoint(
+    path: str | Path,
+    increment: int,
+    n: tuple[int, ...] | None = None,
+) -> dict:
+    """
+    Restart state of one increment of a fracture run written with
+    IncrementalWriter(..., checkpoint=True), in the solver layout: the
+    inverse of to_voigt(field_to_grid(.)), axes un-reversed and Voigt (tensor
+    shear) back to (3, 3, Nv). Exact for float64 symmetric tensors, which eps
+    and eps_p are to the bit on the Drucker-Prager path
+    (test_problems_fracture_restart), so a restart reproduces the run.
+
+    Parameters
+    ----------
+    path      : .h5 (or .xdmf); no n/L attributes needed
+    increment : the increment to read
+    n         : grid shape to check against, or None
+
+    Returns
+    -------
+    dict with step, t, dt (None at step 0), n, d, H (Nv,), eps, sigma
+    (3, 3, Nv; sigma None if not written), eps_p, alpha, W_p (None unless
+    plastic), state = (eps_p, alpha, W_p) or None, phase (Nv,) or None
+
+    Raises KeyError for a missing increment or one without a checkpoint.
+    """
+    # Imported here so this module stays numpy-only at import time; the
+    # Voigt convention is post.fields', the writer side's (to_voigt).
+    from post.fields import from_voigt
+
+    fields, attrs = read_increment(path, increment, ndim=3 if n is None else len(n))
+    where = f"increment {increment} of {Path(path).with_suffix('.h5')}"
+    if "history" not in fields:
+        raise KeyError(
+            f"{where} is not a checkpoint: it has no 'history' field -- the run "
+            "was written without a checkpoint writer (solve_fracture.py: "
+            "checkpoint: true), so H, and with it the state, is not on disk")
+    plastic = "strain_p" in fields
+    required = ["damage", "strain"] + (["eps_p", "plastic_work"] if plastic else [])
+    missing = [k for k in required if k not in fields]
+    if missing:
+        raise KeyError(f"{where} lacks {missing} -- not a complete checkpoint")
+    if "time" not in attrs:
+        raise KeyError(f"{where} has no 'time' attribute -- not a checkpoint")
+
+    grid = tuple(int(s) for s in fields["damage"].shape)
+    if n is not None and tuple(int(v) for v in n) != grid:
+        raise ValueError(f"{where} is on a {grid} grid, not the expected {tuple(n)}")
+    ndim = len(grid)
+
+    def scalar(a: np.ndarray) -> np.ndarray:        # (nx, ny, nz) -> (Nv,), x slowest
+        return a.ravel()
+
+    def tensor(a: np.ndarray) -> np.ndarray:        # (nx, ny, nz, 6) -> (3, 3, Nv)
+        return from_voigt(a).transpose(ndim, ndim + 1, *range(ndim)).reshape(3, 3, -1)
+
+    out = {
+        "step": int(increment),
+        "t": float(attrs["time"]),                  # type: ignore[arg-type]
+        "dt": float(attrs["dt"]) if "dt" in attrs else None,  # type: ignore[arg-type]
+        "n": grid,
+        "d": scalar(fields["damage"]),
+        "H": scalar(fields["history"]),
+        "eps": tensor(fields["strain"]),
+        "sigma": tensor(fields["stress"]) if "stress" in fields else None,
+        "eps_p": tensor(fields["eps_p"]) if plastic else None,
+        "alpha": scalar(fields["strain_p"]) if plastic else None,
+        "W_p": scalar(fields["plastic_work"]) if plastic else None,
+        "phase": scalar(fields["phase"]) if "phase" in fields else None,
+    }
+    out["state"] = (out["eps_p"], out["alpha"], out["W_p"]) if plastic else None
+    return out
+
+
+# ── VTU ──────────────────────────────────────────────────────────────────────
+
+# VTK DataArray type= string -> numpy dtype code (byte-order prefix added by
+# the caller, from the file's own <VTKFile byte_order=...>).
 _VTK_DTYPE = {
     "Int8": "i1", "UInt8": "u1",
     "Int16": "i2", "UInt16": "u2",
@@ -140,7 +296,8 @@ def _read_appended_array(
     return np.frombuffer(raw, dtype=bo + _VTK_DTYPE[vtk_type], count=n_bytes // np.dtype(bo + _VTK_DTYPE[vtk_type]).itemsize, offset=payload_start)
 
 
-# TexGen names the fiber-direction array differently across versions.
+# TexGen exports vary the fiber-direction CellData array's name by version;
+# both are the same per-voxel unit tangent, so either is accepted.
 _ORIENTATION_FIELD_NAMES = ('YarnTangent', 'Orientation')
 
 
@@ -253,7 +410,7 @@ def _read_texgen_vtu(
         vf_flat = np.where(phase_flat >= 0, 1.0, 0.0)
 
     phase        = np.where(phase_flat >= 0, 1, 0).astype(np.int32)
-    orientations = tangent_flat.T.copy()
+    orientations = tangent_flat.T.copy()   # (3, Nv)
 
     return (nx, ny, nz), (Lx, Ly, Lz), phase, orientations, phase_flat, vf_flat
 
@@ -271,6 +428,8 @@ def read_vtu(
     """TexGen / generate_weave voxel mesh: ``n, L, phase, orientations, yarn_index, volume_fraction``."""
     return _read_texgen_vtu(path)
 
+
+# ── VTI ──────────────────────────────────────────────────────────────────────
 
 def _read_vti(
     path: str | Path,
@@ -315,7 +474,9 @@ def _read_vti(
         ncomp = int(da.attrib.get('NumberOfComponents', 1))
         raw   = np.fromstring(da.text or "", sep=' ')
 
-        # X fastest, like the ZYX storage in read_xdmf.
+        # VTK ImageData orders points/cells with X fastest, then Y, then Z --
+        # same flat layout as HDF5's ZYX storage in read_xdmf, so the same
+        # reshape-then-transpose-back-to-XYZ recipe applies.
         if ncomp == 1:
             arr = raw.reshape(nz, ny, nx).transpose(2, 1, 0)
         else:
@@ -332,6 +493,8 @@ def read_vti(
     return _read_vti(path)
 
 
+# ── NPZ ──────────────────────────────────────────────────────────────────────
+
 def read_npz(path: str | Path) -> dict[str, np.ndarray]:
     """
     .npz archive as a plain dict (no open NpzFile); preprocessing keys include
@@ -339,6 +502,8 @@ def read_npz(path: str | Path) -> dict[str, np.ndarray]:
     """
     return dict(np.load(path))
 
+
+# ── NPY ──────────────────────────────────────────────────────────────────────
 
 def read_npy(
     path: str | Path,
@@ -358,6 +523,8 @@ def read_npy(
     L_out = _resolve_grid_length(n, L, dx)
     return n, L_out, array
 
+
+# ── Unified simulation input loader ──────────────────────────────────────────
 
 class SimulationReader:
     """
@@ -388,7 +555,8 @@ class SimulationReader:
         ".npy":  "_from_npy",
     }
 
-    # An L/dx override would contradict the file: warn and ignore it.
+    # formats that always carry their own grid length -- an L/dx override
+    # would silently contradict the file, so warn instead of using it.
     _ALWAYS_SELF_DESCRIBING = {".vtu", ".vti", ".npz"}
 
     def __init__(
@@ -428,11 +596,11 @@ class SimulationReader:
         """Defaults ``orientations, yarn_index, volume_fraction, d_init, H_init``."""
         Nv = int(np.prod(n))
         return (
-            np.zeros((3, Nv)),
-            np.full(Nv, -1, dtype=int),
-            (phase == 1).astype(float),
-            np.zeros(Nv),
-            np.zeros(Nv),
+            np.zeros((3, Nv)),                # orientations
+            np.full(Nv, -1, dtype=int),       # yarn_index  (-1 = matrix)
+            (phase == 1).astype(float),       # volume_fraction (binary fallback)
+            np.zeros(Nv),                     # d_init
+            np.zeros(Nv),                     # H_init
         )
 
     def _from_vtu(self):
@@ -470,6 +638,7 @@ class SimulationReader:
 
     def _from_npy(self):
         n_raw, L_raw, array = read_npy(self.path, L=self.L, dx=self.dx)
+        # promote 2-D grids to 3-D (nz = 1), same convention as _from_npz
         n = n_raw if len(n_raw) == 3 else (*n_raw, 1)
         L = L_raw if len(L_raw) == 3 else (*L_raw, min(L_raw) / n_raw[0])
         phase = array.ravel().astype(int)
@@ -480,15 +649,19 @@ class SimulationReader:
         data  = read_npz(self.path)
         n_raw = tuple(int(v) for v in data["n"])
         L_raw = tuple(float(v) for v in data["L"])
+        # promote 2-D grids to 3-D (nz = 1)
         n = n_raw if len(n_raw) == 3 else (*n_raw, 1)
         L = L_raw if len(L_raw) == 3 else (*L_raw, min(L_raw) / n_raw[0])
         phase = data[self.phase_key].ravel().astype(int)
         ori_def, yi_def, vf_def, d_def, H_def = self._defaults(n, phase)
+        # self.orientation_key first; legacy plural "orientations" as a
+        # fallback for archives that predate orientation_key existing
         _ori = data.get(self.orientation_key)
         if _ori is None:
             _ori = data.get("orientations")
         if _ori is not None:
             arr = np.asarray(_ori)
+            # (*, 3) spatial grid → (3, Nv)
             orientations = arr.reshape(-1, 3).T.copy() if arr.shape[-1] == 3 else arr
         else:
             orientations = ori_def

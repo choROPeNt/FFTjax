@@ -190,24 +190,33 @@ def solve_automatic(
     max_cutbacks: int   = 5,
     max_steps:    int   = 1000,
     observers:    Sequence[Observer] = (),
+    t_start:      float = 0.0,
+    first_step:   int   = 1,
 ) -> list[IncrementResult]:
     """
-    Adaptive step from 0 to 1: grown by ``factor_inc`` after a converged
-    increment (capped at ``dt_max``), cut by ``factor_dec`` and retried up to
-    ``max_cutbacks`` times otherwise (floored at ``dt_min``). Only accepted
-    increments are observed. Raises RuntimeError when the cutbacks or
-    ``max_steps`` run out.
+    Adaptive step from ``t_start`` to 1: grown by ``factor_inc`` after a
+    converged increment (capped at ``dt_max``), cut by ``factor_dec`` and
+    retried up to ``max_cutbacks`` times otherwise (floored at ``dt_min``).
+    Only accepted increments are observed. Raises RuntimeError when the
+    cutbacks or ``max_steps`` (increments taken in this call) run out.
+
+    A restart from written increment k passes ``t_start`` = its t and
+    ``first_step`` = k + 1, with solve_fn already holding its state; to
+    resume the original step sequence exactly, also ``dt_init =
+    min(dt_k * factor_inc, dt_max)``.
     """
+    if not (0.0 <= t_start < 1.0):
+        raise ValueError(f"t_start must be in [0, 1), got {t_start}")
     if not (0.0 < dt_min <= dt_init <= dt_max):
         raise ValueError(
             f"require 0 < dt_min <= dt_init <= dt_max, got {dt_min}, {dt_init}, {dt_max}"
         )
 
     results = []
-    t, dt, step = 0.0, dt_init, 0
+    t, dt, step = float(t_start), dt_init, first_step - 1
     with _run(observers) as mon:
         while t < 1.0:
-            if step >= max_steps:
+            if step - first_step + 1 >= max_steps:
                 raise RuntimeError(f"Exceeded max_steps={max_steps} before reaching t=1 (t={t:.4f})")
             step += 1
             dt = min(dt, dt_max, 1.0 - t)

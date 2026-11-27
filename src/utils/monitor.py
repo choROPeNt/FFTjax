@@ -277,12 +277,15 @@ _SHORT = {"mises_stress": "mises", "pressure": "p", "damage_mean": "d_mean",
 
 
 def format_status(name: str, status) -> str:
-    """``name=ok 57it 3.2e-07`` (``FAIL`` if not converged; no residual if NaN)
-    for a ``solvers.types.SolveStatus``. Forces the status to the host."""
+    """``name=ok 57it 3.2e-07`` (``FAIL`` if not converged; no count if
+    iterations < 0, no residual if NaN) for a ``solvers.types.SolveStatus``.
+    Forces the status to the host."""
     flag = "ok" if bool(status.converged) else "FAIL"
+    iterations = int(status.iterations)
     residual = float(status.residual)
+    count = f" {iterations}it" if iterations >= 0 else ""
     tail = "" if np.isnan(residual) else f" {residual:.1e}"
-    return f"{name}={flag} {int(status.iterations)}it{tail}"
+    return f"{name}={flag}{count}{tail}"
 
 
 def _fmt_value(v) -> str:

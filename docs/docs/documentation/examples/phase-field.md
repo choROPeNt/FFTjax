@@ -186,8 +186,8 @@ for ParaView — open the notebook directly.
 - Try a different `seed`/`phi_target` in the RVE generation cell — fibre packing and volume
   fraction both shift where the crack nucleates and whether it percolates, same as switching
   between real patches from `data/patches_fft/` would (see `configs/user/pff_prototype.yaml`).
-- Anderson-accelerated staggered iterations (the old `solvers.damage.anderson`) haven't been
-  ported to the new layout yet — the 25-iteration staggered solve right at the snap-through above
-  is exactly the case that acceleration would help most.
+- Accelerate the staggered iterations with `accelerator="anderson"` or `"ngmres"`
+  (`solvers.fixed_point.anderson`) — the 25-iteration staggered solve right at the snap-through above
+  is exactly the case that acceleration helps most.
 - See `configs/user/pff_prototype.yaml` for the full production setup with an adaptive timestepper,
   driven via `scripts/simulation/pff_nw_cg_strain.py`.

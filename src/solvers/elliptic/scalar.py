@@ -29,7 +29,7 @@ def solve_damage_helmholtz_cg(
     xi_flat: jnp.ndarray,
     n: tuple[int, ...],
     l0: float,
-    Gc: float | jnp.ndarray,
+    Gc: float,
     d_prev: jnp.ndarray,
     toler_cg: float = 1e-4,
     maxiter: int = 300,
@@ -37,53 +37,61 @@ def solve_damage_helmholtz_cg(
     dt: float = 1.0,
     k: float | jnp.ndarray = 0.0,
     n_devices: int | None = None,
+    d_floor: jnp.ndarray | None = None,
+    x0: jnp.ndarray | None = None,
 ) -> tuple[jnp.ndarray, SolveStatus]:
     """
-    Preconditioned CG solve of the AT2 damage equation (Schneider & Kaestner 2025, Eq. 33):
+    PCG solve of the AT2 damage equation with viscous regularization (Schneider
+    & Kaestner 2025, eq. 33); per-voxel Gc dispatches to the divergence form.
 
         (Gc/l0 + eta/dt + 2(1-k)H) d - Gc l0 lap(d) = 2(1-k)H + (eta/dt) d_n
 
     Linear because -g'(d) = 2(1-k)(1-d) is affine in d. eta > 0 slows the
     damage rate so a crack grows gradually instead of snapping through. At
     k = 1 a voxel is immune to its own driving force. Irreversibility:
-    d = max(d_prev, d_cg).
+    d = max(d_floor, d_cg).
 
     Parameters
     ----------
-    H_field  : (Nv,) driving force / history variable psi+
-    xi_flat  : (ndim, Nv) frequencies from build_freq_grid
+    H_field  : (Nv,) driving force / history psi+
+    xi_flat  : (ndim, Nv) frequency grid
     n        : grid shape (static)
-    l0       : phase-field length scale
-    Gc       : critical energy release rate. Scalar: exact Laplacian, 2 FFTs
-               per CG step. Per-voxel (Nv,): needs div(Gc grad d), not
-               Gc*lap(d), 8 FFTs per step; pass a scalar when Gc is uniform
-    d_prev   : (Nv,) previous damage: initial guess and irreversibility floor
+    l0       : length scale
+    Gc       : scalar, or (Nv,) for the heterogeneous solve
+    d_prev   : (Nv,) d_n, the last CONVERGED increment's damage: the viscous
+               reference. In a staggered loop not the previous sweep's, or the
+               viscous term vanishes at the fixed point. Default of d_floor, x0
+    d_floor  : (Nv,) irreversibility floor (None = d_prev)
+    x0       : (Nv,) CG initial guess (None = d_floor)
     toler_cg : CG relative tolerance
-    maxiter  : CG iteration cap (static)
-    eta, dt  : viscosity and step size (eta = 0: no regularization)
-    k        : residual stiffness k_res, scalar or (Nv,); must match the k
-               that degraded the stiffness H_field came from
+    maxiter  : CG cap (static)
+    eta, dt  : viscosity and step
+    k        : residual stiffness, scalar or (Nv,); must match the one that
+               degraded the stiffness H_field came from
     n_devices: device cap for domain decomposition (None = all)
 
     Returns
     -------
-    d         : (Nv,) damage in [0, 1]
-    status    : SolveStatus of the CG solve
+    d      : (Nv,) damage in [0, 1]
+    status : SolveStatus of the CG solve
     """
     if jnp.ndim(Gc) > 0:
         return _solve_damage_helmholtz_cg_het(
             H_field, xi_flat, n, l0, Gc, d_prev, toler_cg, maxiter, eta, dt, k, n_devices,
+            d_floor=d_floor, x0=x0,
         )
-
+    floor = d_prev if d_floor is None else d_floor
+    x0 = floor if x0 is None else x0
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
         return _solve_damage_helmholtz_cg_sharded(
-            H_field, xi_flat, n, l0, Gc, d_prev, toler_cg, maxiter, eta, dt, k, resolved_n_devices,
+            H_field, xi_flat, n, l0, Gc, d_prev, floor, x0, toler_cg, maxiter, eta, dt, k,
+            resolved_n_devices,
         )
 
-    xi_sq = jnp.sum(xi_flat ** 2, axis=0)
+    xi_sq = jnp.sum(xi_flat ** 2, axis=0)   # |ξ|²  (Nv,) -- even power, no Nyquist issue
     eta_dt = eta / dt
-    driving = 2.0 * (1.0 - k) * H_field
+    driving = 2.0 * (1.0 - k) * H_field   # -g'(d)·ψ⁺, affine-in-d term folded into the mass coefficient below
 
     def fft_(v):
         return distributed_fft_flat(v, n, n_devices=1)
@@ -104,14 +112,14 @@ def solve_damage_helmholtz_cg(
 
     bb = driving + eta_dt * d_prev
 
-    d_cg, status = cg_solve(A_op, bb, d_prev, toler_cg, maxiter, M=P_op)
+    d_cg, status = cg_solve(A_op, bb, x0, toler_cg, maxiter, M=P_op)
 
-    d = jnp.maximum(d_prev, d_cg)
+    d = jnp.maximum(floor, d_cg)
     return jnp.clip(d, 0.0, 1.0), status
 
 
-def _solve_damage_helmholtz_cg_sharded(H_field, xi_flat, n, l0, Gc, d_prev, toler_cg, maxiter, eta, dt, k, n_devices):
-    """``n_devices > 1`` body of the scalar-Gc solve: split once, CG under one ``pmap``."""
+def _solve_damage_helmholtz_cg_sharded(H_field, xi_flat, n, l0, Gc, d_prev, d_floor, x0, toler_cg, maxiter, eta, dt, k, n_devices):
+    """``solve_damage_helmholtz_cg`` for ``n_devices > 1``: split once, one pmap'd ``cg_solve_pmap``, gather at the end."""
     n_local = (n[0] // n_devices, n[1], n[2])
     eta_dt = eta / dt
     xi_sq = jnp.sum(xi_flat ** 2, axis=0)
@@ -122,9 +130,11 @@ def _solve_damage_helmholtz_cg_sharded(H_field, xi_flat, n, l0, Gc, d_prev, tole
     driving_sharded = split_x_slabs(driving, n_devices)
     xi_sq_sharded = split_x_slabs(xi_sq, n_devices)
     d_prev_sharded = split_x_slabs(d_prev, n_devices)
+    d_floor_sharded = split_x_slabs(d_floor, n_devices)
+    x0_sharded = split_x_slabs(x0, n_devices)
     P_denom_sharded = split_x_slabs(P_denom, n_devices)
 
-    def solve_local(driving_local, xi_sq_local, d_prev_local, P_denom_local):
+    def solve_local(driving_local, xi_sq_local, d_prev_local, d_floor_local, x0_local, P_denom_local):
         def fft_(v):
             return pfft3d_flat(v, n_local, "i")
 
@@ -140,12 +150,12 @@ def _solve_damage_helmholtz_cg_sharded(H_field, xi_flat, n, l0, Gc, d_prev, tole
             return ifft_(fft_(v_flat) / P_denom_local)
 
         bb = driving_local + eta_dt * d_prev_local
-        d_cg, status = cg_solve_pmap(A_op, bb, d_prev_local, toler_cg, maxiter, axis_name="i", M=P_op)
-        d_local = jnp.maximum(d_prev_local, d_cg)
+        d_cg, status = cg_solve_pmap(A_op, bb, x0_local, toler_cg, maxiter, axis_name="i", M=P_op)
+        d_local = jnp.maximum(d_floor_local, d_cg)
         return jnp.clip(d_local, 0.0, 1.0), status
 
     d_sharded, status_sharded = jax.pmap(solve_local, axis_name="i")(
-        driving_sharded, xi_sq_sharded, d_prev_sharded, P_denom_sharded,
+        driving_sharded, xi_sq_sharded, d_prev_sharded, d_floor_sharded, x0_sharded, P_denom_sharded,
     )
     return gather_x_slabs(d_sharded), jax.tree_util.tree_map(lambda v: v[0], status_sharded)
 
@@ -164,24 +174,31 @@ def _solve_damage_helmholtz_cg_het(
     dt: float = 1.0,
     k: float | jnp.ndarray = 0.0,
     n_devices: int | None = None,
+    d_floor: jnp.ndarray | None = None,
+    x0: jnp.ndarray | None = None,
 ) -> tuple[jnp.ndarray, SolveStatus]:
     """
-    Per-voxel-Gc body of ``solve_damage_helmholtz_cg``:
+    Damage solve for a per-voxel Gc(x): the gradient term's derivative is
+    div(Gc grad d), not Gc lap(d) (they differ by grad Gc . grad d, also at
+    sharp interfaces), so the homogeneous operator would solve the wrong
+    equation.
 
         (Gc/l0 + eta/dt + 2(1-k)H) d - l0 div(Gc grad d) = 2(1-k)H + (eta/dt) d_n
 
-    div(Gc grad d) = Gc lap(d) + grad(Gc).grad(d): putting a per-voxel Gc into
-    Gc*lap(d) silently solves the wrong equation, interfaces included.
-    Gradient and divergence are odd powers of xi, so they use nyquist_safe_xi.
-    Preconditioned with the scalar operator at Gc0 = mean(Gc).
+    Three FFT round trips per matvec (gradient and divergence need
+    nyquist_safe_xi); preconditioned with Gc0 = mean(Gc). Parameters and
+    returns as solve_damage_helmholtz_cg with Gc (Nv,).
     """
+    floor = d_prev if d_floor is None else d_floor
+    x0 = floor if x0 is None else x0
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
         return _solve_damage_helmholtz_cg_het_sharded(
-            H_field, xi_flat, n, l0, Gc, d_prev, toler_cg, maxiter, eta, dt, k, resolved_n_devices,
+            H_field, xi_flat, n, l0, Gc, d_prev, floor, x0, toler_cg, maxiter, eta, dt, k,
+            resolved_n_devices,
         )
 
-    iq = 1j * nyquist_safe_xi(xi_flat, n)
+    iq = 1j * nyquist_safe_xi(xi_flat, n)   # (ndim, Nv) -- odd-power ξ, needs Nyquist zeroing
     eta_dt = eta / dt
     driving = 2.0 * (1.0 - k) * H_field
 
@@ -198,9 +215,9 @@ def _solve_damage_helmholtz_cg_het(
         return distributed_ifft_flat(v_hat, n, n_devices=1)
 
     def div_Gc_grad(v_flat):
-        """div(Gc grad v): gradient, real-space Gc multiply, divergence."""
-        grad = ifft_vec(iq * fft_(v_flat)[None, :])
-        q_hat = fft_vec(Gc[None, :] * grad)
+        """div(Gc(x) * grad(v_flat)) via gradient -> real-space Gc multiply -> divergence."""
+        grad = ifft_vec(iq * fft_(v_flat)[None, :])   # (ndim, Nv) real
+        q_hat = fft_vec(Gc[None, :] * grad)             # Gc(x) applied in real space
         return ifft_(jnp.sum(iq * q_hat, axis=0))
 
     def A_op(v_flat):
@@ -217,14 +234,14 @@ def _solve_damage_helmholtz_cg_het(
 
     bb = driving + eta_dt * d_prev
 
-    d_cg, status = cg_solve(A_op, bb, d_prev, toler_cg, maxiter, M=P_op)
+    d_cg, status = cg_solve(A_op, bb, x0, toler_cg, maxiter, M=P_op)
 
-    d = jnp.maximum(d_prev, d_cg)
+    d = jnp.maximum(floor, d_cg)
     return jnp.clip(d, 0.0, 1.0), status
 
 
-def _solve_damage_helmholtz_cg_het_sharded(H_field, xi_flat, n, l0, Gc, d_prev, toler_cg, maxiter, eta, dt, k, n_devices):
-    """``n_devices > 1`` body of the per-voxel-Gc solve: split once, CG under one ``pmap``."""
+def _solve_damage_helmholtz_cg_het_sharded(H_field, xi_flat, n, l0, Gc, d_prev, d_floor, x0, toler_cg, maxiter, eta, dt, k, n_devices):
+    """``_solve_damage_helmholtz_cg_het`` for ``n_devices > 1``: split once, one pmap'd ``cg_solve_pmap``."""
     n_local = (n[0] // n_devices, n[1], n[2])
     iq = 1j * nyquist_safe_xi(xi_flat, n)
     eta_dt = eta / dt
@@ -238,9 +255,11 @@ def _solve_damage_helmholtz_cg_het_sharded(H_field, xi_flat, n, l0, Gc, d_prev, 
     Gc_sharded = split_x_slabs(Gc, n_devices)
     driving_sharded = split_x_slabs(driving, n_devices)
     d_prev_sharded = split_x_slabs(d_prev, n_devices)
+    d_floor_sharded = split_x_slabs(d_floor, n_devices)
+    x0_sharded = split_x_slabs(x0, n_devices)
     P_denom_sharded = split_x_slabs(P_denom, n_devices)
 
-    def solve_local(iq_local, Gc_local, driving_local, d_prev_local, P_denom_local):
+    def solve_local(iq_local, Gc_local, driving_local, d_prev_local, d_floor_local, x0_local, P_denom_local):
         def fft_(v):
             return pfft3d_flat(v, n_local, "i")
 
@@ -248,7 +267,7 @@ def _solve_damage_helmholtz_cg_het_sharded(H_field, xi_flat, n, l0, Gc, d_prev, 
             return pifft3d_flat(v_hat, n_local, "i")
 
         def div_Gc_grad(v_flat):
-            grad = ifft_(iq_local * fft_(v_flat)[None, :])
+            grad = ifft_(iq_local * fft_(v_flat)[None, :])   # (ndim, Nv_local) real
             q_hat = fft_(Gc_local[None, :] * grad)
             return ifft_(jnp.sum(iq_local * q_hat, axis=0))
 
@@ -260,14 +279,122 @@ def _solve_damage_helmholtz_cg_het_sharded(H_field, xi_flat, n, l0, Gc, d_prev, 
             return ifft_(fft_(v_flat) / P_denom_local)
 
         bb = driving_local + eta_dt * d_prev_local
-        d_cg, status = cg_solve_pmap(A_op, bb, d_prev_local, toler_cg, maxiter, axis_name="i", M=P_op)
-        d_local = jnp.maximum(d_prev_local, d_cg)
+        d_cg, status = cg_solve_pmap(A_op, bb, x0_local, toler_cg, maxiter, axis_name="i", M=P_op)
+        d_local = jnp.maximum(d_floor_local, d_cg)
         return jnp.clip(d_local, 0.0, 1.0), status
 
     d_sharded, status_sharded = jax.pmap(solve_local, axis_name="i")(
-        iq_sharded, Gc_sharded, driving_sharded, d_prev_sharded, P_denom_sharded,
+        iq_sharded, Gc_sharded, driving_sharded, d_prev_sharded, d_floor_sharded, x0_sharded, P_denom_sharded,
     )
     return gather_x_slabs(d_sharded), jax.tree_util.tree_map(lambda v: v[0], status_sharded)
+
+
+@partial(jax.jit, static_argnames=("n", "maxiter", "heterogeneous"))
+def _bounded_damage_reduced_cg(driving, Gc, d_prev, eta_dt, l0, free, fixed, x0,
+                               xi_flat, n, toler_cg, maxiter, heterogeneous):
+    """
+    One active-set pass of solve_damage_helmholtz_bounded: CG on the reduced
+    operator P A P + (I - P), P = diag(free) (SPD on the free voxels, identity
+    on the held ones), preconditioned alike. Also returns the gradient A d - b
+    that decides which held voxels to release.
+    """
+    fft_ = lambda v: distributed_fft_flat(v, n, n_devices=1)
+    ifft_ = lambda v: distributed_ifft_flat(v, n, n_devices=1)
+    xi_sq = jnp.sum(xi_flat ** 2, axis=0)
+    if heterogeneous:
+        iq = 1j * nyquist_safe_xi(xi_flat, n)
+
+        def diffusion(v):
+            grad = ifft_(iq * fft_(v)[None, :])
+            return l0 * ifft_(jnp.sum(iq * fft_(Gc[None, :] * grad), axis=0))
+        Gc0 = jnp.mean(Gc)
+    else:
+        def diffusion(v):
+            return Gc * l0 * ifft_(-xi_sq * fft_(v))
+        Gc0 = Gc
+
+    def A(v):
+        return (Gc / l0 + eta_dt + driving) * v - diffusion(v)
+
+    P_denom = Gc0 / l0 + eta_dt + jnp.mean(driving) + Gc0 * l0 * xi_sq
+    bb = driving + eta_dt * d_prev
+
+    def A_red(v):
+        return jnp.where(free, A(jnp.where(free, v, 0.0)), v)
+
+    def M_red(v):
+        return jnp.where(free, ifft_(fft_(jnp.where(free, v, 0.0)) / P_denom), v)
+
+    rhs = jnp.where(free, bb - A(fixed), fixed)
+    d, status = cg_solve(A_red, rhs, x0, toler_cg, maxiter, M=M_red)
+    return d, A(d) - bb, status
+
+
+def solve_damage_helmholtz_bounded(
+    H_field: jnp.ndarray,
+    xi_flat: jnp.ndarray,
+    n: tuple[int, ...],
+    l0: float,
+    Gc: float | jnp.ndarray,
+    d_prev: jnp.ndarray,
+    lower: jnp.ndarray,
+    upper: float | jnp.ndarray,
+    toler_cg: float = 1e-4,
+    maxiter: int = 300,
+    eta: float = 0.0,
+    dt: float = 1.0,
+    k: float | jnp.ndarray = 0.0,
+    x0: jnp.ndarray | None = None,
+    max_active_iters: int = 30,
+) -> tuple[jnp.ndarray, SolveStatus]:
+    """
+    The damage subproblem with its bounds, lower <= d <= upper, solved as the
+    bound-constrained minimization (primal-dual active set) rather than solved
+    and clipped: where a bound is active, the clipped field is not the
+    minimizer (post-peak 60^3 states: bounds active in 18k-48k voxels, clipped
+    field off by up to 0.12; sim/sim/14_root_cause). Same operator as
+    solve_damage_helmholtz_cg, homogeneous or heterogeneous Gc.
+
+    Hold voxels outside the box at their bound, solve the rest, release held
+    voxels whose gradient points inside, hold free ones that left; stop when
+    the sets repeat (4-11 passes; verified against L-BFGS-B to 1.5e-6). Single
+    device.
+
+    Returns
+    -------
+    d      : (Nv,) damage in [lower, upper]
+    status : SolveStatus: last CG converged AND sets settled, CG iterations
+             summed over the passes
+    """
+    heterogeneous = bool(jnp.ndim(Gc) > 0)
+    dtype = H_field.dtype
+    Gc_arg = (jnp.broadcast_to(jnp.asarray(Gc, dtype=dtype), H_field.shape)
+              if heterogeneous else float(Gc))
+    driving = 2.0 * (1.0 - k) * H_field
+    lower = jnp.broadcast_to(jnp.asarray(lower, dtype=dtype), H_field.shape)
+    upper = jnp.broadcast_to(jnp.asarray(upper, dtype=dtype), H_field.shape)
+    pinned = lower >= upper                     # floor already at the ceiling
+    hi = pinned
+    lo = jnp.zeros_like(hi)
+    d = jnp.clip(lower if x0 is None else x0, lower, upper)
+    eta_dt = eta / dt
+    settled = False
+    iterations = 0
+    for _ in range(max_active_iters):
+        free = ~(hi | lo)
+        fixed = jnp.where(hi, upper, jnp.where(lo, lower, 0.0))
+        d, grad, status = _bounded_damage_reduced_cg(
+            driving, Gc_arg, d_prev, eta_dt, l0, free, fixed,
+            jnp.where(free, d, fixed), xi_flat, n, toler_cg, maxiter, heterogeneous)
+        iterations = iterations + status.iterations
+        new_hi = (hi & ((grad <= 0.0) | pinned)) | (free & (d > upper))
+        new_lo = ((lo & (grad >= 0.0)) | (free & (d < lower))) & ~new_hi
+        if bool(jnp.all(new_hi == hi)) and bool(jnp.all(new_lo == lo)):
+            settled = True
+            break
+        hi, lo = new_hi, new_lo
+    return jnp.clip(d, lower, upper), SolveStatus(jnp.logical_and(status.converged, settled),
+                                                  iterations, status.residual)
 
 
 _ZERO_CONTROL_1D = (0, 0, 0)

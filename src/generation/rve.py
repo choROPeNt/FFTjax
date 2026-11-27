@@ -24,7 +24,8 @@ def _remove_isolated_voxels(phase_2d):
     return cleaned
 
 
-def make_square_composite_rve(phi, r_fiber, dx, N_min=32, nz=1, clean_isolated=True):
+def make_square_composite_rve(phi, r_fiber, dx, N_min=32, nz=1, clean_isolated=True,
+                              offset_vox=(0.0, 0.0)):
     """
     2-fiber square-packed RVE extruded along Z; units follow r_fiber and dx.
 
@@ -37,6 +38,11 @@ def make_square_composite_rve(phi, r_fiber, dx, N_min=32, nz=1, clean_isolated=T
     N_min          : minimum voxels per in-plane side
     nz             : voxels through the thickness
     clean_isolated : remove single-voxel islands
+    offset_vox     : (x, y) shift of the center fiber, in voxels of the realized
+                     grid (sub-voxel values change the rasterization). Breaks
+                     the cell's symmetry: unperturbed, damage grows identically
+                     on image crack planes and never localizes; a correctness
+                     fixture should keep it at (0, 0)
 
     Returns
     -------
@@ -63,7 +69,11 @@ def make_square_composite_rve(phi, r_fiber, dx, N_min=32, nz=1, clean_isolated=T
         dy = Y - cy;  dy -= L_side * np.round(dy / L_side)
         return dx**2 + dy**2 < r_fiber**2
 
-    phase_2d = (_circle(0.5*L_side, 0.5*L_side) | _circle(0.0, 0.0)).astype(int)
+    # Only the centre fibre moves. Offsetting the corner one instead would be
+    # the same cell viewed from a shifted origin -- it is the RELATIVE position
+    # of the two that carries the symmetry.
+    ox, oy = (v * (L_side / N) for v in offset_vox)
+    phase_2d = (_circle(0.5*L_side + ox, 0.5*L_side + oy) | _circle(0.0, 0.0)).astype(int)
     if clean_isolated:
         phase_2d = _remove_isolated_voxels(phase_2d)
     phase_np = np.repeat(phase_2d[:, :, np.newaxis], nz, axis=2)

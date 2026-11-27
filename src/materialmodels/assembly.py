@@ -2,10 +2,13 @@
 
 from collections.abc import Sequence
 
+import jax
 import jax.numpy as jnp
 
 from materialmodels.base import ConstitutiveModel, TransportModel
 from materialmodels.phasefield.degradation import degradation_at2
+from materialmodels.phasefield.splits import amor_split
+from materialmodels.tensors import isotropic_equivalent_lame
 from operators.fft_distributed import choose_device_count, shard_x_slabs, x_slab_shard_map, x_slab_spec
 
 
@@ -213,6 +216,16 @@ def assemble_local_update(materials: Sequence[ConstitutiveModel], phase: jnp.nda
 
         for i, m in enumerate(materials):
             mask = (phase == i)
+            if hasattr(m, "driving_force_field"):
+                raise TypeError(
+                    f"materials[{i}] ({m}) is a phase-field material: its stress "
+                    "depends on the damage field, which this combinator has no "
+                    "way to supply, so driving it here would silently return "
+                    "UNDEGRADED stresses. Use "
+                    "assemble_inelastic_pff_local_update and a fracture solve "
+                    "(problems.fracture), or swap the material for a plain "
+                    "DruckerPrager if damage is not wanted"
+                )
             if hasattr(m, "stress_and_tangent_field"):
                 sigma_i, C_i, (eps_p_i, alpha_i) = m.stress_and_tangent_field(
                     eps_field, eps_p_field, alpha_field
@@ -256,6 +269,15 @@ def assemble_pff_local_update(materials: Sequence[ConstitutiveModel], phase: jnp
 
         for i, m in enumerate(materials):
             mask = (phase == i)
+            if hasattr(m, "driving_force_field"):
+                raise TypeError(
+                    f"materials[{i}] ({m}) is a stateful phase-field material "
+                    "(it carries plastic state), which this combinator cannot "
+                    "drive -- its stress_and_tangent_field takes (eps, d, eps_p, "
+                    "alpha, W_p), not (eps, d). Use "
+                    "assemble_inelastic_pff_local_update, which problems.fracture "
+                    "selects automatically for such a material"
+                )
             if hasattr(m, "psi_split"):
                 sigma_i, C_i, _psi_pos_i = m.stress_and_tangent_field(eps_field, d_field)
             else:
@@ -269,3 +291,83 @@ def assemble_pff_local_update(materials: Sequence[ConstitutiveModel], phase: jnp
         return sigma, C_tan
 
     return local_update
+
+
+def assemble_inelastic_pff_local_update(
+    materials: Sequence[ConstitutiveModel], phase: jnp.ndarray,
+):
+    """
+    Callables for problems.fracture when a phase is both plastic and damageable
+    (PhaseFieldDruckerPrager, duck-typed on ``driving_force_field``); other
+    materials fall back and leave the plastic slots untouched, so phases mix
+    freely.
+
+    Returns
+    -------
+    local_update  : (eps (3, 3, Nv), d (Nv,), state) -> (sigma, C_tan, new_state)
+    driving_force : (eps, state) -> (drive, psi_pos), (Nv,) each
+    state0        : (eps_p, alpha, W_p), zeros -- three slots, W_p the plastic work
+    """
+    Nv = phase.shape[0]
+
+    def local_update(eps_field, d_field, state):
+        eps_p_field, alpha_field, W_p_field = state
+        sigma = jnp.zeros((3, 3, Nv))
+        C_tan = jnp.zeros((3, 3, 3, 3, Nv))
+        eps_p_out, alpha_out, W_p_out = eps_p_field, alpha_field, W_p_field
+
+        for i, m in enumerate(materials):
+            mask = (phase == i)
+            if hasattr(m, "driving_force_field"):
+                sigma_i, C_i, (eps_p_i, alpha_i, W_p_i) = m.stress_and_tangent_field(
+                    eps_field, d_field, eps_p_field, alpha_field, W_p_field
+                )
+                eps_p_out = jnp.where(mask, eps_p_i, eps_p_out)
+                alpha_out = jnp.where(mask, alpha_i, alpha_out)
+                W_p_out   = jnp.where(mask, W_p_i, W_p_out)
+            elif hasattr(m, "psi_split"):
+                # PhaseFieldIsotropic-style: damage but no plastic state, so
+                # its state slots stay exactly as they came in.
+                sigma_i, C_i, _psi_pos_i = m.stress_and_tangent_field(eps_field, d_field)
+            else:
+                # Plain elastic: uniform AT2 degradation of a constant
+                # stiffness, identical to assemble_pff_local_update's fallback.
+                g = degradation_at2(d_field, k=m.k_res)
+                C_elastic = m.elastic_stiffness_tensor()
+                C_i = g[None, None, None, None, :] * C_elastic[..., None]
+                sigma_i = jnp.einsum("ijklm,klm->ijm", C_i, eps_field)
+            sigma = jnp.where(mask, sigma_i, sigma)
+            C_tan = jnp.where(mask, C_i, C_tan)
+
+        return sigma, C_tan, (eps_p_out, alpha_out, W_p_out)
+
+    def driving_force(eps_field, state):
+        eps_p_field, _alpha_field, W_p_field = state
+        drive   = jnp.zeros(Nv)
+        psi_pos = jnp.zeros(Nv)
+
+        for i, m in enumerate(materials):
+            mask = (phase == i)
+            if hasattr(m, "driving_force_field"):
+                # Evaluated on the ELASTIC strain, and carrying the plastic
+                # work -- the material owns both, since only it knows beta_p.
+                drive_i, psi_pos_i = m.driving_force_field(
+                    eps_field, eps_p_field, W_p_field)
+            else:
+                # No plastic strain in this phase, so elastic strain IS the
+                # total strain and psi_pos alone drives the crack.
+                if hasattr(m, "psi_split"):
+                    psi_pos_i, _ = jax.vmap(m.psi_split)(eps_field.transpose(2, 0, 1))
+                else:
+                    # Isotropized (lam, mu) for the Amor split, as driving_force.lame_field.
+                    lam_i, mu_i = isotropic_equivalent_lame(m.elastic_stiffness_tensor())
+                    psi_pos_i, _ = jax.vmap(amor_split, in_axes=(0, None, None))(
+                        eps_field.transpose(2, 0, 1), lam_i, mu_i)
+                drive_i = psi_pos_i
+            drive   = jnp.where(mask, drive_i, drive)
+            psi_pos = jnp.where(mask, psi_pos_i, psi_pos)
+
+        return drive, psi_pos
+
+    state0 = (jnp.zeros((3, 3, Nv)), jnp.zeros(Nv), jnp.zeros(Nv))
+    return local_update, driving_force, state0
