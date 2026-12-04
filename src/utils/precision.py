@@ -9,6 +9,7 @@ entry-point module, before ``import jax``:
   float64); an explicit JAX_ENABLE_X64 is respected
 - no GPU memory preallocation; cap growth with XLA_PYTHON_CLIENT_MEM_FRACTION
   (a fraction of device memory, not bytes)
+- FFTJAX_CPU_DEVICES=N: N virtual CPU devices for the domain decomposition
 """
 import os
 from pathlib import Path
@@ -31,6 +32,14 @@ def _load_dotenv(path: Path) -> None:
 _load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+
+# FFTJAX_CPU_DEVICES=N splits the host CPU into N JAX devices, so the domain
+# decomposition (operators.fft_distributed) runs on CPU; XLA reads the flag
+# only before jax is first imported.
+_cpu_devices = os.environ.get("FFTJAX_CPU_DEVICES")
+if _cpu_devices and "xla_force_host_platform_device_count" not in os.environ.get("XLA_FLAGS", ""):
+    os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "")
+                               + f" --xla_force_host_platform_device_count={int(_cpu_devices)}").strip()
 
 import jax
 

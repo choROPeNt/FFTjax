@@ -84,7 +84,7 @@ def make_square_composite_rve(phi, r_fiber, dx, N_min=32, nz=1, clean_isolated=T
 
 def make_random_composite_rve(phi, r_fiber, dx, N_min=32, size_in_r=None, nz=1, K=15,
                                seed=None, interphase_thickness=None, interphase_erosion_fraction=0.0,
-                               clean_isolated=True):
+                               clean_isolated=True, grid_multiple=1):
     """
     Densely packed random fiber RVE (Catalanotti 2016), any phi up to the
     hexagonal limit 0.9069: hexagonal start, expansion to phi, K random
@@ -106,6 +106,8 @@ def make_random_composite_rve(phi, r_fiber, dx, N_min=32, size_in_r=None, nz=1, 
     interphase_erosion_fraction : share of the ring taken from the fiber:
                   0 grows into the matrix (default), 1 eats into the fiber
     clean_isolated : remove single-voxel islands (useful for thin rings)
+    grid_multiple : round Nx, Ny up to a multiple of this, so the grid splits
+                    evenly across devices (operators.fft_distributed)
 
     Returns
     -------
@@ -179,6 +181,7 @@ def make_random_composite_rve(phi, r_fiber, dx, N_min=32, size_in_r=None, nz=1, 
 
     Nx = max(N_min, int(np.ceil(Lx / dx)))
     Ny = max(N_min, int(np.ceil(Ly / dx)))
+    Nx, Ny = (-(-N // grid_multiple) * grid_multiple for N in (Nx, Ny))
     n  = (Nx, Ny, nz)
     L_out = (Lx, Ly, nz * dx)
 
