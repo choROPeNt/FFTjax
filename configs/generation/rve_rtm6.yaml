@@ -1,0 +1,20 @@
+# Random UD carbon/RTM6 RVE for the cure residual-stress example
+# (configs/simulation/cure_rtm6_example.yaml): fiber radius and Vf from
+# Chevalier et al. (configs/materials/rtm6_carbon.yaml). 0.0008 mm voxels (~96^2)
+# keep the ~200-step cure history quick; 0.0002 mm resolves the fiber gaps.
+# {geometry.type} → "random_rve"  (used in output path)
+
+geometry:
+  phi:       0.40           # fiber volume fraction (Chevalier)
+  r_fib:     0.005          # mm  fiber radius (= 5 µm, Chevalier)
+  size_in_r: 15             # target domain side length = 15*r_fib
+  vox:       0.0002         # mm  voxel size (384x392 grid with grid_multiple 8)
+  nz:        1              # voxels through thickness
+  grid_multiple: 8          # Nx, Ny multiples of 8: splits across 2/4/8 devices
+  fibre_dir: [0.0, 0.0, 1.0]
+  Vf_yarn:   1.0
+  K:         15
+  seed:      67
+
+output:  output/generation
+jobname: "rve_rtm6_phi-{geometry.phi}_seed-{geometry.seed}"

@@ -57,6 +57,7 @@ def main():
         K       = int(gcfg.get("K", 15)),
         seed    = gcfg.get("seed"),
         interphase_thickness = float(interphase_thickness) if interphase_thickness is not None else None,
+        grid_multiple = int(gcfg.get("grid_multiple", 1)),
     )
     Nv = int(np.prod(n))
 

@@ -1,0 +1,22 @@
+# Process-induced residual stresses of a random UD carbon/RTM6 RVE
+# (scripts/simulation/solve_cure.py): cure kinetics, CHILE matrix and
+# thermochemical eigenstrain along the RTM6 cure cycle and cool-down.
+# Material data: configs/materials/rtm6_carbon.yaml (sources per value).
+# Geometry: python scripts/generation/generate_rve.py configs/generation/rve_rtm6.yaml
+
+cure:
+  input: output/generation/rve_rtm6_phi-0.4_seed-67.xdmf
+  card:  configs/materials/rtm6_carbon.yaml
+  fiber_dir: [0.0, 0.0, 1.0]
+  cycle: card              # the card's cure_cycle (Chevalier)
+  dt: 5.0                  # min per step
+  max_dT: 2.0              # K per step at most: resolves the CHILE window and the cool-down
+  boundary: traction_free  # free-standing RVE (generalized plane strain along the fibers)
+  heat: true               # RVE temperature field with cure heat; the cycle is its mean (BC)
+  toler_lin: 1.0e-8
+  maxiter_lin: 2000
+  write_fields: true
+
+output:   output/simulation
+jobname:  cure_rtm6
+log_level: increment

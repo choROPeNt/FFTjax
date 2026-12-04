@@ -1,0 +1,160 @@
+# RTM6 epoxy + carbon fiber: cure, thermal expansion and stiffness for the
+# residual-stress prediction (problems.cure, scripts/simulation/solve_cure.py).
+#
+# Every value is {value, source[, unit, verified, note]}. ``verified: false``
+# marks a value that is NOT an RTM6/fiber measurement read from the cited
+# source: a typical literature value, an estimate, or a source not re-read.
+# Units: mm, MPa, s, degC (temperatures), J/mol (activation energies);
+# the thermal block is SI (kg/m3, W/(m K)) with c_p in J/(g K) as tabulated.
+# Load with materialmodels.cure.card.load_card.
+
+sources:
+  struzziero2019: >-
+    Struzziero G, Remy B, Skordos AA. Measurement of thermal conductivity of
+    epoxy resins during cure. J Appl Polym Sci 2019;136:47015.
+    doi:10.1002/app.47015 (Tables II, III, V; Eq. 10-13, 18)
+  karkanas2000: >-
+    Karkanas PI, Partridge IK. Cure modeling and monitoring of epoxy/amine resin
+    systems. I. Cure kinetics modeling. J Appl Polym Sci 2000;77:1419-1431.
+  causse2015: >-
+    Causse N et al. (RTM6 DiBenedetto / heat of reaction; see Zotero)
+  chevalier: >-
+    Chevalier J et al. Characterization and multi-scale modeling of the RTM6
+    resin and UD composite (fiber radius, Vf, cure cycle, elastic constants).
+  moosburger2013: >-
+    Moosburger-Will J et al. Influence of partial cross-linking degree on basic
+    physical properties of RTM6 epoxy resin. J Appl Polym Sci 2013.
+    (fully cured tensile modulus 2.893 GPa, density 1.136 g/cm3)
+  hexcel_rtm6: >-
+    Hexcel HexFlow RTM6 product data sheet (CTE 50 / 60 / 75 um/m/K over
+    -50..20 / 20..100 / 100..180 degC; tensile modulus 2.89 GPa)
+  magniez: >-
+    Magniez K et al. (RTM6 gelation at alpha ~ 0.25-0.28; ResearchGate, not in
+    Zotero, not re-read)
+  morelle2012: >-
+    Morelle XP, Lani F, Melchior MA, Andre S, Bailly C, Pardoen T. The
+    elasto-viscoplasticity and fracture behaviour of the RTM6 structural epoxy
+    and impact on the response of woven composites. ECCM15, Venice 2012 (Fig. 1a)
+  johnston2001: >-
+    Johnston A, Vaziri R, Poursartip A. A plane strain model for process-induced
+    deformation of laminated composite structures. J Compos Mater 2001;35:1435
+    (CHILE model; parameters for Hexcel 3501-6, NOT RTM6)
+  toray_t700s: >-
+    Toray T700S technical data sheet (E_L 230 GPa, axial CTE -0.38e-6 1/K,
+    density 1.80 g/cm3, specific heat 0.18 cal/(g degC), conductivity
+    0.023 cal/(cm s degC)); quoted as commonly reproduced, the sheet itself
+    not re-read for this card, hence verified: false
+  estimate: >-
+    No source: an order-of-magnitude estimate, to be replaced by a measurement
+  typical_pan_cf: >-
+    Typical PAN carbon-fiber transverse constants from the micromechanics
+    literature (ranges E_T 13-20 GPa, G_LT 15-30 GPa, alpha_T 5-12e-6 1/K)
+
+matrix:
+  name: RTM6
+
+  kinetics:            # Struzziero Eq. 10-13: diffusion-controlled two-path model
+    model: struzziero
+    A1:     {value: 293371.7, unit: 1/s,   source: struzziero2019}
+    A2:     {value: 123953.0, unit: 1/s,   source: struzziero2019}
+    E1:     {value: 81495.77, unit: J/mol, source: struzziero2019}
+    E2:     {value: 64231.31, unit: J/mol, source: struzziero2019}
+    n1:     {value: 3.96,                  source: struzziero2019}
+    n2:     {value: 1.61,                  source: struzziero2019}
+    m:      {value: 1.15,                  source: struzziero2019}
+    AD:     {value: 1.21e20,  unit: 1/s,   source: struzziero2019}
+    ED:     {value: 135324.0, unit: J/mol, source: struzziero2019}
+    b:      {value: 0.68,                  source: struzziero2019}
+    # Eq. 13 kD = AD exp(-ED/RT) exp(-b / (f (T - Tg) + g)); f and g are not
+    # in Table II -- the free-volume (WLF) universal constants are used instead.
+    f:      {value: 4.8e-4,   unit: 1/K,   source: struzziero2019, verified: false,
+             note: "WLF universal alpha_f; Struzziero names f but tabulates no value"}
+    g:      {value: 0.025,                 source: struzziero2019, verified: false,
+             note: "WLF universal f_g; Struzziero names g but tabulates no value"}
+    H_tot:  {value: 466.0,    unit: J/g,   source: struzziero2019,
+             note: "karkanas2000 436 J/g, causse2015 391 J/g"}
+
+  glass_transition:    # DiBenedetto, Struzziero Table III (refs 30, 33)
+    Tg0:    {value: -11.0,  unit: degC, source: struzziero2019}
+    Tg_inf: {value: 206.0,  unit: degC, source: struzziero2019,
+             note: "chevalier reports Tg = 220 degC (DMA) for the cured resin"}
+    lam:    {value: 0.435,                source: struzziero2019}
+
+  gelation:
+    alpha_gel: {value: 0.26, source: magniez, verified: false,
+                note: "reported range 0.25-0.28"}
+
+  stiffness:           # CHILE in T* = Tg(alpha) - T
+    E_glassy:   {value: 2890.0, unit: MPa, source: moosburger2013,
+                 note: "2.893 GPa, = hexcel_rtm6; chevalier uses 3.0 GPa. Kept independent of
+                        T below the CHILE window: morelle2012 finds the RTM6 modulus 'changes only
+                        weakly with rate and temperature' (compression, 23/100/150 degC)"}
+    E_rubbery:  {value: 50.0,   unit: MPa, source: estimate, verified: false,
+                 note: "estimate of a highly cross-linked TGDDM rubbery plateau; not measured"}
+    nu:         {value: 0.34,              source: chevalier}
+    Tc1:        {value: -45.7,  unit: K,   source: johnston2001, verified: false,
+                 note: "3501-6 value, not RTM6"}
+    Tc2:        {value: 12.0,   unit: K,   source: johnston2001, verified: false,
+                 note: "3501-6 value, not RTM6"}
+
+  expansion:
+    # Mean linear CTE of the data-sheet bands, placed at the band centers and
+    # interpolated linearly (clamped outside); all bands lie below Tg (glassy).
+    cte_glassy_T:      {value: [-15.0, 60.0, 140.0], unit: degC, source: hexcel_rtm6}
+    cte_glassy:        {value: [50.0e-6, 60.0e-6, 75.0e-6], unit: 1/K, source: hexcel_rtm6}
+    cte_rubbery:       {value: 4.53e-5, unit: 1/K, source: struzziero2019, verified: false,
+                        note: "alpha_vr / 3 = 1.36e-4 / 3 (Table V); below the glassy
+                               values, unusual -- only the heat-up after gelation sees it"}
+    shrinkage_vol:     {value: 0.054, source: struzziero2019,
+                        note: "total volumetric chemical shrinkage over alpha 0..1 (Eq. 18, Table V);
+                               only the part after gelation builds stress"}
+
+  thermal:             # Struzziero Eq. 17 (c_p), Eq. 19 (K), Tables IV, V, VII; c_p in J/(g K), T in degC
+    density:  {value: 1110.0,   unit: kg/m3, source: struzziero2019,
+               note: "moosburger2013 measures 1136 kg/m3 for the cured resin"}
+    Crub:     {value: 2.10,     unit: J/(g K),   source: struzziero2019}
+    CrubT:    {value: 4.19e-4,  unit: J/(g K2),  source: struzziero2019}
+    Crub_a:   {value: 0.16,     unit: J/(g K),   source: struzziero2019}
+    Cglass:   {value: 1.55,     unit: J/(g K),   source: struzziero2019}
+    CglassT:  {value: 2.44e-3,  unit: J/(g K2),  source: struzziero2019}
+    Cw:       {value: 0.474,    unit: 1/K,       source: struzziero2019}
+    sigma:    {value: 107.6,    unit: K,         source: struzziero2019}
+    sigmaT:   {value: -0.454,                    source: struzziero2019}
+    # K = (1 + theta alpha) / (beta + gamma T), T in Kelvin
+    theta:    {value: 0.35,     source: struzziero2019}
+    beta:     {value: -33.6,    unit: m K/W,     source: struzziero2019}
+    gamma:    {value: 0.095,    unit: m/W,       source: struzziero2019}
+    K_T_range: {value: [130.0, 180.0], unit: degC, source: struzziero2019,
+                note: "Eq. 19 fitted at 137/156 degC; its pole lies at 80.5 degC, so T is clamped here"}
+
+fiber:
+  name: carbon fiber
+  radius:  {value: 0.005,    unit: mm,  source: chevalier}
+  E_L:     {value: 230000.0, unit: MPa, source: toray_t700s, verified: false}
+  E_T:     {value: 19500.0,  unit: MPa, source: chevalier}
+  G_LT:    {value: 27000.0,  unit: MPa, source: typical_pan_cf, verified: false}
+  nu_LT:   {value: 0.28,                source: chevalier,
+            note: "chevalier's in-plane nu_f, used for nu_LT"}
+  nu_TT:   {value: 0.40,                source: typical_pan_cf, verified: false}
+  cte_L:   {value: -0.38e-6, unit: 1/K, source: toray_t700s, verified: false}
+  cte_T:   {value: 7.0e-6,   unit: 1/K, source: typical_pan_cf, verified: false}
+  density: {value: 1800.0,   unit: kg/m3,   source: toray_t700s, verified: false}
+  cp:      {value: 0.753,    unit: J/(g K), source: toray_t700s, verified: false, note: "0.18 cal/(g degC)"}
+  k_L:     {value: 9.6,      unit: W/(m K), source: toray_t700s, verified: false, note: "0.023 cal/(cm s degC)"}
+  k_T:     {value: 0.8,      unit: W/(m K), source: typical_pan_cf, verified: false,
+            note: "PAN fibers are strongly anisotropic; transverse values of 0.5-2 W/(m K) are reported"}
+
+laminate:
+  Vf:      {value: 0.40, source: chevalier}
+
+cure_cycle:            # chevalier: RTM6 recommended cycle, then cool to RT
+  T_start: {value: 90.0, unit: degC, source: chevalier}
+  segments:
+    value:
+      - {ramp_to: 130.0, rate: 2.0}     # degC/min
+      - {hold: 180.0}                   # min
+      - {ramp_to: 180.0, rate: 2.0}
+      - {hold: 180.0}
+      - {ramp_to: 25.0, rate: 10.0}
+    source: chevalier
+    note: "cool-down 10 degC/min as in chevalier; the 25 degC end temperature is assumed"

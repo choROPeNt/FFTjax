@@ -1,0 +1,30 @@
+# Residual stresses of a random UD carbon/RTM6 RVE inside a 30 mm laminate:
+# the part-scale heat + cure history (exotherm, cool-down lag) at each depth
+# (scripts/simulation/solve_cure.py): cure kinetics, CHILE matrix and
+# thermochemical eigenstrain along the RTM6 cure cycle and cool-down.
+# Material data: configs/materials/rtm6_carbon.yaml (sources per value).
+# Geometry: python scripts/generation/generate_rve.py configs/generation/rve_rtm6.yaml
+
+cure:
+  input: output/generation/rve_rtm6_phi-0.4_seed-67.xdmf
+  card:  configs/materials/rtm6_carbon.yaml
+  fiber_dir: [0.0, 0.0, 1.0]
+  cycle: card              # the card's cure_cycle (Chevalier)
+  dt: 5.0                  # min per step
+  max_dT: 2.0              # K per step at most: resolves the CHILE window and the cool-down
+  boundary: traction_free  # free-standing RVE (generalized plane strain along the fibers)
+  heat: true               # RVE temperature field with cure heat; the cycle is its mean (BC)
+  toler_lin: 1.0e-8
+  maxiter_lin: 2000
+  write_fields: true
+  part:                    # through-thickness heat + cure of the laminate (closed mould)
+    thickness: 30.0        # mm; RTM6 cures slowly: 10 mm overshoots ~3 K, 30 mm ~20 K
+    n_z: 41
+    dt: 2.0                # s
+    depths: [0.5, 0.0]     # mid-plane and mould surface
+    final_hold: 60.0       # min at 25 degC after the mould cool-down
+    write_every: 60.0      # s
+
+output:   output/simulation
+jobname:  cure_rtm6_thick
+log_level: increment
