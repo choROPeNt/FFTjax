@@ -22,7 +22,7 @@ from materialmodels.assembly import assemble_capacity_field, assemble_K_field
 from materialmodels.base import ConductivityModel, DiffusivityModel
 from operators.green import build_freq_grid
 from post.fields import macroscopic_transport_response, scalar_potential_field, vector_field_to_grid
-from problems.incremental import IncrementResult, Observer, solve_path, solve_stepping
+from problems.utils.incremental import IncrementResult, Observer, solve_path, solve_stepping
 from solvers.elliptic.scalar import ScalarTransportSolver
 from solvers.parabolic.scalar import BackwardEulerScalarSolver
 from solvers.types import EllipticSolution, SolveStatus
@@ -131,8 +131,8 @@ def solve_transport(
     flux_goal   : (3,) target flux, flux-controlled entries only (None = 0)
     toler_lin, maxiter : CG tolerance and iteration cap
     stepping_kw : dt, dt_init, dt_min, dt_max, factor_inc, factor_dec, max_cutbacks,
-                  max_steps, see problems.incremental.solve_stepping
-    observers   : per-increment observers, see problems.incremental
+                  max_steps, see problems.utils.incremental.solve_stepping
+    observers   : per-increment observers, see problems.utils.incremental
 
     Returns
     -------
@@ -176,7 +176,7 @@ def solve_transport_transient(
     u_init    : (Nv,) or scalar initial u' (u itself when grad_bar = 0)
     source    : (Nv,) or scalar volumetric source s
     toler_lin, maxiter : CG tolerance and iteration cap per step
-    observers : per-increment observers, see problems.incremental
+    observers : per-increment observers, see problems.utils.incremental
 
     Returns
     -------

@@ -26,7 +26,7 @@ from materialmodels.cure.thermoset import CuringThermoset, ThermoelasticFiber
 from materialmodels.tensors import transverse_isotropic_tensor2
 from operators.green import build_freq_grid
 from post.fields import field_to_grid, macroscopic_response, mechanical_fields, to_voigt, von_mises
-from problems.incremental import IncrementResult, Observer, solve_path
+from problems.utils.incremental import IncrementResult, Observer, solve_path
 from solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
 from solvers.parabolic.scalar import solve_backward_euler_step
 from solvers.types import SolveStatus
@@ -215,7 +215,7 @@ def solve_cure(
                   (default traction-free; zeros = fully constrained)
     toler_lin, maxiter_lin, toler_nr, maxiter_nr : CG and Newton controls
     n_devices   : device cap (None = all)
-    observers   : per-increment observers, see problems.incremental
+    observers   : per-increment observers, see problems.utils.incremental
 
     Returns
     -------

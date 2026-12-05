@@ -8,7 +8,7 @@ phase-field problem under a prescribed macroscopic strain via
 problems.phasefield_fracture.solve_phasefield_fracture_incremental, which also owns writing each
 accepted increment to the XDMF/HDF5 output. Geometry/damage-model logic and
 solver wiring both live outside this script -- see src/generation/,
-src/materialmodels/, src/problems/phasefield_fracture.py, src/problems/incremental.py.
+src/materialmodels/, src/problems/phasefield_fracture.py, src/problems/utils/incremental.py.
 
 Anisotropic materials (e.g. transverse_isotropic, like
 scripts/simulation/solve_elastic.py's example) are usable here too -- the
@@ -253,7 +253,7 @@ def main():
         if restart["state"] is not None:
             state_init = tuple(jnp.array(a) for a in restart["state"])
         # The step the original run tried next, so that the next increment
-        # reproduces it -- see problems.incremental.solve_automatic.
+        # reproduces it -- see problems.utils.incremental.solve_automatic.
         if rcfg.get("dt_init") is not None:
             dt_init = float(rcfg["dt_init"])
         elif restart["dt"] is not None:

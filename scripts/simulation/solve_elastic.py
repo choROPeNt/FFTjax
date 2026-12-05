@@ -8,7 +8,7 @@ problem under a prescribed macroscopic strain via
 problems.elastic.solve_elastic, which also owns writing each accepted
 increment to the XDMF/HDF5 output. Geometry logic and solver
 wiring both live outside this script -- see src/generation/,
-src/materialmodels/, src/problems/elastic.py, src/problems/incremental.py.
+src/materialmodels/, src/problems/elastic.py, src/problems/utils/incremental.py.
 
 ``stepping.mode`` selects how the target strain is reached:
   single    (default) -- one solve at the full eps_bar, no load stepping.
