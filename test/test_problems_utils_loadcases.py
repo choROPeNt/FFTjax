@@ -44,6 +44,8 @@ Usage
 import sys
 sys.path.insert(0, "src")
 
+import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+
 import numpy as np
 
 from post.fields import _VOIGT_IJ

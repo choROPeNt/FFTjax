@@ -18,7 +18,7 @@ import numpy as np
 from materialmodels.assembly import assemble_local_update
 from operators.green import build_freq_grid
 from post.fields import homogenize, macroscopic_response, mechanical_fields
-from problems.incremental import IncrementResult, Observer, solve_path
+from problems.utils.incremental import IncrementResult, Observer, solve_path
 from solvers.elliptic.vector.displacement_based_nonlinear import (
     build_newton_kernels, solve_displacement_based_nonlinear,
 )
@@ -79,7 +79,7 @@ def solve_inelastic(
     """
     Load path of a stateful microstructure: one Newton solve per entry of ``path``,
     the plastic state carried forward, each solve warm-started from the previous
-    strain. A non-converged point ends the path (problems.incremental.solve_path).
+    strain. A non-converged point ends the path (problems.utils.incremental.solve_path).
 
     Parameters
     ----------
@@ -92,7 +92,7 @@ def solve_inelastic(
     path        : load parameter values, e.g. a load / unload / reload cycle
     control     : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
     stress_goal : (3, 3) target stress of the stress-controlled entries (None = 0)
-    observers   : per-increment observers, see problems.incremental
+    observers   : per-increment observers, see problems.utils.incremental
     newton      : toler_lin, maxiter_lin, toler_nr, maxiter_nr, line_search,
                   linear_solver, n_devices, ... of solve_displacement_based_nonlinear
 

@@ -1,7 +1,7 @@
 """
 Progress and timing reports for every solve, from one place.
 
-The solve layers -- problems.incremental's increments and cutback attempts,
+The solve layers -- problems.utils.incremental's increments and cutback attempts,
 the Newton iterations of solvers.elliptic.vector.displacement_based_nonlinear, problems.phasefield_fracture's staggered
 sweeps, the field writes -- each open a timed *stage* here instead of
 printing and timing on their own. A driver script (or notebook) activates
@@ -25,7 +25,7 @@ One line when it closes, if its level is shown::
     {indent}{label}  {HH:MM:SS}  {notes}  {timing}
 
 ``notes`` is whatever the code inside attached with ``note()``. For a step,
-problems.incremental fills them for every problem through
+problems.utils.incremental fills them for every problem through
 ``report_increment``: t, dt, each ``SolveStatus`` of the solution
 (``cg=ok 19it 4.2e-07``) and its scalar ``macroscopic()`` entries, with the
 vector/tensor entries (eps_bar, sigma_bar, ...) as lines under it. A driver
@@ -200,7 +200,7 @@ class Monitor:
 
     def report_increment(self, result) -> None:
         """
-        One accepted increment of any problem (called by problems.incremental
+        One accepted increment of any problem (called by problems.utils.incremental
         inside its increment stage): t, dt, each of the solution's
         ``statuses()`` and the scalar entries of its ``macroscopic()`` on the
         step line, its vector/tensor entries as aligned lines under it. The

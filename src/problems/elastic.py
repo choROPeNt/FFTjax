@@ -17,7 +17,7 @@ from materialmodels.assembly import assemble_C_field
 from operators.galerkin import build_galerkin_projector
 from operators.green import build_freq_grid, build_reference_green_operator
 from post.fields import homogenize, macroscopic_response, mechanical_fields
-from problems.incremental import IncrementResult, Observer, solve_stepping
+from problems.utils.incremental import IncrementResult, Observer, solve_stepping
 from solvers.elliptic.base import EllipticSolver
 from solvers.elliptic.vector.displacement_based import DisplacementBasedSolver
 from solvers.elliptic.vector.fourier_galerkin import FourierGalerkinSolver
@@ -171,7 +171,7 @@ def solve_elastic(
     materials   : material per phase
     eps_bar     : (3, 3) macroscopic strain at t = 1; stress-controlled entries ignored
     stepping    : "single" (one solve), "fixed" (increments of ``dt``) or
-                  "automatic" (adaptive with cutbacks, see problems.incremental)
+                  "automatic" (adaptive with cutbacks, see problems.utils.incremental)
     formulation : "lippmann_schwinger" (reference medium; mixed BC by outer
                   correction), "displacement" (true tangent, bordered CG) or
                   "fourier_galerkin" (no reference medium, DC-identity mixed BC)
@@ -183,7 +183,7 @@ def solve_elastic(
     dt, dt_init, dt_min, dt_max, factor_inc, factor_dec, max_cutbacks, max_steps :
                   load-stepping controls (``dt`` required for "fixed")
     observers   : per-increment observers (IncrementalWriter, Monitor,
-                  StatsTable, callables), see problems.incremental
+                  StatsTable, callables), see problems.utils.incremental
 
     Returns
     -------

@@ -136,7 +136,7 @@ import jax.numpy as jnp
 from materialmodels.assembly import describe_materials
 from materialmodels.factory import build_material
 from post.fields import field_to_grid, to_voigt
-from problems.incremental import IncrementResult
+from problems.utils.incremental import IncrementResult
 from problems.inelastic import InelasticIncrement, solve_inelastic
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voigt_label
 from utils.devices import configure_devices

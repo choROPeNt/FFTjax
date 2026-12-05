@@ -1,5 +1,5 @@
 """
-Standalone test for problems/incremental.py's solve_path -- the prescribed-
+Standalone test for problems/utils/incremental.py's solve_path -- the prescribed-
 path load stepping that scripts/simulation/solve_inelastic.py drives its
 load / unload / reload cycle through.
 
@@ -29,11 +29,13 @@ Checks
 
 Usage
 -----
-    python -m pytest test/test_problems_incremental.py
+    python -m pytest test/test_problems_utils_incremental.py
 """
 
 import sys
 sys.path.insert(0, "src")
+
+import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import io
 from typing import NamedTuple
@@ -41,7 +43,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from problems.incremental import solve_fixed, solve_path, solve_stepping
+from problems.utils.incremental import solve_fixed, solve_path, solve_stepping
 from utils.monitor import Monitor, get_monitor
 
 
@@ -141,4 +143,4 @@ for stepping, kw in (("fixed", {"dt": 0.5}), ("automatic", {})):
         raise AssertionError(f"{stepping} stepping must reject a traced .converged")
 print("[6] PASSED")
 
-print("\ntest_problems_incremental: all checks passed")
+print("\ntest_problems_utils_incremental: all checks passed")
