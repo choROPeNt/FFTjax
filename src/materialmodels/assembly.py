@@ -1,9 +1,11 @@
 """Per-voxel property fields from a materials list and a phase-index field."""
 
 from collections.abc import Sequence
+from functools import partial
 
 import jax
 import jax.numpy as jnp
+from jax.sharding import PartitionSpec as P
 
 from materialmodels.base import ConstitutiveModel, TransportModel
 from materialmodels.phasefield.degradation import degradation_at2
@@ -85,6 +87,10 @@ def _assemble_C_field_sharded(
     A per-voxel material (``fiber_dir.ndim > 1`` plus ``stiffness_field_oriented``)
     has its orientation field sliced first, so the costly rotation is sharded too.
     """
+    C_const = [m.elastic_stiffness_tensor() for m in materials]
+    if all(C.ndim == 4 for C in C_const):
+        return _gather_C_sharded(jnp.stack(C_const, axis=-1), phase, n_devices)
+
     phase_sharded = shard_x_slabs(phase, n_devices)
 
     field_material_idx = [
@@ -116,6 +122,17 @@ def _assemble_C_field_sharded(
         in_specs=(x_slab_spec(1), tuple(x_slab_spec(f.ndim) for f in field_sharded)),
         out_specs=x_slab_spec(5),
     )(phase_sharded, field_sharded)
+
+
+# Jitted on arrays only (not the materials): an eager shard_map of a fresh
+# closure recompiles on every assembly.
+@partial(jax.jit, static_argnames="n_devices")
+def _gather_C_sharded(C_stack: jnp.ndarray, phase: jnp.ndarray, n_devices: int) -> jnp.ndarray:
+    """``C_stack[..., phase]`` as x-slabs; C_stack (3, 3, 3, 3, n_materials) replicated."""
+    return x_slab_shard_map(
+        lambda C, p: C[..., p], n_devices,
+        in_specs=(P(), x_slab_spec(1)), out_specs=x_slab_spec(5),
+    )(C_stack, shard_x_slabs(phase, n_devices))
 
 
 class _LocalFieldMaterial:

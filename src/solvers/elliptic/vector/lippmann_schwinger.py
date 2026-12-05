@@ -2,9 +2,11 @@
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
+from functools import partial
 from typing import Tuple
 from math import prod
 
+import jax
 import jax.numpy as jnp
 
 from operators.base import LinearOperator
@@ -96,14 +98,18 @@ def _solve_lippmann_schwinger_sharded(
     n_devices:   int,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """``n_devices > 1`` body of solve_lippmann_schwinger: one ``shard_map``, fields kept sharded."""
+    sg = jnp.zeros((3, 3, prod(n))) if stress_goal is None else stress_goal
+    return _ls_sharded_jit(C_field, green_op.G, jnp.asarray(eps_bar), sg,
+                           tuple(int(v) for v in n), float(toler_lin), int(maxiter), n_devices)
+
+
+# Jitted at module level: an eager shard_map of a fresh closure is retraced and
+# recompiled on every call (~4 s at 100^2 on CPU, more than the solve itself).
+@partial(jax.jit, static_argnames=("n", "toler_lin", "maxiter", "n_devices"))
+def _ls_sharded_jit(C_field, G, eps_bar, sg, n, toler_lin, maxiter, n_devices):
     n_local = (n[0] // n_devices, n[1], n[2])
 
-    C_sharded = shard_x_slabs(C_field, n_devices)
-    G_sharded = shard_x_slabs(green_op.G, n_devices)
-    sg = jnp.zeros((3, 3, prod(n))) if stress_goal is None else stress_goal
-    sg_sharded = shard_x_slabs(sg, n_devices)
-
-    def solve_local(C_local, G_local, sg_local):
+    def solve_local(C_local, G_local, sg_local, eps_bar):
         Nv_local = C_local.shape[-1]
 
         def fft_(x):
@@ -134,9 +140,10 @@ def _solve_lippmann_schwinger_sharded(
 
     return x_slab_shard_map(
         solve_local, n_devices,
-        in_specs=(x_slab_spec(5), x_slab_spec(5), x_slab_spec(3)),
+        in_specs=(x_slab_spec(5), x_slab_spec(5), x_slab_spec(3), P()),
         out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P()),
-    )(C_sharded, G_sharded, sg_sharded)
+    )(shard_x_slabs(C_field, n_devices), shard_x_slabs(G, n_devices),
+      shard_x_slabs(sg, n_devices), eps_bar)
 
 
 def solve_lippmann_schwinger_dc(
