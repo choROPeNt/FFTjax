@@ -2,3 +2,6 @@
 # language-percentage stats (they're markdown-heavy walkthroughs, and every
 # embedded cell output byte would otherwise count as "Jupyter Notebook").
 *.ipynb linguist-documentation
+
+# Shell scripts run in WSL2/Linux too: keep LF even on a Windows checkout.
+*.sh text eol=lf

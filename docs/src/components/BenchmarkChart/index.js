@@ -20,6 +20,7 @@ import styles from './styles.module.css';
  * @param {{name: string, label: string, options: {value: string, label: string}[]}[]} [selectors] -
  *   extra dropdowns; ``{name}`` in any key or label above is replaced by the selected value. A
  *   ``{d}`` anywhere adds a "Devices" selector over the data file's ``n_devices_tested``.
+ * @param {string} [machinesSrc] - machine list for ``{machine}`` in ``src`` (a "Machine" selector)
  */
 function formatCell(v) {
   if (typeof v !== 'number') return v;
@@ -29,9 +30,14 @@ function formatCell(v) {
 
 export default function BenchmarkChart({
   src, xKey, xLabel, baseline, baselineLabel, series, extraColumns = [], selectors = [],
+  machinesSrc = '/data/machines.json',
 }) {
   const {colorMode} = useColorMode();
-  const dataUrl = useBaseUrl(src);
+  const usesMachine = src.includes('{machine}');
+  const machinesUrl = useBaseUrl(machinesSrc);
+  const [machines, setMachines] = useState(null);
+  const [machine, setMachine] = useState(null);
+  const dataUrl = useBaseUrl(usesMachine ? src.replace('{machine}', machine || '') : src);
 
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
@@ -41,11 +47,32 @@ export default function BenchmarkChart({
   const [choice, setChoice] = useState({});
 
   useEffect(() => {
-    fetch(dataUrl)
+    if (!usesMachine) return;
+    fetch(machinesUrl)
       .then((r) => r.json())
-      .then(setData)
+      .then((list) => {
+        setMachines(list);
+        setMachine((m) => m || (list[0] && list[0].slug));
+      })
       .catch(() => setError(true));
-  }, [dataUrl]);
+  }, [machinesUrl, usesMachine]);
+
+  useEffect(() => {
+    if (usesMachine && !machine) return;
+    let stale = false;               // a newer machine choice replaces this fetch
+    setError(false);
+    setData(null);
+    fetch(dataUrl)
+      .then((r) => {
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      })
+      .then((d) => !stale && setData(d))
+      .catch(() => !stale && setError(true));
+    return () => {
+      stale = true;
+    };
+  }, [dataUrl, usesMachine, machine]);
 
   function toggleSeries(key) {
     setActiveSeries((prev) => {
@@ -66,9 +93,13 @@ export default function BenchmarkChart({
     }] : []),
     ...selectors,
   ];
+  const pick = (sel) => {
+    const v = choice[sel.name];
+    return sel.options.some((o) => o.value === v) ? v : sel.options[0].value;
+  };
   const fill = (text) => (text || '').replace(/\{(\w+)\}/g, (m, name) => {
     const sel = allSelectors.find((x) => x.name === name);
-    return sel ? (choice[name] ?? sel.options[0].value) : m;
+    return sel ? pick(sel) : m;
   });
 
   function metricValue(row, key) {
@@ -94,11 +125,26 @@ export default function BenchmarkChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, activeSeries, metric, choice]);
 
-  if (error) {
-    return <div className={styles.meta}>Could not load benchmark data.</div>;
-  }
-  if (!data) {
-    return <div className={styles.meta}>Loading benchmark…</div>;
+  const machineSelect = usesMachine && machines && (
+    <label>
+      Machine{' '}
+      <select value={machine || ''} onChange={(e) => setMachine(e.target.value)}>
+        {machines.map((m) => (
+          <option key={m.slug} value={m.slug}>{m.label}</option>
+        ))}
+      </select>
+    </label>
+  );
+
+  if (error || !data) {
+    return (
+      <div className={styles.block}>
+        {machineSelect && <div className={styles.controls}>{machineSelect}</div>}
+        <div className={styles.meta}>
+          {error ? 'No benchmark data for this machine yet.' : 'Loading benchmark…'}
+        </div>
+      </div>
+    );
   }
 
   const dark = colorMode === 'dark';
@@ -133,6 +179,7 @@ export default function BenchmarkChart({
   return (
     <div className={styles.block}>
       <div className={styles.controls}>
+        {machineSelect}
         {baseline && (
           <label>
             Metric{' '}
@@ -147,7 +194,7 @@ export default function BenchmarkChart({
           <label key={sel.name}>
             {sel.label || sel.name}{' '}
             <select
-              value={choice[sel.name] ?? sel.options[0].value}
+              value={pick(sel)}
               onChange={(e) => setChoice((c) => ({...c, [sel.name]: e.target.value}))}
             >
               {sel.options.map((o) => (
