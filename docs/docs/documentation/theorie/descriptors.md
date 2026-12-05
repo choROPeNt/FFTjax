@@ -15,6 +15,8 @@ $\langle\cdot\rangle$ the average over $\mathbf{x}$:
 | Lineal path | $L(r)$: a segment of length $r$ along an axis lies entirely in phase $i$ | `lineal_path` |
 | Chord lengths | lengths of the phase-$i$ intercepts along an axis | `chord_lengths` |
 | Three-point correlation | $S_3(\mathbf{r}_1,\mathbf{r}_2) = \langle I(\mathbf{x})\,I(\mathbf{x}+\mathbf{r}_1)\,I(\mathbf{x}+\mathbf{r}_2) \rangle$ | `three_point_correlation` |
+| Principal components | scores of an ensemble of descriptors on its first $k$ SVD modes | `pca` |
+| Integral range | $A$ in $D^2_\phi(V) = \phi(1-\phi)(A/V)^\alpha$; RVE / SVE size | `integral_range_covariance`, `window_variance`, `rve_volume` |
 
 Maps over offsets $\mathbf{r}$ come back on the grid ($\mathbf{r} = 0$ at index 0, negative
 offsets wrapped); `radial_average` turns them into $f(|\mathbf{r}|)$ for isotropic media.
@@ -52,6 +54,72 @@ $J = I\cdot I(\cdot+\mathbf{r}_1)$, and $S_3(0,\mathbf{r}) = S_2(\mathbf{r})$. F
 higher-order descriptors (surface-surface and surface-void correlations, $n$-point functions) are
 not implemented.
 
+## Dimension reduction
+
+A descriptor map has as many entries as the grid, too many to compare an ensemble of
+microstructures by eye or to use as input to a surrogate model. `pca` stacks $N$ descriptors as rows
+of $X \in \mathbb{R}^{N\times F}$ and takes the thin SVD of the centered matrix,
+
+$$
+X - \bar{\mathbf{x}} = U\,\Sigma\,V^\top, \qquad Z = U_k\Sigma_k ,
+$$
+
+so each microstructure is reduced to $k$ scores $Z$ on the orthonormal components $V_k^\top$, with
+the share $\sigma_m^2/\sum\sigma^2$ of the ensemble variance per component
+(`explained_variance_ratio`). `PCA.transform` projects new samples onto a fitted basis, and
+`inverse_transform` rebuilds the descriptors from $k$ scores. The full maps over offsets
+need equal grids. For isotropic cells of different sizes, interpolate the `radial_average`
+curves onto a common $r$ grid instead.
+
+Radial $S_2(r)$ for $r \le 8R$ of 18 random fiber RVEs ($\phi$ = 0.4, 0.5, 0.6, six seeds each):
+the first component carries 99.9 % of the variance and follows $\phi$ (correlation 0.998), and the
+three groups do not overlap. At fixed $\phi = 0.5$, the first component separates the hexagonal
+start packing ($K = 0$) from the fully random one ($K = 15$), which $\phi$ alone cannot.
+
+## Representative size: integral range
+
+How large must a volume be for its fiber fraction (or an effective property) to be close to the
+ensemble value? For a statistically homogeneous medium, the variance of $\phi$ averaged over a
+window $V$ falls as (Matheron; Kanit et al., IJSS 40 (2003) 3647)
+
+$$
+D^2_\phi(V) = \phi(1-\phi)\left(\frac{A}{V}\right)^{\alpha}, \qquad
+A = \frac{1}{\phi(1-\phi)} \int \left(S_2(\mathbf{r}) - \phi^2\right) d\mathbf{r},
+$$
+
+with $\alpha = 1$ when $A$ is finite. The integral range $A$ is the area (in 3-D, volume) over
+which the indicator stays correlated. `integral_range_covariance` integrates the $S_2$ map over
+$|\mathbf{r}| \le R$: read $A$ off the plateau, because the tail adds noise, and over all offsets of a periodic
+$S_2$ the integral is exactly 0. `window_variance` and `fit_integral_range` instead fit
+$D^2_\phi(V)$ over non-overlapping windows, which is Kanit's estimator. With $\alpha$ left free,
+the fit detects $\alpha < 1$, that is, fluctuations on scales larger than the windows.
+
+With $n$ realizations of size $V$, the mean has the relative error
+$\varepsilon = 2 D_Z(V)/(\bar Z\sqrt n)$ (about 95 %). `rve_volume` solves this for $V$, and
+`n_realizations` solves it for $n$:
+
+$$
+V_\text{RVE}(\varepsilon, n) = A \left(\frac{4 D^2_Z}{\varepsilon^2 \bar Z^2\, n}\right)^{1/\alpha}.
+$$
+
+$n = 1$ gives a single RVE. For $n > 1$ each volume is a *statistical volume element* (SVE): it
+is smaller than the RVE, its apparent property is a random variable, and only the ensemble mean
+over $n$ SVEs reaches the accuracy $\varepsilon$. With $\alpha = 1$ the trade-off is exact,
+$V_\text{RVE}(n) = V_\text{RVE}(1)/n$. The SVE size itself is a modeling choice (the scale of the
+fluctuations to be resolved). $A$ then fixes how many SVEs are needed.
+
+:::note
+The phase fraction gives a lower bound: elastic, thermal, and especially strength properties have
+their own, usually larger, $A_Z$ and point variance $D^2_Z$, which come from solves on windows of
+increasing size. For micrographs, which are not periodic, use
+`two_point_correlation(..., periodic=False)`: only pairs inside the image count.
+Kanit's covariance is $S_2$, not the cluster function $C_2$.
+:::
+
+For a Boolean model of disks ($\phi = 0.39$, radius 10 px, 2048² px), the exact
+$A = 272\,\text{px}^2$. The window fit gives 265, and the covariance integral 277–300 for
+$R$ = 2.5–8 radii.
+
 ## Example
 
 Random fiber RVE (`make_random_composite_rve`, $\phi = 0.50$, 672 fibers of radius $R$, 518×523
@@ -67,11 +135,14 @@ voxels, 8 per radius):
 | Mean chord along $x$ | $0.83 \cdot 2R$ (single disk: $\pi R/2 = 0.785 \cdot 2R$) |
 
 ```python
-from descriptors import two_point_correlation, two_point_cluster_function, radial_average
+from descriptors import pca, radial_average, two_point_cluster_function, two_point_correlation
 
 S2 = two_point_correlation(phase, n)          # fiber phase 1, map over offsets
 r, S2_r = radial_average(S2, L)
 C2 = two_point_cluster_function(phase, n)
+
+basis, Z = pca(S2_curves, n_components=3)   # rows: radial S2 of N RVEs on a common r grid
+basis.explained_variance_ratio, basis.transform(new_curves)
 ```
 
 :::note
