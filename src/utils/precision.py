@@ -9,7 +9,9 @@ entry-point module, before ``import jax``:
   float64); an explicit JAX_ENABLE_X64 is respected
 - no GPU memory preallocation; cap growth with XLA_PYTHON_CLIENT_MEM_FRACTION
   (a fraction of device memory, not bytes)
-- FFTJAX_CPU_DEVICES=N: N virtual CPU devices for the domain decomposition
+- FFTJAX_CPU_DEVICES=auto|N: virtual CPU devices for the domain decomposition
+  (default auto: largest power of two <= min(8, CPU count)); ignored when
+  GPUs are visible, since JAX then runs on those (see utils.devices)
 """
 import os
 from pathlib import Path
@@ -33,13 +35,22 @@ _load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
-# FFTJAX_CPU_DEVICES=N splits the host CPU into N JAX devices, so the domain
-# decomposition (operators.fft_distributed) runs on CPU; XLA reads the flag
-# only before jax is first imported.
-_cpu_devices = os.environ.get("FFTJAX_CPU_DEVICES")
-if _cpu_devices and "xla_force_host_platform_device_count" not in os.environ.get("XLA_FLAGS", ""):
+
+def _cpu_device_count(value: str) -> int:
+    """FFTJAX_CPU_DEVICES -> device count; auto = largest power of two <= min(8, CPUs)."""
+    if value.strip().lower() != "auto":
+        return max(1, int(value))
+    cpus = min(8, os.cpu_count() or 1)
+    return 1 << (cpus.bit_length() - 1)
+
+
+# Split the host CPU into JAX devices so the domain decomposition also runs on
+# CPU. Harmless with GPUs: the flag only shapes the CPU platform, and JAX
+# defaults to the GPUs. XLA reads it only before jax is first imported.
+_cpu_devices = _cpu_device_count(os.environ.get("FFTJAX_CPU_DEVICES", "auto"))
+if _cpu_devices > 1 and "xla_force_host_platform_device_count" not in os.environ.get("XLA_FLAGS", ""):
     os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "")
-                               + f" --xla_force_host_platform_device_count={int(_cpu_devices)}").strip()
+                               + f" --xla_force_host_platform_device_count={_cpu_devices}").strip()
 
 import jax
 

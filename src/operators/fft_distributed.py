@@ -23,6 +23,8 @@ import numpy as np
 from jax import lax
 from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
 
+from utils.devices import device_cap
+
 AXIS = "i"
 
 
@@ -58,12 +60,13 @@ def shard_x_slabs(field: jnp.ndarray, n_devices: int) -> jnp.ndarray:
 
 def choose_device_count(n: tuple[int, ...], n_devices: int | None = None) -> int:
     """
-    Largest ``d <= min(local devices, n_devices)`` with ``n[0] % d == n[1] % d == 0``.
+    Largest ``d <= cap`` with ``n[0] % d == n[1] % d == 0``; the cap is
+    ``min(local devices, n_devices)``, or the process policy
+    (``utils.devices.set_decomposition``) when ``n_devices`` is None.
 
     Never errors; 1 means the single-device path.
     """
-    available = jax.local_device_count()
-    cap = available if n_devices is None else min(available, n_devices)
+    cap = device_cap(n) if n_devices is None else min(jax.local_device_count(), n_devices)
     for d in range(cap, 0, -1):
         if n[0] % d == 0 and n[1] % d == 0:
             return d

@@ -55,6 +55,9 @@ String values in the YAML support {variable} interpolation:
   output:  "output/simulation"
   jobname: "{mechanics.input.stem}"
 
+Domain decomposition: top-level ``devices: {decompose: auto | off | N}``
+(default auto: all GPUs, else the virtual CPU devices; see utils.devices).
+
 Usage
 -----
     python scripts/simulation/solve_mechanics.py configs/simulation/mechanics_example.yaml
@@ -96,6 +99,7 @@ import jax.numpy as jnp
 from materialmodels.factory import build_material
 from problems.mechanics import solve_mechanics
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases
+from utils.devices import configure_devices
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
 from utils.io.stats import StatsTable
@@ -173,6 +177,7 @@ def main():
     ).read()
     phase = jnp.array(phase_np)
     print(f"Grid   : {n}   phi = {float(np.mean(phase_np > 0)):.3f}")
+    print(f"Devices: {configure_devices(cfg, n)}")
 
     # ── materials (list, indexed by 0-based phase id) ───────────────────────
     # orientations: passed through so a phase config'd with `fiber_dir:

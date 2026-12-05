@@ -113,10 +113,13 @@ def test_n_devices_1_matches_direct_computation():
     np.testing.assert_allclose(np.asarray(gamma0(sigma0)), np.asarray(expected), atol=1e-10, rtol=1e-10)
 
 
-def test_distributed_gamma0_matches_single_device():
+def test_distributed_gamma0_matches_single_device(monkeypatch):
     """Real (or simulated, via DEVICES) multi-device path -- same
     class, auto-detecting jax.local_device_count(), checked against the
     same class with n_devices=1 forced as the oracle."""
+    # policy "all N devices": auto would keep this tiny grid on one device
+    # (utils.devices.MIN_VOXELS_PER_DEVICE)
+    monkeypatch.setattr("utils.devices._decompose", N_DEVICES)
     if jax.local_device_count() < N_DEVICES:
         pytest.skip(
             f"need {N_DEVICES} local devices (got {jax.local_device_count()}) -- "

@@ -85,6 +85,9 @@ the cycle and so isn't a valid (monotonic) XDMF time axis; a viewer such as
 ParaView silently mishandles duplicate/non-monotonic time values (verified
 the hard way while building the reference notebook).
 
+Domain decomposition: top-level ``devices: {decompose: auto | off | N}``
+(default auto: all GPUs, else the virtual CPU devices; see utils.devices).
+
 Usage
 -----
     python scripts/simulation/solve_inelastic.py configs/simulation/inelastic_j2_example.yaml
@@ -136,6 +139,7 @@ from post.fields import field_to_grid, to_voigt
 from problems.incremental import IncrementResult, solve_path
 from problems.mechanics import InelasticIncrement, build_newton_kernels, solve_displacement_based_nonlinear
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voigt_label
+from utils.devices import configure_devices
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
 from utils.io.stats import StatsTable
@@ -373,6 +377,7 @@ def main():
     phase = jnp.array(phase_np)
     xi_flat = build_freq_grid(n, L)
     print(f"Grid   : {n}   phi = {float(np.mean(phase_np > 0)):.3f}")
+    print(f"Devices: {configure_devices(cfg, n)}")
 
     # ── materials (list, indexed by 0-based phase id; any mix of plain
     #    elastic, J2Plasticity and DruckerPrager models) ─────────────────────

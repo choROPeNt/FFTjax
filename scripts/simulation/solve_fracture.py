@@ -58,6 +58,9 @@ String values in the YAML support {variable} interpolation:
   jobname: "{fracture.input.stem}"
   stats:   "{jobname}_stats.csv"   # optional, see Output below
 
+Domain decomposition: top-level ``devices: {decompose: auto | off | N}``
+(default auto: all GPUs, else the virtual CPU devices; see utils.devices).
+
 Usage
 -----
     python scripts/simulation/solve_fracture.py configs/simulation/fracture_example.yaml
@@ -97,6 +100,7 @@ from materialmodels.base import PhaseFieldMaterial
 from materialmodels.factory import build_material
 from problems.fracture import solve_fracture_incremental
 from problems.utils.loadcases import BASE_COMPONENTS, driven_component, free_surface_control, voigt_label
+from utils.devices import configure_devices
 from utils.config import load_config
 from utils.io.reader import SimulationReader, read_fracture_checkpoint, read_increment
 from utils.io.stats import StatsTable
@@ -136,6 +140,7 @@ def main():
     H_init = jnp.array(H_init_np)
     print(f"Grid   : {n}   phi = {float(np.mean(phase_np > 0)):.3f}   "
           f"d_init max = {float(d_init_np.max()):.4f}")
+    print(f"Devices: {configure_devices(cfg, n)}")
 
     # ── materials (list, indexed by 0-based phase id; see module docstring) ──
     # cast: build_material() returns the thin ConstitutiveModel ABC (no

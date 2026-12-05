@@ -33,6 +33,9 @@ Config (``thermal:`` shown; ``diffusion:`` takes diffusion_* materials)
     jobname:  rve_heat
     log_level: increment            # see utils.monitor
 
+Domain decomposition: top-level ``devices: {decompose: auto | off | N}``
+(default auto: all GPUs, else the virtual CPU devices; see utils.devices).
+
 Usage
 -----
     python scripts/simulation/solve_transport.py configs/simulation/thermal_example.yaml
@@ -64,6 +67,7 @@ import jax.numpy as jnp
 from materialmodels.base import ConductivityModel, DiffusivityModel
 from materialmodels.factory import build_material
 from problems import diffusion, thermal
+from utils.devices import configure_devices
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
 from utils.io.stats import StatsTable
@@ -130,6 +134,7 @@ def main() -> int:
     ).read()
     phase = jnp.array(phase_np)
     print(f"Grid   : {n}   L = {tuple(f'{v:.4g}' for v in L)}   phi = {float(np.mean(phase_np > 0)):.3f}")
+    print(f"Devices: {configure_devices(cfg, n)}")
 
     materials = [build_material(m, orientations=jnp.array(orientations_np)) for m in pcfg["materials"]]
     for i, m in enumerate(materials):

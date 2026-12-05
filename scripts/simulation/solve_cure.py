@@ -15,8 +15,6 @@ Config
       max_dT: 2.0                   # cap on the temperature change per step [K]
       alpha_start: 0.0
       boundary: traction_free       # or constrained (macroscopic strain held at 0)
-      n_devices: auto               # domain decomposition cap (auto = all; on CPU set
-                                    # FFTJAX_CPU_DEVICES, e.g. in .env)
       heat: true                    # RVE temperature field with cure heat (mean = cycle);
                                     # false: uniform temperature
       toler_lin: 1.0e-8
@@ -29,6 +27,8 @@ Config
         depths: [0.5, 0.0]          # RVE positions, fraction of thickness (0.5 = mid-plane)
         final_hold: 60.0            # min at the end temperature, so the inside cools down too
         write_every: 60.0           # s between written part increments
+    devices:
+        decompose: auto             # domain decomposition: auto | off | N (utils.devices)
     output:   output/simulation
     jobname:  cure_rtm6
     log_level: increment
@@ -61,14 +61,13 @@ import numpy as np
 sys.path.insert(0, "src")
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
-import jax
 import jax.numpy as jnp
 
 from materialmodels.cure.card import build_cure_materials, build_cure_thermal, load_card
 from problems.cure import TRACTION_FREE, RVEHeat, cure_cycle, solve_cure
 from problems.cure_part import resample_history, solve_through_thickness, transverse_conductivity_table
-from operators.fft_distributed import choose_device_count
 from utils.config import field_write_mode, load_config
+from utils.devices import configure_devices
 from utils.io.reader import SimulationReader
 from utils.io.stats import StatsTable
 from utils.io.xdmf_writer import IncrementalWriter
@@ -122,18 +121,13 @@ def main() -> int:
     write_fields = field_write_mode(ccfg.get("write_fields", True)) != "none"
     alpha_start = float(ccfg.get("alpha_start", 0.0))
 
-    n_devices = ccfg.get("n_devices")
-    n_devices = None if n_devices in (None, "auto") else int(n_devices)
-    used = choose_device_count(n, n_devices)
-    print(f"Devices: {used} of {jax.local_device_count()} {jax.default_backend()} device(s)"
-          + ("" if used == jax.local_device_count() or n_devices is not None else
-             f"  (grid {n[0]}x{n[1]} not divisible by more; set geometry.grid_multiple)"))
+    print(f"Devices: {configure_devices(cfg, n)}")
 
     heat = None
     if ccfg.get("heat", True):
         resin_th, fiber_th = build_cure_thermal(values, matrix.tg)
         heat = RVEHeat(n, tuple(v * 1e-3 for v in L), phase, resin_th, fiber_th,
-                       fiber.elastic.fiber_dir, n_devices=n_devices)
+                       fiber.elastic.fiber_dir)
         print("Heat   : RVE temperature field with cure heat; the cycle prescribes its mean")
 
     def run_rve(job, times, temps) -> bool:
@@ -149,7 +143,7 @@ def main() -> int:
                 n, L, phase, matrix, fiber, times, temps, T_start=T_start,
                 alpha_start=alpha_start, heat=heat, control=control,
                 toler_lin=float(ccfg.get("toler_lin", 1e-8)),
-                maxiter_lin=int(ccfg.get("maxiter_lin", 2000)), n_devices=n_devices,
+                maxiter_lin=int(ccfg.get("maxiter_lin", 2000)),
                 observers=observers,
             )
         final = results[-1]

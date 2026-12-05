@@ -9,9 +9,9 @@ The RVE grows at fixed resolution (``--vox-per-r`` voxels per fiber radius),
 so a larger size means more fibers and more voxels. Nx, Ny are rounded up to a
 multiple of the largest device count, so every count splits the grid evenly.
 
-On CPU the devices are virtual (FFTJAX_CPU_DEVICES, set here from
-``--cpu-devices`` before JAX loads); they share the host's cores, so expect
-modest gains there. On GPU the visible GPUs are used.
+On CPU the devices are virtual (FFTJAX_CPU_DEVICES, default auto, or
+``--cpu-devices``); they share the host's cores, so gains stay near 2-2.5x.
+On GPU the visible GPUs are used.
 
 Usage
 -----
@@ -31,15 +31,16 @@ parser.add_argument("--sizes", type=float, nargs="+", default=[10, 20, 40],
                     help="RVE side lengths in fiber radii")
 parser.add_argument("--vox-per-r", type=float, default=8.0, help="voxels per fiber radius")
 parser.add_argument("--phi", type=float, default=0.55, help="fiber volume fraction")
-parser.add_argument("--cpu-devices", type=int, default=8,
-                    help="virtual CPU devices (ignored if FFTJAX_CPU_DEVICES is set or on GPU)")
+parser.add_argument("--cpu-devices", type=int, default=None,
+                    help="virtual CPU devices (default: FFTJAX_CPU_DEVICES, else auto; ignored on GPU)")
 parser.add_argument("--repeats", type=int, default=3)
 parser.add_argument("--toler", type=float, default=1e-6)
 parser.add_argument("--maxiter", type=int, default=2000)
 parser.add_argument("--seed", type=int, default=0)
 args = parser.parse_args()
 
-os.environ.setdefault("FFTJAX_CPU_DEVICES", str(args.cpu_devices))
+if args.cpu_devices is not None:
+    os.environ["FFTJAX_CPU_DEVICES"] = str(args.cpu_devices)
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 

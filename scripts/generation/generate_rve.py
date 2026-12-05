@@ -10,6 +10,10 @@ String values in the YAML support {variable} interpolation:
   output:  "output/preprocessed"
   jobname: "rve_random_phi-{geometry.phi}_seed-{geometry.seed}"
 
+``geometry.grid_multiple``: round Nx, Ny up to a multiple of this so the grid
+splits evenly in the domain decomposition; ``auto`` = this machine's device
+count under the ``devices:`` policy (utils.devices). Default 1.
+
 Usage
 -----
     python scripts/generation/generate_rve.py configs/generation/rve_random.yaml
@@ -32,6 +36,16 @@ sys.path.insert(0, "src")
 from generation.rve import make_random_composite_rve
 from utils.io.xdmf_writer import IncrementalWriter
 from utils.config   import load_config
+
+
+def _grid_multiple(cfg: dict) -> int:
+    value = cfg["geometry"].get("grid_multiple", 1)
+    if str(value).strip().lower() != "auto":
+        return int(value)
+    import utils.precision  # noqa: F401 -- configures JAX before it loads
+    from utils.devices import configure_devices, grid_multiple
+    print(f"Devices : {configure_devices(cfg)}")
+    return grid_multiple()
 
 
 def main():
@@ -57,7 +71,7 @@ def main():
         K       = int(gcfg.get("K", 15)),
         seed    = gcfg.get("seed"),
         interphase_thickness = float(interphase_thickness) if interphase_thickness is not None else None,
-        grid_multiple = int(gcfg.get("grid_multiple", 1)),
+        grid_multiple = _grid_multiple(cfg),
     )
     Nv = int(np.prod(n))
 
