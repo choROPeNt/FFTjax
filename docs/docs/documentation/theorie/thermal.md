@@ -5,8 +5,8 @@ periodic voxel grid — the scalar analogue of the [displacement-based elastic
 solve](mechanical#three-formulations-one-problem), mirrored line-for-line rather than re-derived:
 the unknown rank drops from a displacement vector to a scalar temperature, so a symmetrized strain
 becomes a plain gradient, and the `(3,3)` strain-BC `control`/rank-4 stiffness become a `(3,)`
-gradient-BC `control`/rank-2 conductivity. `problems/thermal.py` is the thin wiring layer, mirroring
-`problems/elastic.py`.
+gradient-BC `control`/rank-2 conductivity. `problems/transport.py` is the thin wiring layer, mirroring
+`problems/elastic.py`; it serves heat conduction and diffusion alike, picked by the material type.
 
 ## Governing equation
 
@@ -24,7 +24,7 @@ solved for the periodic fluctuation $T'$ by CG, with the true (possibly heteroge
 conductivity field $\mathbb{K}(\mathbf{x})$ applied directly — there is no reference-medium
 Lippmann-Schwinger analogue for this equation in this project (or in the FFTMAD reference
 implementation's own diffusion module): a heterogeneous $\nabla\!\cdot\!(\mathbb{K}\nabla\,\cdot)$
-problem is treated as a direct CG solve either way, so `problems.mechanics`'s `formulation` switch
+problem is treated as a direct CG solve either way, so `problems.elastic`'s `formulation` switch
 has no counterpart here.
 
 ## Mixed gradient/flux boundary conditions
@@ -58,8 +58,8 @@ analogue of `ConstitutiveModel`:
 
 ## Solution fields
 
-`ThermalIncrement` carries `grad_T`, `flux = -K:grad_T`, and the periodic fluctuation `T_prime` —
-**not** the absolute temperature field, which also needs the macroscopic linear part
-$\overline{\nabla T}\cdot\mathbf{x}$; reconstructing it is a gauge-free choice (an additive
-constant is arbitrary) not yet built here, mirroring why `post.fields.compute_displacement` exists
-as a separate step on the elasticity side.
+`TransportIncrement` carries `grad`, `flux = -K:grad`, and the periodic fluctuation `u_prime`.
+Its writer `fields()` adds the absolute field $u = \overline{\nabla u}\cdot\mathbf{x} + u'$
+(up to the arbitrary constant of a steady solve), named `temperature` or `concentration` after the
+material type, which also names the macroscopic keys (`grad_T_bar`/`T_mean` or
+`grad_c_bar`/`c_mean`).

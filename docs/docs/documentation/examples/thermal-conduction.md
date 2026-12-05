@@ -2,7 +2,7 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/thermal/thermal_conduction.ipynb)
 
-A walkthrough of FFTjax's thermal conduction solver (`problems.thermal.solve_thermal`) — the
+A walkthrough of FFTjax's thermal conduction solver (`problems.transport.solve_transport`, conduction materials) — the
 scalar (heat conduction) analogue of the [Linear-Elastic Solve](./lin-elastic-strain.md), mirrored
 structurally throughout: build $K(\mathbf{x})$ instead of $\mathbb{C}(\mathbf{x})$, prescribe a
 macroscopic temperature gradient instead of a macroscopic strain, solve for a periodic fluctuation
@@ -35,7 +35,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
-from problems.thermal import solve_thermal
+from problems.transport import solve_transport
 
 n = (64, 8, 8)
 L = (1.0, 1.0, 1.0)   # any consistent length unit
@@ -56,14 +56,14 @@ k_eff_parallel = vf * k_matrix + vf * k_fiber
 
 # gradient along x -- normal to the layers, a series circuit
 grad_T_bar_x = jnp.array([1.0, 0.0, 0.0])
-results = solve_thermal(n, L, phase, materials, grad_T_bar_x, toler_lin=1e-10, maxiter=2000)
+results = solve_transport(n, L, phase, materials, grad_T_bar_x, toler_lin=1e-10, maxiter=2000)
 sol = results[0].solution
 flux_bar = jnp.mean(sol.flux, axis=-1)
 k_eff_x = -float(flux_bar[0]) / float(grad_T_bar_x[0])
 
 # gradient along y -- in-plane, a parallel circuit
 grad_T_bar_y = jnp.array([0.0, 1.0, 0.0])
-results = solve_thermal(n, L, phase, materials, grad_T_bar_y, toler_lin=1e-10, maxiter=2000)
+results = solve_transport(n, L, phase, materials, grad_T_bar_y, toler_lin=1e-10, maxiter=2000)
 sol = results[0].solution
 flux_bar = jnp.mean(sol.flux, axis=-1)
 k_eff_y = -float(flux_bar[1]) / float(grad_T_bar_y[1])
@@ -89,7 +89,7 @@ macroscopic gradient on those directions comes back in `grad_T_bar_out`.
 control = (0, 1, 1)                        # y, z flux-controlled; x gradient-controlled
 flux_goal = jnp.array([0.0, -0.7, 0.3])    # target flux on y, z
 
-results = solve_thermal(n, L, phase, materials, grad_T_bar_x,
+results = solve_transport(n, L, phase, materials, grad_T_bar_x,
                          control=control, flux_goal=flux_goal, toler_lin=1e-10, maxiter=3000)
 sol = results[0].solution
 flux_bar = jnp.mean(sol.flux, axis=-1)
@@ -124,10 +124,10 @@ phase = jnp.array(phase_np.reshape(-1))
 materials = [ThermalConductivityIsotropic(k_matrix, "matrix"), ThermalConductivityIsotropic(k_fiber, "fibre")]
 
 grad_T_bar = jnp.array([1.0, 0.0, 0.0])
-results = solve_thermal(n, L, phase, materials, grad_T_bar, toler_lin=1e-8)
+results = solve_transport(n, L, phase, materials, grad_T_bar, toler_lin=1e-8)
 sol = results[0].solution
 
-grad_bar = jnp.mean(sol.grad_T, axis=-1)
+grad_bar = jnp.mean(sol.grad, axis=-1)
 flux_bar = jnp.mean(sol.flux, axis=-1)
 resp = macroscopic_transport_response(grad_bar, flux_bar)
 
@@ -184,13 +184,13 @@ materials_aniso = [
 ]
 
 # transverse: gradient in-plane, same direction as the composite section above
-results_T = solve_thermal(n, L, phase, materials_aniso, grad_T_bar, toler_lin=1e-10, maxiter=3000)
+results_T = solve_transport(n, L, phase, materials_aniso, grad_T_bar, toler_lin=1e-10, maxiter=3000)
 flux_T = jnp.mean(results_T[0].solution.flux, axis=-1)
 k_eff_T = -float(flux_T[0]) / float(grad_T_bar[0])
 
 # along-fibre: gradient along z
 grad_T_bar_z = jnp.array([0.0, 0.0, 1.0])
-results_L = solve_thermal(n, L, phase, materials_aniso, grad_T_bar_z, toler_lin=1e-10, maxiter=3000)
+results_L = solve_transport(n, L, phase, materials_aniso, grad_T_bar_z, toler_lin=1e-10, maxiter=3000)
 sol_L = results_L[0].solution
 flux_L = jnp.mean(sol_L.flux, axis=-1)
 k_eff_L = -float(flux_L[2]) / float(grad_T_bar_z[2])
@@ -230,6 +230,6 @@ build-time execution here, since Docusaurus can't run Python.
 - Give the anisotropic fiber a per-voxel orientation field instead of one global `fiber_dir` —
   `ThermalConductivityTransverseIsotropic.conductivity_field_oriented` (and `assemble_K_field`'s
   automatic detection of it) already support that; this page's RVE happens to be single-orientation.
-- Passing an `IncrementalWriter` in `solve_thermal(..., observers=[w])` writes the
+- Passing an `IncrementalWriter` in `solve_transport(..., observers=[w])` writes the
   `gradient`/`flux`/`temperature_fluctuation` fields to XDMF/HDF5, the same writer every other solve in this project
   uses — open the result in ParaView exactly like an elastic or fracture run.

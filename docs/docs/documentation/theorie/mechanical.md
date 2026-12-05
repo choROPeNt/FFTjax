@@ -4,7 +4,8 @@ FFTjax provides three interchangeable elastic formulations (`solvers/elliptic/ve
 scheme for mixed strain/stress macroscopic boundary conditions, and a Newton-CG extension to
 nonlinear (plastic) local constitutive laws. `problems/elastic.py` is the thin wiring layer that
 picks a formulation, assembles the per-voxel stiffness, and calls the corresponding solver;
-`problems/mechanics.py` holds the Newton-CG driver for nonlinear local laws.
+`problems/inelastic.py` drives a stateful material along a load path (`solve_inelastic`), one
+Newton-CG solve of `solvers/elliptic/vector/displacement_based_nonlinear.py` per load point.
 
 ## Three formulations, one problem
 
@@ -105,7 +106,7 @@ fracture problems (see [Damage & Fracture Solvers](damage)); elasticity-only sol
 
 ## Nonlinear extension: J2 and Drucker-Prager plasticity
 
-`problems.mechanics.solve_displacement_based_nonlinear` generalizes the displacement-based solve
+`solvers.elliptic.vector.displacement_based_nonlinear.solve_displacement_based_nonlinear` generalizes the displacement-based solve
 from a one-shot linear CG solve into a genuine outer Newton loop for any nonlinear local
 constitutive law exposing a `stress_and_tangent_field(eps, ...)` method — currently
 `materialmodels.inelastic.plasticity_j2.J2Plasticity` and

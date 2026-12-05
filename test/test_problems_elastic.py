@@ -193,4 +193,4 @@ print(f"[6] fourier_galerkin mixed BC: eps_bar =\n{jnp.asarray(sol_fg_mixed.eps_
       f"    displacement mixed BC: eps_bar =\n{jnp.asarray(sol_disp_mixed.eps_bar)}\n"
       f"    rel. diff = {eps_bar_diff / eps_bar_scale:.2%}")
 
-print("test_problems_mechanics: all checks passed")
+print("test_problems_elastic: all checks passed")

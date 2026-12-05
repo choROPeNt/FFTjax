@@ -27,7 +27,7 @@ from operators.green import build_freq_grid, build_reference_green_operator
 from post.fields import field_to_grid, homogenize, macroscopic_response, mechanical_fields, to_voigt
 from problems.incremental import IncrementResult, Observer, solve_stepping
 from problems.elastic import elastic_solver_from_op
-from problems.mechanics import build_newton_kernels, solve_displacement_based_nonlinear
+from solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
 from solvers.fixed_point.anderson import build_accelerator
 from solvers.elliptic.scalar import solve_damage_helmholtz_bounded, solve_damage_helmholtz_cg
 from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL
@@ -164,7 +164,7 @@ class PhaseFieldFractureSetup(NamedTuple):
     nl_driving_force: Callable | None  # newton: jitted (eps, state) -> (drive, psi_pos)
     state0:           tuple | None     # newton: virgin plastic state
     C0:               jnp.ndarray | None  # newton: fixed elastic reference of the CG preconditioner
-    newton_kernels:   object | None    # newton: problems.mechanics.NewtonKernels
+    newton_kernels:   object | None    # newton: solvers.elliptic.vector.displacement_based_nonlinear.NewtonKernels
     pff_local_update: Callable | None  # linear: (eps, d) -> (sigma, C_tan)
     lam_vox:          jnp.ndarray
     mu_vox:           jnp.ndarray

@@ -20,13 +20,6 @@ Config
       toler_lin: 1.0e-8
       maxiter_lin: 2000
       write_fields: true
-      part:                         # optional: through-thickness heat + cure of the laminate
-        thickness: 10.0             # mm, closed mould, both faces at the cycle temperature
-        n_z: 41                     # nodes through the thickness
-        dt: 2.0                     # s
-        depths: [0.5, 0.0]          # RVE positions, fraction of thickness (0.5 = mid-plane)
-        final_hold: 60.0            # min at the end temperature, so the inside cools down too
-        write_every: 60.0           # s between written part increments
     devices:
         decompose: auto             # domain decomposition: auto | off | N (utils.devices)
     output:   output/simulation
@@ -44,10 +37,6 @@ Output
         glass_transition_temperature, temperature (+ phase); time = t [s]
     <output>/<jobname>_stats.npy   -- per step: T, alpha, Tg, E_matrix,
         eps_bar (free thermochemical strain), matrix stress measures
-    with ``part``: <jobname>_part.h5 / .xdmf (through-thickness temperature,
-        degree_of_cure, Tg, temperature_excess over the mould) and
-        _part_history.npz, then the RVE outputs per depth as
-        <jobname>_depth-<d>.h5 / .xdmf / _stats.npy
 """
 
 import argparse
@@ -65,7 +54,6 @@ import jax.numpy as jnp
 
 from materialmodels.cure.card import build_cure_materials, build_cure_thermal, load_card
 from problems.cure import TRACTION_FREE, RVEHeat, cure_cycle, solve_cure
-from problems.cure_part import resample_history, solve_through_thickness, transverse_conductivity_table
 from utils.config import field_write_mode, load_config
 from utils.devices import configure_devices
 from utils.io.reader import SimulationReader
@@ -173,64 +161,7 @@ def main() -> int:
             print(f"!! not converged at step {final.step} (t={final.t:.4g} s)", file=sys.stderr)
         return ok
 
-    pcfg = ccfg.get("part")
-    if pcfg is None:
-        return 0 if run_rve(jobname, times, temps) else 1
-
-    # ── part scale: through-thickness heat + cure, then the RVE at each depth ─
-    resin, fiber_th = build_cure_thermal(values, matrix.tg)
-    Vf = float(phase_np.mean())
-    k_lo, k_hi = (float(resin.conductivity(a, T)) for a, T in ((0.0, resin.K_T_range[1]),
-                                                                (1.0, resin.K_T_range[0])))
-    k_table = transverse_conductivity_table(
-        n, L, phase, fiber_th["k_L"], fiber_th["k_T"], np.linspace(k_lo, k_hi, 5), fiber_dir=fiber_dir)
-    print(f"\nPart   : {resin}")
-    print("  k_eff across fibers (RVE): "
-          + ", ".join(f"{km:.3f} -> {ke:.3f}" for km, ke in zip(*k_table)) + " W/(m K)")
-    thickness = float(pcfg["thickness"]) * 1e-3
-    n_z = int(pcfg.get("n_z", 41))
-    # The cycle ends when the MOULD reaches its end temperature; hold there so
-    # the inside of a thick part cools down too.
-    final_hold = float(pcfg.get("final_hold", 60.0))
-    t_mould, T_mould = cure_cycle(T_start, list(cycle["segments"]) + [{"hold": final_hold}],
-                                  dt=dt_rve, max_dT=max_dT)
-    hist = solve_through_thickness(
-        matrix.kinetics, resin, fiber_th, Vf, k_table, thickness, t_mould, T_mould, T_start,
-        alpha_start=alpha_start, n_z=n_z, dt=float(pcfg.get("dt", 2.0)))
-    over = hist.T - hist.T_mould[:, None]
-    cooling = np.cumsum(np.gradient(hist.T_mould) < 0.0) > 0     # from the first cool-down on
-    print(f"  {thickness * 1e3:g} mm, {n_z} nodes, {len(hist.t)} steps")
-    for label, mask in (("exotherm (before cool-down)", ~cooling), ("cool-down lag", cooling)):
-        o = np.where(mask[:, None], over, -np.inf)
-        i_max = np.unravel_index(np.argmax(o), o.shape)
-        print(f"  {label}: max T - T_mould = {over[i_max]:.1f} K at t = {hist.t[i_max[0]] / 3600:.2f} h, "
-              f"z = {hist.z[i_max[1]] * 1e3:.2f} mm")
-
-    residual_excess = np.abs(over[-1]).max()
-    if residual_excess > 1.0:
-        print(f"!! part still {residual_excess:.1f} K off the mould temperature at the end; "
-              "raise part.final_hold", file=sys.stderr)
-
-    every = max(1, int(round(float(pcfg.get("write_every", 60.0)) / (hist.t[1] - hist.t[0]))))
-    keep = np.unique(np.r_[np.arange(0, len(hist.t), every), len(hist.t) - 1])
-    dz_mm = hist.z[1] * 1e3
-    part_stem = f"{output}/{jobname}_part"
-    with IncrementalWriter(part_stem, grid_shape=(1, 1, n_z), grid_length=(dz_mm, dz_mm, n_z * dz_mm)) as w:
-        for k, i in enumerate(keep):
-            T_i, a_i = hist.T[i].reshape(1, 1, n_z), hist.alpha[i].reshape(1, 1, n_z)
-            w.write_increment(k, {"temperature": T_i, "degree_of_cure": a_i,
-                                  "glass_transition_temperature": np.asarray(matrix.tg(a_i)),
-                                  "temperature_excess": T_i - hist.T_mould[i]}, time=float(hist.t[i]))
-    np.savez(f"{part_stem}_history.npz", t=hist.t, z=hist.z, T=hist.T, alpha=hist.alpha, T_mould=hist.T_mould)
-    print(f"Written → {part_stem}.h5 / .xdmf, {part_stem}_history.npz")
-
-    ok = True
-    for depth in pcfg.get("depths", [0.5]):
-        T_d, a_d = hist.at(float(depth))
-        idx = resample_history(hist.t, T_d, a_d, dt_max=dt_rve * 60.0,
-                               max_dT=float(max_dT) if max_dT else 2.0)
-        ok &= run_rve(f"{jobname}_depth-{float(depth):.2f}", hist.t[idx], T_d[idx])
-    return 0 if ok else 1
+    return 0 if run_rve(jobname, times, temps) else 1
 
 
 if __name__ == "__main__":

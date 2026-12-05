@@ -8,7 +8,7 @@ EllipticSolution (solvers/types.py) and the problem increments wrapping it.
    potential=None adds no leaf; bool() of a SolveStatus raises.
 3. A minimal concrete solver satisfies the contract for both ranks:
    (3, 3, Nv) elasticity and (3, Nv) conduction fields.
-4. ElasticIncrement/ThermalIncrement expose the solution under physics
+4. ElasticIncrement/TransportIncrement expose the solution under physics
    names and stay pytrees.
 
 Usage
@@ -28,7 +28,7 @@ import jax.numpy as jnp
 import pytest
 
 from problems.elastic import ElasticIncrement
-from problems.thermal import ThermalIncrement
+from problems.transport import TransportIncrement
 from solvers.elliptic.base import EllipticSolver
 from solvers.types import EllipticSolution, SolveStatus
 
@@ -100,8 +100,9 @@ assert bool(inc.converged)
 assert len(jax.tree_util.tree_leaves(inc)) == 7
 assert inc.statuses()["cg"] is mech.status
 
-tinc = ThermalIncrement(therm._replace(potential=jnp.zeros(Nv)))
-assert tinc.grad_T is therm.grad and tinc.flux is therm.flux and tinc.T_prime.shape == (Nv,)
+tinc = TransportIncrement(therm._replace(potential=jnp.zeros(Nv)))
+assert tinc.grad is therm.grad and tinc.flux is therm.flux and tinc.u_prime.shape == (Nv,)
 assert set(tinc.macroscopic()) >= {"grad_T_bar", "flux_bar"}
+assert len(jax.tree_util.tree_leaves(tinc)) == len(jax.tree_util.tree_leaves(tinc.solution))
 
 print("test_elliptic_base: all checks passed")

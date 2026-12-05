@@ -10,7 +10,7 @@ square-packed geometry as lin_elastic_mixed_bc.py.
 Because the matrix's tangent stiffness depends on the unknown strain and its
 own history, this can't go through the plain linear solvers the way the
 elastic examples do. Instead it uses the Newton-outer/CG-inner driver
-problems.mechanics.solve_displacement_based_nonlinear: at each Newton
+solvers.elliptic.vector.displacement_based_nonlinear.solve_displacement_based_nonlinear: at each Newton
 iteration it evaluates the actual (nonlinear) stress and tangent at the
 current strain guess via a per-voxel local_update callable, and uses CG only
 for the linearized correction.
@@ -44,7 +44,7 @@ from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.inelastic.plasticity_j2 import J2Plasticity
 from operators.green import build_freq_grid
-from problems.mechanics import solve_displacement_based_nonlinear
+from solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
 
 print("JAX backend:", jax.default_backend())
 print("Devices:", jax.devices())
@@ -68,7 +68,7 @@ print("fiber volume fraction (actual):", phi_act)
 # J2Plasticity.stress_and_tangent_field. Combined by phase via jnp.where.
 fiber = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="glass fiber")
 matrix = J2Plasticity(E=3.76e3, nu=0.39, sigma_y0=50.0, H=1.0e3, name="epoxy matrix (plastic)")
-C_fiber = fiber.stiffness_tensor()
+C_fiber = fiber.elastic_stiffness_tensor()
 
 print(fiber)
 print(matrix)

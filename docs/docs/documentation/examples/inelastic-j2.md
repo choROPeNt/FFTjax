@@ -20,7 +20,7 @@ is obtained by **automatic differentiation** of the closed-form radial-return st
 (`jax.jacfwd`), not a hand-derived consistent elastoplastic tangent. Because that tangent
 depends on the unknown strain, this can't go through the plain linear solvers the way the
 elastic examples do — it uses a Newton-outer/CG-inner driver instead,
-`problems.mechanics.solve_displacement_based_nonlinear`: at each Newton iteration it
+`solvers.elliptic.vector.displacement_based_nonlinear.solve_displacement_based_nonlinear`: at each Newton iteration it
 evaluates the actual (nonlinear) stress and tangent at the current strain guess via a
 per-voxel `local_update` callable, and uses CG only for the linearized correction.
 
@@ -37,7 +37,7 @@ from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.inelastic.plasticity_j2 import J2Plasticity
 from operators.green import build_freq_grid
-from problems.mechanics import solve_displacement_based_nonlinear
+from solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
 
 # Composite RVE: square-packed 2-fiber geometry, same as the Linear-Elastic examples.
 phase_np, n, L, phi_act = make_square_composite_rve(
@@ -146,7 +146,7 @@ linked via the Colab badge above.
 
 ## Next steps
 
-- See `test/test_problems_mechanics_nonlinear.py` for the validation of
+- See `test/test_solvers_displacement_nonlinear.py` for the validation of
   `solve_displacement_based_nonlinear` itself, including reproducing
   `solve_displacement_based`'s own answer to ~1e-13 when given a plain linear `local_update`.
 - A nonlinear hardening law (e.g. Voce) would need a local scalar Newton solve for the plastic

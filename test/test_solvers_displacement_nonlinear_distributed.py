@@ -1,5 +1,5 @@
 """
-Correctness check for ``problems.mechanics.solve_displacement_based_nonlinear``'s
+Correctness check for ``solvers.elliptic.vector.displacement_based_nonlinear.solve_displacement_based_nonlinear``'s
 automatic domain decomposition -- the Newton-outer/CG-inner plasticity
 driver, not just a linear CG solve (see ``test_problems_elastic_distributed.py``
 for the linear formulations). Same ``operators.fft_distributed.distributed_fft_flat``
@@ -17,8 +17,8 @@ Same isolation caveat as the other ``dev_pmap`` tests: run standalone, not
 inside the full ``pytest test/`` sweep. Fake device count via ``DEVICES``
 (default 4):
 
-    DEVICES=2 python -m pytest test/test_problems_mechanics_nonlinear_distributed.py -v
-    DEVICES=8 python -m pytest test/test_problems_mechanics_nonlinear_distributed.py -v
+    DEVICES=2 python -m pytest test/test_solvers_displacement_nonlinear_distributed.py -v
+    DEVICES=8 python -m pytest test/test_solvers_displacement_nonlinear_distributed.py -v
 """
 
 import os
@@ -40,7 +40,7 @@ import jax.numpy as jnp
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.inelastic.plasticity_j2 import J2Plasticity
 from operators.green import build_freq_grid
-from problems.mechanics import solve_displacement_based_nonlinear
+from solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)

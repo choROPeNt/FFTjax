@@ -27,7 +27,7 @@ from materialmodels.tensors import transverse_isotropic_tensor2
 from operators.green import build_freq_grid
 from post.fields import field_to_grid, macroscopic_response, mechanical_fields, to_voigt, von_mises
 from problems.incremental import IncrementResult, Observer, solve_path
-from problems.mechanics import build_newton_kernels, solve_displacement_based_nonlinear
+from solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
 from solvers.parabolic.scalar import solve_backward_euler_step
 from solvers.types import SolveStatus
 
@@ -207,7 +207,7 @@ def solve_cure(
     phase       : (Nv,) 0 = matrix, 1 = fiber
     matrix, fiber : materialmodels.cure models
     times, temps : step-end times [s] and macroscopic temperatures [degC]
-                  (``cure_cycle``, or a depth of problems.cure_part)
+                  (``cure_cycle``)
     T_start, alpha_start : uniform state at t = 0
     heat        : RVEHeat resolves the temperature field with cure heat
                   (temps = its mean); None keeps T uniform = temps
