@@ -8,6 +8,7 @@ Readers for FFTjax file formats; all return numpy arrays in XYZ C-order.
     read_vti   vtkImageData field file
     read_npz   numpy archive (e.g. preprocessing output)
     read_npy   bare phase array, given L or dx
+    read_segmentation  fiber instance labels of a segmented micrograph (SAM .h5)
 
     >>> n, L, fields = read_xdmf("output/simulation/myrun.h5")
     >>> n, L, phase, orient, yarn_index, vf = read_vtu("data/200.vtu")
@@ -522,6 +523,19 @@ def read_npy(
     n = tuple(int(v) for v in array.shape)
     L_out = _resolve_grid_length(n, L, dx)
     return n, L_out, array
+
+
+# ── Segmented micrograph ─────────────────────────────────────────────────────
+
+def read_segmentation(path: str | Path, key: str = "labels") -> np.ndarray:
+    """
+    Instance labels (rows, cols) of a segmented micrograph .h5 (SAM pipeline): 0 matrix,
+    k > 0 fiber k. Pixel units; the file stores no pixel size.
+    """
+    import h5py
+
+    with h5py.File(path, "r") as h:
+        return np.asarray(h[key])
 
 
 # ── Unified simulation input loader ──────────────────────────────────────────

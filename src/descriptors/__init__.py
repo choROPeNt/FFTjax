@@ -11,6 +11,11 @@ See docs: theorie/descriptors.
     radial_average              f(|r|) of any map over offsets
     lineal_path                 L(r): a segment of length r along an axis lies in phase i
     chord_lengths               lengths of the phase-i runs along an axis
+    pca                         PCA (thin SVD) of descriptor maps over an ensemble
+    integral_range_covariance   integral range A of phi from S2 (Matheron)
+    window_variance             variance of phi over windows of size V
+    fit_integral_range          A (and alpha) from D2(V) = phi (1 - phi) (A / V)^alpha
+    rve_volume, n_realizations  RVE size / number of SVEs for a relative error (Kanit 2003)
 """
 
 from descriptors.basic import interface_density, volume_fractions
@@ -19,9 +24,14 @@ from descriptors.correlation import (
     two_point_correlation,
 )
 from descriptors.lineal import chord_lengths, lineal_path
+from descriptors.reduction import PCA, feature_matrix, pca
+from descriptors.representative import (
+    fit_integral_range, integral_range_covariance, n_realizations, rve_volume, window_variance,
+)
 
 __all__ = [
     "volume_fractions", "interface_density", "two_point_correlation", "cluster_labels",
     "two_point_cluster_function", "three_point_correlation", "radial_average", "lineal_path",
-    "chord_lengths",
+    "chord_lengths", "PCA", "pca", "feature_matrix", "integral_range_covariance",
+    "window_variance", "fit_integral_range", "rve_volume", "n_realizations",
 ]
