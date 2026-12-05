@@ -17,7 +17,7 @@ Four checks
    free-surface Poisson's-ratio pair for a shear probe.
 4. Two-phase composite: cross-checked bit-for-bit against a standalone,
    hand-inlined copy of notebooks/mechanics/lin-elastic_mixed-BC.ipynb's own manual
-   control/stress_goal/solve_mechanics/eps_bar_out block, confirming the
+   control/stress_goal/solve_elastic/eps_bar_out block, confirming the
    extraction was faithfully factored out, not just written to resemble it.
 
 Usage
@@ -34,7 +34,7 @@ import numpy as np
 
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.mechanics import solve_mechanics
+from problems.elastic import solve_elastic
 from learning.extractors import effective_modulus
 
 # ── 1. homogeneous material, component=(0, 0): exact analytical answer ─────
@@ -86,7 +86,7 @@ E_new, nu_new, conv_new = effective_modulus(phase, materials, n, L, component=(0
 eps_bar_ref = jnp.array([[1.0e-3, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
 control_ref = ((0, 0, 0), (0, 1, 0), (0, 0, 1))
 stress_goal_ref = jnp.zeros((3, 3))
-results_ref = solve_mechanics(
+results_ref = solve_elastic(
     n, L, phase, materials, eps_bar_ref,
     formulation="displacement", control=control_ref, stress_goal=stress_goal_ref,
     toler_lin=1e-6, maxiter=200,

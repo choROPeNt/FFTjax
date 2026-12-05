@@ -81,7 +81,7 @@ Both bounds match to within CG tolerance.
 ## Mixed gradient/flux boundary conditions
 
 `control` marks which directions are flux-controlled (1) rather than gradient-controlled (0) — the
-scalar analogue of `solve_mechanics`'s mixed strain/stress `control`. Driving the gradient along
+scalar analogue of `solve_elastic`'s mixed strain/stress `control`. Driving the gradient along
 $x$ while prescribing a nonzero target flux on $y$ and $z$ is solved for jointly, and the solved
 macroscopic gradient on those directions comes back in `grad_T_bar_out`.
 

@@ -6,7 +6,7 @@ solve](mechanical#three-formulations-one-problem), mirrored line-for-line rather
 the unknown rank drops from a displacement vector to a scalar temperature, so a symmetrized strain
 becomes a plain gradient, and the `(3,3)` strain-BC `control`/rank-4 stiffness become a `(3,)`
 gradient-BC `control`/rank-2 conductivity. `problems/thermal.py` is the thin wiring layer, mirroring
-`problems/mechanics.py`.
+`problems/elastic.py`.
 
 ## Governing equation
 

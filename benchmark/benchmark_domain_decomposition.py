@@ -1,6 +1,6 @@
 """
 Domain-decomposition scaling of one elastic solve on a random fiber RVE
-(generation.rve.make_random_composite_rve): for each RVE size, solve_mechanics
+(generation.rve.make_random_composite_rve): for each RVE size, solve_elastic
 runs with n_devices = 1, 2, 4, ... and is checked against the 1-device result.
 Timed separately: setup (Green operator + C_field assembly, once per load
 case) and the CG solve (warm, mean over ``--repeats``); speedup is on the solve.
@@ -56,7 +56,7 @@ from generation.rve import make_random_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from operators.fft_distributed import choose_device_count
 from materialmodels.assembly import assemble_C_field
-from problems.mechanics import build_elastic_solver
+from problems.elastic import build_elastic_solver
 
 R_FIBER = 3.5e-3                     # carbon fiber radius [mm]
 MATERIALS = [LinearElasticIsotropic(E=3.0e3, nu=0.35, name="epoxy"),

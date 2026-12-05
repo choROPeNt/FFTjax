@@ -91,7 +91,7 @@ fracture:
 
   # Uniaxial STRESS: only the driven component (eps_11) is strain-controlled,
   # every other macroscopic stress -- shears included -- is held at stress_bar
-  # (zero), via the same free_surfaces derivation solve_mechanics/
+  # (zero), via the same free_surfaces derivation solve_elastic/
   # solve_inelastic use (problems.utils.loadcases.free_surface_control).
   # Mixed BC matters more here than in a purely brittle run: a pure-strain BC
   # aims the local stress path nearly along the hydrostatic axis, straight at

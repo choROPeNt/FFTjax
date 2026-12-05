@@ -1,7 +1,7 @@
 """
 Correctness check for ``problems.mechanics.solve_displacement_based_nonlinear``'s
 automatic domain decomposition -- the Newton-outer/CG-inner plasticity
-driver, not just a linear CG solve (see ``test_problems_mechanics_distributed.py``
+driver, not just a linear CG solve (see ``test_problems_elastic_distributed.py``
 for the linear formulations). Same ``operators.fft_distributed.distributed_fft_flat``
 primitive as ``solve_displacement_based``, wired into this driver's own
 ``fft_``/``ifft_`` closures -- ``local_update`` itself (the per-voxel J2

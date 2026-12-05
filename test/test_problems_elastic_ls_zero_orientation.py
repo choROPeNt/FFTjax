@@ -36,7 +36,7 @@ this file is the full solve-level regression).
 
 Usage
 -----
-    python test/test_problems_mechanics_ls_zero_orientation.py
+    python test/test_problems_elastic_ls_zero_orientation.py
 """
 
 import sys
@@ -49,7 +49,7 @@ import numpy as np
 from generation.rve import make_random_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
-from problems.mechanics import solve_mechanics
+from problems.elastic import solve_elastic
 
 phase_np, n, L, phi_act, centres = make_random_composite_rve(
     phi=0.35, r_fiber=0.0035, dx=0.0006, size_in_r=10, nz=1, K=15, seed=67,
@@ -74,7 +74,7 @@ E_eff = {}
 for label, formulation, scheme in [("ls_rotated", "lippmann_schwinger", "rotated"),
                                     ("ls_standard", "lippmann_schwinger", "standard"),
                                     ("displacement", "displacement", "rotated")]:
-    results = solve_mechanics(n, L, phase, materials, eps_bar, formulation=formulation,
+    results = solve_elastic(n, L, phase, materials, eps_bar, formulation=formulation,
                                scheme=scheme, toler_lin=1e-4, maxiter=1000)
     sol = results[0].solution
     assert bool(sol.converged), f"{label}: expected convergence, got converged=False"
@@ -85,7 +85,7 @@ for label, formulation, scheme in [("ls_rotated", "lippmann_schwinger", "rotated
 # The two Lippmann-Schwinger schemes and the displacement formulation solve
 # the same physical problem three different numerical ways -- they should
 # agree closely (a few tenths of a percent, consistent with
-# test_problems_mechanics.py's own cross-formulation tolerance), not be
+# test_problems_elastic.py's own cross-formulation tolerance), not be
 # identical (that would itself indicate the Green's operator isn't doing
 # anything, i.e. exactly this bug) and not differ by tens of percent.
 ref = E_eff["displacement"]
@@ -97,4 +97,4 @@ for label in ("ls_rotated", "ls_standard"):
 assert E_eff["ls_rotated"] != E_eff["ls_standard"], \
     "the two Green's operator schemes giving a bit-identical answer is itself the bug's signature"
 
-print("\ntest_problems_mechanics_ls_zero_orientation: all checks passed")
+print("\ntest_problems_elastic_ls_zero_orientation: all checks passed")

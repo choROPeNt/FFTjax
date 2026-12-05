@@ -2,8 +2,9 @@
 
 FFTjax provides three interchangeable elastic formulations (`solvers/elliptic/vector/`), a shared
 scheme for mixed strain/stress macroscopic boundary conditions, and a Newton-CG extension to
-nonlinear (plastic) local constitutive laws. `problems/mechanics.py` is the thin wiring layer that
-picks a formulation, assembles the per-voxel stiffness, and calls the corresponding solver.
+nonlinear (plastic) local constitutive laws. `problems/elastic.py` is the thin wiring layer that
+picks a formulation, assembles the per-voxel stiffness, and calls the corresponding solver;
+`problems/mechanics.py` holds the Newton-CG driver for nonlinear local laws.
 
 ## Three formulations, one problem
 
@@ -14,7 +15,7 @@ $\bar\varepsilon$; they differ in which frequency-space operator (see
 involved. All three are exposed as `EllipticSolver` subclasses (`LippmannSchwingerSolver`,
 `FourierGalerkinSolver`, `DisplacementBasedSolver`) with the common, physics-neutral
 `.solve(K_field, grad_bar, flux_goal) -> EllipticSolution` interface the thermal solver shares,
-selected in `problems.mechanics.solve_mechanics` via
+selected in `problems.elastic.solve_elastic` via
 `formulation="lippmann_schwinger" | "fourier_galerkin" | "displacement"`.
 
 ### Lippmann-Schwinger

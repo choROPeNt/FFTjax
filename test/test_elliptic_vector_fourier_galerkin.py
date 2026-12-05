@@ -12,7 +12,7 @@ Five checks
 2. Real composite RVE (glass fiber / epoxy, same setup as
    test_elliptic_vector_lippmann_schwinger.py's check 2) -- converges, and
    agrees with solve_lippmann_schwinger's tau_xy on the same RVE within the
-   cross-formulation tolerance already used in test_problems_mechanics.py
+   cross-formulation tolerance already used in test_problems_elastic.py
    check 5 (<10%). Now a genuinely independent check since
    solve_fourier_galerkin no longer delegates to solve_lippmann_schwinger
    internally (it forked once mixed-BC support was added -- see

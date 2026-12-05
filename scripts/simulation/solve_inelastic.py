@@ -9,7 +9,7 @@ phases and plastic phases), then drives a macroscopic strain through a
 load / unload / reload cycle via
 problems.mechanics.solve_displacement_based_nonlinear -- the Newton-outer/
 CG-inner driver a stateful, strain-dependent-tangent material needs (unlike
-scripts/simulation/solve_mechanics.py's fixed-C_field linear solve). Plastic
+scripts/simulation/solve_elastic.py's fixed-C_field linear solve). Plastic
 state (eps_p, alpha) is threaded across load steps by this script, never
 stored on the material instances -- see materialmodels/inelastic/
 plasticity_j2.py and notebooks/mechanics/in-elastic_J2.ipynb for the underlying model
@@ -38,7 +38,7 @@ eps_p. scripts/postprocessing/homogenize.py picks the field up automatically
 when it is present.
 
 ``control``/``stress_bar`` (both optional, omit for pure strain BC) give a
-mixed macroscopic strain/stress BC, exactly as in solve_mechanics.py's
+mixed macroscopic strain/stress BC, exactly as in solve_elastic.py's
 config: control's 1-entries mark directions that are stress- rather than
 strain-controlled, stress_bar their target stress, and eps_bar is ignored
 there. For a pressure-sensitive matrix (drucker_prager) this is not a

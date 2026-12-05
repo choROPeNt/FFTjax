@@ -11,14 +11,14 @@ solver wiring both live outside this script -- see src/generation/,
 src/materialmodels/, src/problems/fracture.py, src/problems/incremental.py.
 
 Anisotropic materials (e.g. transverse_isotropic, like
-scripts/simulation/solve_mechanics.py's example) are usable here too -- the
+scripts/simulation/solve_elastic.py's example) are usable here too -- the
 Amor-split driving force uses an isotropized (lambda, mu) proxy of each
 material's elastic_stiffness_tensor() (materialmodels.phasefield.
 driving_force.lame_field), exact for an isotropic material, an
 approximation for an anisotropic one.
 
 ``stepping.mode`` selects how the target strain is reached -- see
-solve_mechanics.py's docstring, same three modes. ``stepping.dt_step`` is
+solve_elastic.py's docstring, same three modes. ``stepping.dt_step`` is
 the load-fraction increment *size* for "fixed"; the damage equation's own
 viscous-regularisation timestep (``fracture.eta``'s partner) isn't a config
 value at all -- problems.fracture.solve_fracture_incremental derives it
@@ -163,7 +163,7 @@ def main():
     # mixed strain/stress BC -- formulation="displacement" only (see
     # problems.fracture.solve_fracture docstring).
     # free_surfaces: true derives the mask the way problems.utils.loadcases does
-    # for solve_mechanics/solve_inelastic: the one component eps_bar drives is
+    # for solve_elastic/solve_inelastic: the one component eps_bar drives is
     # strain-controlled, every other macroscopic stress (shears included) is
     # held at stress_bar, i.e. zero by default. Same precedence as there: it
     # overrides a run-level `control`.

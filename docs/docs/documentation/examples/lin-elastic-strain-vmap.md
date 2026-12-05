@@ -3,15 +3,15 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/mechanics/lin-elastic_strain_vmap.ipynb)
 
 A companion to [Linear-Elastic Solve](./lin-elastic-strain.md): the same two-phase composite RVE
-and elastic solver (`problems.mechanics.solve_mechanics`), but solving **multiple macroscopic
+and elastic solver (`problems.elastic.solve_elastic`), but solving **multiple macroscopic
 load cases in one call** via `jax.vmap` instead of a Python loop.
 
-`solve_mechanics` was written as an ordinary single-example function — it has no batch dimension
+`solve_elastic` was written as an ordinary single-example function — it has no batch dimension
 anywhere in its implementation. `jax.vmap` adds one automatically: it traces the function once,
 inserts JAX's batching rules for every primitive op inside it (FFT, `einsum`, the CG solve's
 `lax.while_loop`, ...), and returns a new function that accepts a stacked batch of `eps_bar` and
-returns the same result structure `solve_mechanics` always returns, with every array leaf inside
-it carrying the extra batch axis. No changes to `solve_mechanics` itself.
+returns the same result structure `solve_elastic` always returns, with every array leaf inside
+it carrying the extra batch axis. No changes to `solve_elastic` itself.
 
 Only `eps_bar` is batched here; `n`, `L`, `phase`, `materials` are shared across the whole batch
 (same RVE, same materials, different loading).
@@ -23,7 +23,7 @@ import numpy as np
 
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.mechanics import solve_mechanics
+from problems.elastic import solve_elastic
 from post.fields import field_to_grid, von_mises
 
 # Composite RVE: same square-packed geometry as the Linear-Elastic example.
@@ -43,7 +43,7 @@ eps_uniax_y = jnp.array([[0.0, 0.0, 0.0], [0.0, 1.0e-3, 0.0], [0.0, 0.0, 0.0]])
 eps_bar_batch = jnp.stack([eps_shear, eps_uniax_x, eps_uniax_y])
 load_case_labels = ["xy shear", "uniaxial x", "uniaxial y"]
 
-# solve_mechanics takes several non-batched arguments (n, L, phase, materials)
+# solve_elastic takes several non-batched arguments (n, L, phase, materials)
 # ahead of eps_bar; wrapping it in a one-argument closure keeps jax.vmap's
 # default in_axes=0 instead of spelling out an in_axes tuple by position.
 # jax.jit(jax.vmap(...)) additionally compiles the whole batch as one XLA
@@ -51,7 +51,7 @@ load_case_labels = ["xy shear", "uniaxial x", "uniaxial y"]
 # and the same composition works with jax.grad too, since nothing here is
 # vmap- or batch-specific code.
 def solve_one(eps_bar):
-    return solve_mechanics(
+    return solve_elastic(
         n, L, phase, materials, eps_bar,
         scheme="rotated", toler_lin=1e-6, maxiter=1000,
     )
@@ -92,14 +92,14 @@ xy shear          -0.000      -0.000       7.625
 uniaxial x        10.128       5.459      -0.000
 uniaxial y         5.459      10.128       0.000
 
-vmap matches sequential solve_mechanics calls: True
+vmap matches sequential solve_elastic calls: True
 ```
 
 ![Batched RVE Solves via jax.vmap](/img/examples/lin_elastic_strain_vmap.png)
 
 Each load case's von Mises field looks exactly like what a standalone single-case solve would
 produce (uniaxial x and uniaxial y are mirror images of each other, as expected for this
-square-packed, doubly-symmetric geometry) — `jax.vmap` traced `solve_mechanics` once and executed
+square-packed, doubly-symmetric geometry) — `jax.vmap` traced `solve_elastic` once and executed
 all three as one batched XLA program, not three separate compilations.
 
 :::note[Reproducing]
@@ -119,7 +119,7 @@ execution here, since Docusaurus can't run Python.
   the same grid shape `n` — `vmap` needs uniformly-shaped arrays.
 - `jax.jit(jax.vmap(...))` compiles once per batch size; changing the batch size triggers a
   recompile, same as any other JIT-traced shape change.
-- Since `solve_mechanics` is an ordinary JAX function with no batch-specific code,
+- Since `solve_elastic` is an ordinary JAX function with no batch-specific code,
   `jax.vmap(jax.grad(...))` composes the same way — differentiating through a batch of solves
   needs no special-casing either.
 - See `benchmark/benchmark_vmap_batch_scaling.py` for how batch size and grid size trade off in

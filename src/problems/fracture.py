@@ -26,7 +26,8 @@ from operators.galerkin import build_galerkin_projector
 from operators.green import build_freq_grid, build_reference_green_operator
 from post.fields import field_to_grid, homogenize, macroscopic_response, mechanical_fields, to_voigt
 from problems.incremental import IncrementResult, Observer, solve_stepping
-from problems.mechanics import build_newton_kernels, elastic_solver_from_op, solve_displacement_based_nonlinear
+from problems.elastic import elastic_solver_from_op
+from problems.mechanics import build_newton_kernels, solve_displacement_based_nonlinear
 from solvers.fixed_point.anderson import build_accelerator
 from solvers.elliptic.scalar import solve_damage_helmholtz_bounded, solve_damage_helmholtz_cg
 from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL
@@ -320,7 +321,7 @@ def solve_fracture(
                   A uniform Gc is passed on as a scalar (exact-Laplacian solve)
     d_init, H_init : (Nv,) damage and history from the previous increment
     formulation : "lippmann_schwinger", "displacement" or "fourier_galerkin"
-                  (see solve_mechanics); the Newton path needs "displacement"
+                  (see solve_elastic); the Newton path needs "displacement"
     scheme      : "standard" or "rotated"
     control     : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
     stress_goal : (3, 3) target stress, stress-controlled entries only
@@ -850,7 +851,7 @@ def solve_fracture_incremental(
     first_step:   int = 1,
 ) -> list[IncrementResult]:
     """
-    solve_fracture, load-stepped via problems.incremental (as solve_mechanics).
+    solve_fracture, load-stepped via problems.incremental (as solve_elastic).
 
     (d, H), the plastic state, the last strain (the next increment's warm
     start) and t_prev advance in an internal observer that runs before
@@ -859,7 +860,7 @@ def solve_fracture_incremental(
     actual increment ``t - t_prev``, not ``dt_step``.
 
     Parameters as solve_fracture plus the load-stepping arguments and
-    ``observers`` of solve_mechanics; ``dt_step`` is the load increment
+    ``observers`` of solve_elastic; ``dt_step`` is the load increment
     (``dt`` here means the viscosity step). ``accelerator`` is a name for
     solvers.fixed_point.anderson.build_accelerator (with ``accel_depth``,
     ``accel_beta``) or an accelerator object.

@@ -56,7 +56,7 @@ fracture:
                                   # phase damage-immune regardless)
       name: carbon fibre
       # fiber_dir is required for transverse_isotropic
-      # see mechanics_example.yaml for the [x,y,z] / from_input alternatives.
+      # see elastic_example.yaml for the [x,y,z] / from_input alternatives.
       fiber_dir: [0.0, 0.0, 1.0]
 
   eps_bar:                    # prescribed macroscopic strain (3x3), reached at t=1

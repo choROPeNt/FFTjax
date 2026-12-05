@@ -128,7 +128,7 @@ Check the package installed:
 python -c "from importlib.metadata import version; print(version('fftjax'))"
 ```
 
-Then run one of the project's own tests as a smoke test — ``test/test_problems_mechanics.py``
+Then run one of the project's own tests as a smoke test — ``test/test_problems_elastic.py``
 assembles an elastic stiffness field for a real glass-fiber/epoxy composite RVE and solves the
 mechanical equilibrium problem through three code paths (Lippmann-Schwinger rotated/standard
 schemes, and the displacement-based formulation), checking each against a known reference value. A
@@ -137,7 +137,7 @@ operators/materialmodels/solvers/problems stack are all actually working, not ju
 manual precision setup needed — importing any FFTjax module already configures it:
 
 ```bash
-python test/test_problems_mechanics.py
+python test/test_problems_elastic.py
 ```
 
 Expected output:

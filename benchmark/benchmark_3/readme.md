@@ -1,6 +1,6 @@
 # TexGen VTU Elastic Solve Benchmark
 
-`elastic_solve.py` runs `problems.mechanics.solve_mechanics` on every `*.vtu` file in a given
+`elastic_solve.py` runs `problems.elastic.solve_elastic` on every `*.vtu` file in a given
 directory -- TexGen exports of the same geometry family (e.g. different fabric weights or export
 resolutions), each carrying its own per-voxel fiber orientation field (`YarnTangent` or
 `Orientation`, depending on TexGen export version) read via `utils.io.reader.SimulationReader`.
@@ -20,7 +20,7 @@ Every solver config (`ls_rotated`, `ls_standard`, `displacement`, `galerkin`) au
 domain-decomposes across `jax.local_device_count()` devices -- genuinely memory-scaling: `C_field`,
 `G` and every CG state vector are built and kept as x-slab shards, never gathered onto one device.
 On a single-device machine it's exactly the original single-device solve (verified in
-`test/test_problems_mechanics_distributed.py`); each row's `n_devices_pmap` field shows how many
+`test/test_problems_elastic_distributed.py`); each row's `n_devices_pmap` field shows how many
 devices it used. Device memory columns report device 0 (each device holds ~1/`n_devices`).
 
 Tracks wall-clock read/jit/solve/write time, peak memory (host RSS via `resource`, plus JAX device
@@ -35,7 +35,7 @@ instead of being charged to the first stage:
   on top of what was already live when it started. `solve` is XLA compile + the first solve. A
   `<=` prefix (`*_exact: false` in the JSON) means the stage stayed under an earlier peak, so only
   an upper bound is known -- `peak_bytes_in_use` is a running maximum.
-- `problem[MB]` (`problem_device_mb`): everything the first `solve_mechanics` call needs for this
+- `problem[MB]` (`problem_device_mb`): everything the first `solve_elastic` call needs for this
   grid, i.e. its peak minus the baseline -- the number to report.
 - `B/voxel` (`bytes_per_voxel`) and `max Nv` (`max_voxels_at_limit`): `problem_device_mb / Nv`,
   and the linear extrapolation of how many voxels fit under the allocator limit
@@ -45,10 +45,10 @@ On OOM, the printed failure shows the per-stage snapshots plus XLA's own "trying
 bytes" line -- in use at the crash plus that request is what the run actually needed. The full
 per-stage breakdown is in each result's `mem_mb` dict in the JSON.
 
-`jit_time_s` vs. `solve_time_s`: `solve_mechanics` is called twice per file with identical inputs
+`jit_time_s` vs. `solve_time_s`: `solve_elastic` is called twice per file with identical inputs
 -- the first call's time includes XLA trace + compile (`lax.while_loop` inside the CG solve always
 compiles to XLA on first use for a given grid shape, even with no explicit `jax.jit` on
-`solve_mechanics` itself), the second hits the now-warm compilation cache, giving a steady-state
+`solve_elastic` itself), the second hits the now-warm compilation cache, giving a steady-state
 solve time with the one-off compile cost no longer in it.
 
 `E_eff_MPa` is the homogenized modulus at `LOADED_COMPONENT` (default `(0, 0)`, matching

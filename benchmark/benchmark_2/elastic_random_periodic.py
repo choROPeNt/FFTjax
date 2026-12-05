@@ -4,7 +4,7 @@ on the SAME random-fibre RVE geometry and fibre/matrix elastic constants, but
 with none of the phase-field machinery -- no Gc/k_res, no interphase, no
 staggered mechanics<->damage loop, no load-stepping (a single macroscopic
 strain is linear, so one CG solve is the whole answer). Just
-problems.mechanics.solve_mechanics under the same free-lateral-surface mixed
+problems.elastic.solve_elastic under the same free-lateral-surface mixed
 BC (tension/compression along x, in-plane shear) as the PFF benchmark, one
 solve per (load case, realization), reporting the resulting effective
 modulus/shear modulus.
@@ -44,9 +44,9 @@ import numpy as np
 
 from generation.rve           import make_random_composite_rve
 from materialmodels.elastic   import LinearElasticIsotropic, TransverseIsotropic
-from problems.mechanics       import solve_mechanics
+from problems.mechanics       import solve_elastic
 from problems.utils.loadcases import free_surface_control
-from problems.mechanics import MechanicsIncrement
+from problems.elastic import ElasticIncrement
 from utils.io.xdmf_writer     import IncrementalWriter
 
 jax.config.update("jax_enable_x64", True)
@@ -137,13 +137,13 @@ def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str) -> list[d
         real_path = f"{case_dir}/{name}_real{k}"
         static = {"phase": np.asarray(phase_k).reshape(n).astype(np.float32)}
         with IncrementalWriter(real_path, grid_shape=n, grid_length=L, static_fields=static) as w:
-            results = solve_mechanics(
+            results = solve_elastic(
                 n, L, phase_k, MATERIALS, eps_bar,
                 formulation="displacement", control=control,
                 toler_lin=toler_lin, maxiter=maxiter_cg,
                 observers=[w],   # phase/strain/stress/von_mises/displacement -> {real_path}.h5/.xdmf
             )
-        sol = cast(MechanicsIncrement, results[0].solution)
+        sol = cast(ElasticIncrement, results[0].solution)
         eps_bar_out = sol.eps_bar
         sigma_bar = jnp.mean(sol.sigma, axis=-1)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Real multi-GPU run of the pmap domain-decomposition work (operators/
-# fft_distributed.py, Gamma0Operator/solve_lippmann_schwinger/solve_mechanics's
+# fft_distributed.py, Gamma0Operator/solve_lippmann_schwinger/solve_elastic's
 # n_devices auto-detection, cg_solve_pmap) -- exercises it on ACTUAL GPUs,
 # not the XLA_FLAGS-simulated device count used for local development (see
 # test/test_operators_fft_distributed.py's own docstring for that pattern).
@@ -75,7 +75,7 @@ print('local_device_count:', jax.local_device_count())
 # python -m pytest \
 #     test/test_operators_fft_distributed.py \
 #     test/test_operators_projection_distributed.py \
-#     test/test_problems_mechanics_distributed.py \
+#     test/test_problems_elastic_distributed.py \
 #     test/test_problems_mechanics_nonlinear_distributed.py \
 #     test/test_solvers_elliptic_scalar_distributed.py \
 #     test/test_solvers_krylov_cg_sharded.py \

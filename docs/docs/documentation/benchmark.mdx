@@ -38,7 +38,7 @@ python benchmark/benchmark_set_freq_sweep.py
 
 ## Linear-elastic solve: reference-medium vs. displacement-based
 
-FFTjax's two elastic solver formulations ([`problems.mechanics.solve_mechanics`](https://github.com/choROPeNt/FFTjax),
+FFTjax's two elastic solver formulations ([`problems.elastic.solve_elastic`](https://github.com/choROPeNt/FFTjax),
 `formulation="lippmann_schwinger"` vs. `formulation="displacement"`), swept over grid resolution on
 a fixed quad_rve (square-packed 2-fibre composite, `generation.rve.make_square_composite_rve`):
 glass fibre in an epoxy matrix (E=70 GPa vs. 3 GPa, ν=0.20/0.35, Vf≈50%), under a prescribed

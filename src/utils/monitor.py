@@ -9,7 +9,7 @@ one Monitor for the run; how much of that nesting is printed is one setting,
 the deepest level shown (``LEVELS``)::
 
     with Monitor(level="increment"):          # prints the dated "Started:" banner
-        solve_mechanics(...)                  # library code: get_monitor().stage(...)
+        solve_elastic(...)                  # library code: get_monitor().stage(...)
                                               # on exit: solver totals + timing summary
 
 Library code never takes a monitor argument -- it calls ``get_monitor()``,
