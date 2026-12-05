@@ -5,10 +5,10 @@ Loads an existing microstructure (XDMF/HDF5, e.g. from
 scripts/generation/generate_weave.py or generate_rve.py) via
 utils.io.reader.SimulationReader, then solves the staggered mechanics<->
 phase-field problem under a prescribed macroscopic strain via
-problems.fracture.solve_fracture_incremental, which also owns writing each
+problems.phasefield_fracture.solve_phasefield_fracture_incremental, which also owns writing each
 accepted increment to the XDMF/HDF5 output. Geometry/damage-model logic and
 solver wiring both live outside this script -- see src/generation/,
-src/materialmodels/, src/problems/fracture.py, src/problems/incremental.py.
+src/materialmodels/, src/problems/phasefield_fracture.py, src/problems/incremental.py.
 
 Anisotropic materials (e.g. transverse_isotropic, like
 scripts/simulation/solve_elastic.py's example) are usable here too -- the
@@ -21,7 +21,7 @@ approximation for an anisotropic one.
 solve_elastic.py's docstring, same three modes. ``stepping.dt_step`` is
 the load-fraction increment *size* for "fixed"; the damage equation's own
 viscous-regularisation timestep (``fracture.eta``'s partner) isn't a config
-value at all -- problems.fracture.solve_fracture_incremental derives it
+value at all -- problems.phasefield_fracture.solve_phasefield_fracture_incremental derives it
 itself as the real per-increment gap in load fraction, so it's always
 correct even under "automatic" stepping's varying step size.
 
@@ -38,7 +38,7 @@ plastic strain tensor ``eps_p`` and the step size (group attribute ``dt``).
 Any increment of such a run -- also one that was killed or is still running
 -- can then be replayed by a second run with
 
-    fracture:
+    phasefield_fracture:
       restart:
         file: output/simulation/<jobname of the first run>.h5
         increment: 12
@@ -51,11 +51,11 @@ and otherwise the same config (geometry, materials, solver settings; only
 stepping.mode automatic). The run starts from that increment's state and
 load fraction, writes it as its own first increment (numbered 12) and
 continues with 13, 14, .... Increment 13 matches the original run's to
-round-off (test/test_problems_fracture_restart.py).
+round-off (test/test_problems_phasefield_fracture_restart.py).
 
 String values in the YAML support {variable} interpolation:
   output:  "output/simulation"
-  jobname: "{fracture.input.stem}"
+  jobname: "{phasefield_fracture.input.stem}"
   stats:   "{jobname}_stats.csv"   # optional, see Output below
 
 Domain decomposition: top-level ``devices: {decompose: auto | off | N}``
@@ -63,17 +63,17 @@ Domain decomposition: top-level ``devices: {decompose: auto | off | N}``
 
 Usage
 -----
-    python scripts/simulation/solve_fracture.py configs/simulation/fracture_example.yaml
+    python scripts/simulation/solve_phasefield_fracture.py configs/simulation/phasefield_fracture_example.yaml
     # progress detail (default: the config's top-level log_level, else
     # "increment" -- one line per step); see utils.monitor:
-    python scripts/simulation/solve_fracture.py <config> --log-level sweep
+    python scripts/simulation/solve_phasefield_fracture.py <config> --log-level sweep
 
 Output
 ------
     <output>/<jobname>.h5
     <output>/<jobname>.xdmf
     <output>/<stats>   -- one row per accepted increment (utils.io.stats.
-        StatsTable of the FractureIncrement): step, t, dt, converged,
+        StatsTable of the PhaseFieldFractureIncrement): step, t, dt, converged,
         wall_time, then {staggered, mech or newton, damage}_{converged,
         iterations,residual} (mech/newton/damage iterations summed over the
         sweeps, staggered residual = err_abs), eps_bar (6,), sigma_bar (6,),
@@ -98,11 +98,11 @@ import jax.numpy as jnp
 
 from materialmodels.base import PhaseFieldMaterial
 from materialmodels.factory import build_material
-from problems.fracture import solve_fracture_incremental
+from problems.phasefield_fracture import solve_phasefield_fracture_incremental
 from problems.utils.loadcases import BASE_COMPONENTS, driven_component, free_surface_control, voigt_label
 from utils.devices import configure_devices
 from utils.config import load_config
-from utils.io.reader import SimulationReader, read_fracture_checkpoint, read_increment
+from utils.io.reader import SimulationReader, read_phasefield_fracture_checkpoint, read_increment
 from utils.io.stats import StatsTable
 from utils.io.xdmf_writer import IncrementalWriter
 from utils.monitor import add_log_level_argument, monitor_from
@@ -117,7 +117,7 @@ def main():
     args = parser.parse_args()
 
     cfg  = load_config(args.config)
-    fcfg = cfg["fracture"]
+    fcfg = cfg["phasefield_fracture"]
     scfg = fcfg.get("stepping", {})
     print(f"Config : {args.config}")
 
@@ -161,7 +161,7 @@ def main():
     eps_bar_target = jnp.array(fcfg["eps_bar"])
 
     # mixed strain/stress BC -- formulation="displacement" only (see
-    # problems.fracture.solve_fracture docstring).
+    # problems.phasefield_fracture.solve_phasefield_fracture docstring).
     # free_surfaces: true derives the mask the way problems.utils.loadcases does
     # for solve_elastic/solve_inelastic: the one component eps_bar drives is
     # strain-controlled, every other macroscopic stress (shears included) is
@@ -192,7 +192,7 @@ def main():
     stats = StatsTable(extra=lambda r: {"err_rel": float(r.solution.err_rel)})
 
     # A stateful phase-field material (phasefield_drucker_prager) switches
-    # problems.fracture to its Newton mechanical sub-solve. Report it, because
+    # problems.phasefield_fracture to its Newton mechanical sub-solve. Report it, because
     # it changes which controls matter and which entry points are usable.
     plastic = any(hasattr(m, "driving_force_field") for m in materials)
     if plastic:
@@ -231,7 +231,7 @@ def main():
                 "restart run a different jobname (the writer would overwrite it)")
         if mode != "automatic":
             raise ValueError(f"restart needs stepping.mode: automatic, got {mode!r}")
-        restart = read_fracture_checkpoint(restart_file, restart_inc, n)
+        restart = read_phasefield_fracture_checkpoint(restart_file, restart_inc, n)
         if restart["phase"] is not None and not np.array_equal(
                 restart["phase"].astype(int), np.asarray(phase_np).astype(int)):
             raise ValueError(f"restart.file {restart_file} was run on a different "
@@ -306,7 +306,7 @@ def main():
                     step0_fields["eps_p"] = np.zeros((*n, 6))
             w.write_increment(0, step0_fields, time=0.0)
 
-        results = solve_fracture_incremental(
+        results = solve_phasefield_fracture_incremental(
             n, L, phase, materials, eps_bar_target,
             l0           = float(fcfg["l0"]),
             Gc           = float(fcfg["Gc"]) if fcfg.get("Gc") is not None else None,
@@ -328,12 +328,12 @@ def main():
             maxiter_st   = int(fcfg.get("maxiter_st", 200)),
             # Newton (mechanical) controls -- only used when a phase is a
             # stateful phase-field material, which is what makes
-            # problems.fracture switch to its nonlinear sub-solve. Harmless
+            # problems.phasefield_fracture switch to its nonlinear sub-solve. Harmless
             # otherwise: the linear path ignores them.
             toler_nr     = float(fcfg.get("toler_nr", 1e-8)),
             maxiter_nr   = int(fcfg.get("maxiter_nr", 50)),
             # Backtracking line search in Newton (max step halvings); 0 =
-            # full steps. See problems.fracture.solve_fracture's line_search.
+            # full steps. See problems.phasefield_fracture.solve_phasefield_fracture's line_search.
             line_search  = int(fcfg.get("newton_line_search", 0)),
             # Krylov method of the Newton correction: "cg" (default),
             # "cg_best" (CG returning its best iterate when it hits maxiter_cg)
@@ -342,7 +342,7 @@ def main():
             # Damage bounds solved ("solve") or clipped ("clip", default), and
             # what irreversibility refers to: the previous sweep ("sweep",
             # default) or the increment's start ("increment"). See
-            # problems.fracture.solve_fracture and sim/sim/14_root_cause.
+            # problems.phasefield_fracture.solve_phasefield_fracture and sim/sim/14_root_cause.
             damage_bounds   = str(fcfg.get("damage_bounds", "clip")),
             irreversibility = str(fcfg.get("irreversibility", "sweep")),
             # Staggered accelerator (solvers.fixed_point.anderson). None/"none" is
@@ -352,7 +352,7 @@ def main():
             accel_beta   = float(fcfg.get("accel_beta", 1.0)),
             # Ceiling on damage. 1.0 = unmodified AT2; below 1 keeps the
             # degraded tangent non-degenerate at the cost of a crack that
-            # never fully opens. See problems.fracture.solve_fracture.
+            # never fully opens. See problems.phasefield_fracture.solve_phasefield_fracture.
             d_cap        = float(fcfg.get("d_cap", 1.0)),
             dt_step      = scfg.get("dt_step"),
             dt_init      = dt_init,

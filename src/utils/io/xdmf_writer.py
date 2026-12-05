@@ -52,7 +52,7 @@ class IncrementalWriter:
     optional_fields : names from the solution's ``optional_fields()`` to also
                     write (e.g. {"eps_p"})
     checkpoint    : write all of them plus each increment's ``dt``, what a
-                    restart needs (utils.io.reader.read_fracture_checkpoint)
+                    restart needs (utils.io.reader.read_phasefield_fracture_checkpoint)
 
     As a problems.incremental observer it writes each increment's
     ``solution.fields(grid_shape, grid_length)`` at ``time=result.t``.
@@ -113,7 +113,7 @@ class IncrementalWriter:
         point_fields : names to write node-centered (see module docstring)
         attrs        : extra per-increment metadata, stored as attributes of the
                        increment's HDF5 group (not in the XDMF), e.g. the step size
-                       a restart needs (problems.fracture.solve_fracture_incremental)
+                       a restart needs (problems.phasefield_fracture.solve_phasefield_fracture_incremental)
         """
         if attrs is not None and "time" in attrs:
             raise ValueError("attrs may not set 'time' -- pass it as time=")

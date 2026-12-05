@@ -1,14 +1,14 @@
 """
 Standalone test for checkpoint/restart of a phase-field fracture run:
-an IncrementalWriter(checkpoint=True) observing solve_fracture_incremental (writer side)
+an IncrementalWriter(checkpoint=True) observing solve_phasefield_fracture_incremental (writer side)
 and state_init / eps_init / t_start / first_step (restart side), and the
-reader between them, utils.io.reader.read_fracture_checkpoint.
+reader between them, utils.io.reader.read_phasefield_fracture_checkpoint.
 
 Four checks
 -----------
 1. Reader layout, on fields that are NOT symmetric in space, on a non-cubic
    grid: random d, H, eps, sigma, eps_p, alpha, W_p written the way
-   solve_fracture_incremental writes them (field_to_grid -> to_voigt ->
+   solve_phasefield_fracture_incremental writes them (field_to_grid -> to_voigt ->
    IncrementalWriter, which stores the axes z-y-x) must read back
    bit-for-bit in the solver layout. Not vacuous: one voxel is checked by
    hand-computed index (z-y-x on disk, Voigt slot 3 = 12, slot 5 = 23), and
@@ -36,7 +36,7 @@ Four checks
 
 Usage
 -----
-    python test/test_problems_fracture_restart.py      (CPU: ~1 min)
+    python test/test_problems_phasefield_fracture_restart.py      (CPU: ~1 min)
 """
 
 import os
@@ -58,10 +58,10 @@ import numpy as np
 
 from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
 from post.fields import field_to_grid, to_voigt
-from problems.fracture import solve_fracture_incremental
+from problems.phasefield_fracture import solve_phasefield_fracture_incremental
 from problems.incremental import solve_automatic
 from problems.utils.loadcases import free_surface_control
-from utils.io.reader import read_fracture_checkpoint, read_increment
+from utils.io.reader import read_phasefield_fracture_checkpoint, read_increment
 from utils.io.xdmf_writer import IncrementalWriter
 
 T_START = time.perf_counter()
@@ -92,7 +92,7 @@ truth = {
     "eps_p": _sym(rng.normal(size=(3, 3, Nv1))),
     "alpha": rng.random(Nv1), "W_p": rng.random(Nv1),
 }
-# Exactly the conversions of solve_fracture_incremental's _on_increment.
+# Exactly the conversions of solve_phasefield_fracture_incremental's _on_increment.
 fields1 = {
     "phase":        (rng.random(Nv1) > 0.5).reshape(n1).astype(np.float32),
     "strain":       to_voigt(field_to_grid(truth["eps"], n1)).astype(np.float64),
@@ -108,7 +108,7 @@ with IncrementalWriter(str(TMP / "layout"), grid_shape=n1, grid_length=(0.5, 0.6
     # an increment written WITHOUT the checkpoint, for check 4
     w.write_increment(4, {k: v for k, v in fields1.items() if k != "history"}, time=0.5)
 
-ck1 = read_fracture_checkpoint(TMP / "layout.h5", 3, n1)
+ck1 = read_phasefield_fracture_checkpoint(TMP / "layout.h5", 3, n1)
 for key, ref in truth.items():
     assert ck1[key].shape == ref.shape and np.array_equal(ck1[key], ref), \
         f"{key} does not round-trip through the checkpoint"
@@ -145,7 +145,7 @@ try:
     assert holder.stdout is not None and holder.stdout.readline().strip() == "open"
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        ck1_locked = read_fracture_checkpoint(TMP / "layout.h5", 3, n1)
+        ck1_locked = read_phasefield_fracture_checkpoint(TMP / "layout.h5", 3, n1)
     assert np.array_equal(ck1_locked["H"], truth["H"])
     lock_note = ("locked by another process: read unlocked, with a warning"
                  if any("locked" in str(c.message) for c in caught)
@@ -188,7 +188,7 @@ KW = dict(stepping="automatic", formulation="displacement",
 
 t0 = time.perf_counter()
 with IncrementalWriter(str(TMP / "run_a"), grid_shape=n, grid_length=L, checkpoint=True) as w:
-    res_a = solve_fracture_incremental(n, L, phase, [mat], eps_bar, l0, None, d0, H0,
+    res_a = solve_phasefield_fracture_incremental(n, L, phase, [mat], eps_bar, l0, None, d0, H0,
                                        dt_init=0.15, observers=[w], **KW)
 wall_a = time.perf_counter() - t0
 assert [r.step for r in res_a] == list(range(1, len(res_a) + 1)) and len(res_a) >= 4, \
@@ -201,7 +201,7 @@ with h5py.File(TMP / "run_a.h5", "r") as f:
 
 K = 2
 sol_k = res_a[K - 1].solution
-ck = read_fracture_checkpoint(TMP / "run_a.h5", K, n)
+ck = read_phasefield_fracture_checkpoint(TMP / "run_a.h5", K, n)
 mem_k = {"d": sol_k.d, "H": sol_k.H, "eps": sol_k.eps, "sigma": sol_k.sigma,
          "eps_p": sol_k.eps_p, "alpha": sol_k.alpha, "W_p": sol_k.W_p}
 for key, ref in mem_k.items():
@@ -232,7 +232,7 @@ print("[2] PASSED")
 dt_restart = min(ck["dt"] * F_INC, DT_MAX)   # the step the original tried next
 t0 = time.perf_counter()
 with IncrementalWriter(str(TMP / "run_b"), grid_shape=n, grid_length=L, checkpoint=True) as w:
-    res_b = solve_fracture_incremental(
+    res_b = solve_phasefield_fracture_incremental(
         n, L, phase, [mat], eps_bar, l0, None,
         jnp.asarray(ck["d"]), jnp.asarray(ck["H"]),
         state_init=ck["state"], eps_init=ck["eps"], t_start=ck["t"], first_step=K + 1,
@@ -267,7 +267,7 @@ assert worst <= 1e-10, f"restart differs from the original beyond round-off: {wo
 ctrl = []
 H_old = read_increment(TMP / "run_a.h5", K)[0]["strain_energy_pos"].ravel()
 try:
-    solve_fracture_incremental(
+    solve_phasefield_fracture_incremental(
         n, L, phase, [mat], eps_bar, l0, None, jnp.asarray(ck["d"]), jnp.asarray(H_old),
         state_init=ck["state"], eps_init=ck["eps"], t_start=ck["t"], first_step=K + 1,
         dt_init=dt_restart, observers=[ctrl.append],
@@ -299,19 +299,19 @@ print("[3] PASSED")
 
 # ── 4. guard rails ──────────────────────────────────────────────────────────
 _args = (n, L, phase, [mat], eps_bar, l0, None, d0, H0)
-_raises(lambda: solve_fracture_incremental(*_args, stepping="fixed", dt_step=0.5, t_start=0.5,
+_raises(lambda: solve_phasefield_fracture_incremental(*_args, stepping="fixed", dt_step=0.5, t_start=0.5,
                                            formulation="displacement"),
         ValueError, "needs stepping='automatic'", "t_start > 0 with stepping='fixed'")
-_raises(lambda: solve_fracture_incremental(*_args, stepping="single", first_step=3,
+_raises(lambda: solve_phasefield_fracture_incremental(*_args, stepping="single", first_step=3,
                                            formulation="displacement"),
         ValueError, "needs stepping='automatic'", "first_step != 1 with stepping='single'")
 _raises(lambda: solve_automatic(lambda t: None, t_start=1.0),
         ValueError, "t_start must be in [0, 1)", "t_start = 1")
-_raises(lambda: read_fracture_checkpoint(TMP / "layout.h5", 9, n1),
+_raises(lambda: read_phasefield_fracture_checkpoint(TMP / "layout.h5", 9, n1),
         KeyError, "available: [3, 4]", "a missing increment")
-_raises(lambda: read_fracture_checkpoint(TMP / "layout.h5", 4, n1),
+_raises(lambda: read_phasefield_fracture_checkpoint(TMP / "layout.h5", 4, n1),
         KeyError, "checkpoint writer", "an increment written without the checkpoint")
-_raises(lambda: read_fracture_checkpoint(TMP / "layout.h5", 3, n1[::-1]),
+_raises(lambda: read_phasefield_fracture_checkpoint(TMP / "layout.h5", 3, n1[::-1]),
         ValueError, "not the expected", "a grid mismatch")
 print("[4] restart without automatic stepping, t_start = 1, and reading a missing / "
       "non-checkpoint increment or the wrong grid all raise")

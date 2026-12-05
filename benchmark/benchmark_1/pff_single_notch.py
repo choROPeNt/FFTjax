@@ -16,8 +16,8 @@ Load        : 100 equal increments, ramped to
     tension -- εxx → 1.11e-3   (pure-strain BC, ε₁₁ = ε₃₃ = 0)
     shear   -- εxy = εyx → 1.0e-3
 
-Staggered scheme per increment -- see problems.fracture.solve_fracture's
-docstring. Load-stepping is problems.fracture.solve_fracture_incremental
+Staggered scheme per increment -- see problems.phasefield_fracture.solve_phasefield_fracture's
+docstring. Load-stepping is problems.phasefield_fracture.solve_phasefield_fracture_incremental
 with stepping="fixed", dt_step=0.01 -- the original two scripts' hand-rolled
 cutback loop was dead code (dt_min == dt_max == dt_init made every
 "cutback" clip straight back to the same dt), equivalent to solve_fixed's
@@ -31,7 +31,7 @@ plain raise-on-first-non-convergence.
 ``--solvers`` selects which mechanical-solver configuration(s) of
 SOLVER_CONFIGS below to run for each selected loading case -- same
 (label, formulation, scheme) pattern as benchmark_3/elastic_solve.py's
-SOLVER_CONFIGS, now exercising problems.fracture.solve_fracture's
+SOLVER_CONFIGS, now exercising problems.phasefield_fracture.solve_phasefield_fracture's
 formulation="fourier_galerkin" support alongside lippmann_schwinger (rotated
 and standard) and displacement:
     all (default) -- every configured solver, sequentially
@@ -44,7 +44,7 @@ have run, every solver's stress-strain curve is plotted together against
 the reference curve on one combined figure, and a timing/summary table is
 printed and written to CSV.
 
-Not jax.vmap'd over loading cases or solvers: both solve_fracture's
+Not jax.vmap'd over loading cases or solvers: both solve_phasefield_fracture's
 staggered loop (break on convergence) and solve_fixed's load-stepping loop
 (raise on non-convergence) are Python-level control flow over *traced*
 convergence values -- vmap requires every batch lane to take the same code
@@ -85,7 +85,7 @@ from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
 from post.fields              import homogenize
 from utils.io.xdmf_writer     import IncrementalWriter
-from problems.fracture        import solve_fracture_incremental
+from problems.phasefield_fracture        import solve_phasefield_fracture_incremental
 
 jax.config.update("jax_enable_x64", True)
 
@@ -148,7 +148,7 @@ LOADING_CASES = {
 # GreenOperatorBasic for "lippmann_schwinger", and the equivalent rotated vs.
 # standard discretisation of the reference-medium-free projector for
 # "fourier_galerkin" (operators.galerkin.GalerkinProjector); passed through
-# unchanged for "displacement" too, where solve_fracture ignores it. Mirrors
+# unchanged for "displacement" too, where solve_phasefield_fracture ignores it. Mirrors
 # benchmark_3/elastic_solve.py's SOLVER_CONFIGS.
 SOLVER_CONFIGS: list[tuple[str, str, str]] = [
     ("ls_rotated",   "lippmann_schwinger", "rotated"),
@@ -221,7 +221,7 @@ def run_case(name: str, case: dict, solver_label: str, formulation: str, scheme:
             "strain_energy_pos": np.zeros(n, dtype=np.float64),
         }, time=0.0)
 
-        solve_fracture_incremental(
+        solve_phasefield_fracture_incremental(
             n, L, phase, materials, case["eps_goal"], l0, Gc, d_init, H_init,
             stepping     = "fixed",
             dt_step      = dt_step,

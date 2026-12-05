@@ -2,7 +2,7 @@
 
 FFTjax implements variational phase-field (AT2) fracture as a staggered solve between the
 mechanical equilibrium problem (see [Mechanical Solvers](mechanical)) and a Helmholtz-type damage
-sub-problem, both solved by matrix-free CG in Fourier space. `problems/fracture.py` owns both the
+sub-problem, both solved by matrix-free CG in Fourier space. `problems/phasefield_fracture.py` owns both the
 wiring (materials → per-voxel fields) and the staggered loop itself — kept out of `solvers/`, which
 stays numerics-only with no knowledge of "which degradation law" or "which energy split".
 
@@ -58,7 +58,7 @@ locking.
 
 ## Staggered solution scheme
 
-`problems.fracture.solve_fracture` alternates the two Euler-Lagrange sub-problems of $\Pi(u,d)$
+`problems.phasefield_fracture.solve_phasefield_fracture` alternates the two Euler-Lagrange sub-problems of $\Pi(u,d)$
 until the coupled system converges ($\max|d_{\text{new}}-d_{\text{old}}|$ below an absolute or
 relative tolerance):
 
@@ -99,7 +99,7 @@ Plugging a per-voxel $G_c(\mathbf{x})$ pointwise into the homogeneous operator's
 would silently solve the wrong equation. The heterogeneous solve costs 3 FFT round trips per CG
 matvec (gradient, real-space multiply, divergence) instead of 1, and needs `nyquist_safe_xi` (its
 gradient/divergence are odd powers of $\boldsymbol\xi$, unlike the homogeneous operator's even-power
-Laplacian). `problems.fracture.solve_fracture` dispatches between the two automatically — a
+Laplacian). `problems.phasefield_fracture.solve_phasefield_fracture` dispatches between the two automatically — a
 per-voxel $G_c$ that happens to be uniform collapses to the cheaper homogeneous solver.
 
 An optional viscous term $\eta/\Delta t$ adds resistance to rapid damage growth: without it,
@@ -128,7 +128,7 @@ same $(x_k, G(x_k))$ pairs the staggered loop already produces:
 
 Both accelerators cost one staggered sweep per outer iteration — identical to plain Picard — with
 no extra function evaluations, and share the same `reset()`/`step()` API so either can be dropped
-into the staggered loop interchangeably. `problems/fracture.py` selects one via the
+into the staggered loop interchangeably. `problems/phasefield_fracture.py` selects one via the
 `accelerator: anderson | ngmres | none` config key (`none` is the default and is bit-for-bit the
 un-accelerated loop; depth 1 is also exactly Picard).
 
@@ -167,7 +167,7 @@ $2.8\times10^{-6}$ in damage — a shorter path to the same fixed point.
 
 :::note[Reset once per load increment]
 The fixed point moves with the applied strain, so history from the previous increment
-extrapolates toward the previous solution. `problems/fracture.py` calls `reset(floor=d_init)` at
+extrapolates toward the previous solution. `problems/phasefield_fracture.py` calls `reset(floor=d_init)` at
 the start of every increment.
 :::
 
@@ -234,7 +234,7 @@ is structurally unchanged.
 
 The mechanical sub-problem is now genuinely nonlinear and path-dependent, so the staggered loop
 switches from one linear CG solve to a Newton iteration
-(`solve_displacement_based_nonlinear`); `problems/fracture.py` selects this automatically when a
+(`solve_displacement_based_nonlinear`); `problems/phasefield_fracture.py` selects this automatically when a
 coupled material is present, which also means `formulation: displacement` is required and the
 run can no longer be `vmap`ped over several RVE realizations.
 

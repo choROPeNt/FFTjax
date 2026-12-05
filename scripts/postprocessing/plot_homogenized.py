@@ -42,7 +42,7 @@ Produces, in --outdir:
                              volume change -- the dilatancy signal of a
                              non-associated Drucker-Prager run. Same condition.
     damage.png            -- max/mean damage vs the load parameter, only if
-                             the CSV has damage_max (solve_fracture.py).
+                             the CSV has damage_max (solve_phasefield_fracture.py).
 
 A figure whose column is missing from EVERY run is skipped; a run missing a
 column the others have is simply left out of that one figure, so a plastic run

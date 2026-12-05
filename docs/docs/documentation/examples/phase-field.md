@@ -2,7 +2,7 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/damage_fracture/pff-damage.ipynb)
 
-A minimal walkthrough of FFTjax's staggered phase-field fracture solver (`problems.fracture.solve_fracture`)
+A minimal walkthrough of FFTjax's staggered phase-field fracture solver (`problems.phasefield_fracture.solve_phasefield_fracture`)
 on a **randomly-packed circular carbon-fibre composite** with three phases (matrix, interphase,
 fibre), generated with `generation.rve.make_random_composite_rve`
 ([Catalanotti 2016](https://doi.org/10.1016/j.compstruct.2015.11.039)) at a target fibre volume
@@ -41,7 +41,7 @@ for an isotropic elastic law) — immaterial here since its `k_res=1.0` keeps it
 stiffness regardless of which path degrades it. `Gc` differs across all three phases
 (`0.001`/`0.0004`/`0.0016` N/mm), so this example also exercises the heterogeneous-toughness path
 (the divergence form inside `solvers.elliptic.scalar.solve_damage_helmholtz_cg`) automatically —
-`solve_fracture` passes the per-voxel `Gc` whenever it isn't uniform, no separate call needed.
+`solve_phasefield_fracture` passes the per-voxel `Gc` whenever it isn't uniform, no separate call needed.
 
 ```python
 import utils.precision  # side effect: configures JAX (X64 off on TPU, no GPU prealloc)
@@ -78,7 +78,7 @@ from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
 from materialmodels.assembly import describe_materials
 from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
 
-# Gc set per-material so solve_fracture can gather the heterogeneous Gc field automatically
+# Gc set per-material so solve_phasefield_fracture can gather the heterogeneous Gc field automatically
 # (Gc=None below); fibre's k_res=1.0 makes it damage-immune.
 matrix = PhaseFieldIsotropic(E=3500.0, nu=0.35, Gc=1.0e-3, name="epoxy matrix")
 interphase = PhaseFieldIsotropic(E=12000.0, nu=0.35, Gc=0.4e-3, name="interphase")
@@ -91,7 +91,7 @@ phase = jnp.array(phase_np)
 describe_materials(materials)
 
 from typing import cast
-from problems.fracture import FractureIncrement, solve_fracture_incremental
+from problems.phasefield_fracture import PhaseFieldFractureIncrement, solve_phasefield_fracture_incremental
 
 EPS_MAX = 2.0e-2   # target macroscopic strain at t=1
 l0 = 3.0 * dx[0]   # length scale, a few voxels wide
@@ -99,7 +99,7 @@ eps_dir = jnp.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
 eps_bar_target = EPS_MAX * eps_dir
 
 def _report(r):
-    sol = cast(FractureIncrement, r.solution)
+    sol = cast(PhaseFieldFractureIncrement, r.solution)
     print(f"step {r.step:3d}  t={r.t:.3f}  eps11={r.t * EPS_MAX:.2e}  "
           f"sigma11_ave={float(jnp.mean(sol.sigma[0, 0])):8.3f} MPa  "
           f"max(d)={float(jnp.max(sol.d)):.4f}  staggered_iters={sol.staggered.iterations}")
@@ -107,7 +107,7 @@ def _report(r):
 # Uniaxial tension along x, ramped over 100 equal load-fraction increments -- the staggered
 # mechanics<->damage solve (AT2 degradation, Amor split, hybrid irreversibility) runs internally,
 # once per increment.
-results = solve_fracture_incremental(
+results = solve_phasefield_fracture_incremental(
     n, L, phase, materials, eps_bar_target, l0, None, jnp.zeros(Nv), jnp.zeros(Nv),
     stepping="fixed", dt_step=0.01,
     toler_lin=1e-2, maxiter_cg=200,
@@ -116,7 +116,7 @@ results = solve_fracture_incremental(
     observers=[_report],
 )
 
-sol = cast(FractureIncrement, results[-1].solution)
+sol = cast(PhaseFieldFractureIncrement, results[-1].solution)
 eps, sigma, d_field = sol.eps, sol.sigma, sol.d
 print("\nPASSED -- mechanical CG converged at every accepted increment.")
 ```

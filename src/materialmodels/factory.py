@@ -40,7 +40,7 @@ def build_material(cfg: dict, orientations=None) -> ConstitutiveModel | Transpor
       ``[x, y, z]`` for one direction, or ``from_input`` for the per-voxel
       ``orientations`` passed in.
     - ``phasefield_drucker_prager``: ``Gc`` and ``a_f`` are required; this
-      model switches problems.fracture to its Newton mechanical sub-solve,
+      model switches problems.phasefield_fracture to its Newton mechanical sub-solve,
       which needs ``formulation: displacement``.
 
     Parameters

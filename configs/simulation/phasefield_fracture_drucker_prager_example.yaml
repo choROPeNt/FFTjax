@@ -1,11 +1,11 @@
 # Phase-field fracture on a PLASTIC matrix — Drucker-Prager elastoplasticity
 # coupled to AT2 damage through the effective stress.
 #
-# Same script and same microstructure as configs/simulation/fracture_example.yaml,
+# Same script and same microstructure as configs/simulation/phasefield_fracture_example.yaml,
 # with the matrix phase swapped from `isotropic_elastic` to
 # `phasefield_drucker_prager`. That swap is the whole diff, but it changes the
 # solver underneath: a stateful phase-field material makes the mechanical
-# sub-problem nonlinear, so problems.fracture switches its mechanical sub-solve
+# sub-problem nonlinear, so problems.phasefield_fracture switches its mechanical sub-solve
 # from one linear CG solve to a Newton iteration automatically. Consequences:
 #
 #   * `formulation: displacement` is REQUIRED (the lippmann_schwinger
@@ -14,7 +14,7 @@
 #   * `toler_nr` / `maxiter_nr` below now matter; they are the Newton controls,
 #     the same pair scripts/simulation/solve_inelastic.py takes.
 #   * the run cannot be jax.vmap'd over several RVE realizations, unlike a
-#     purely brittle fracture config — see problems.fracture.solve_fracture_fixed.
+#     purely brittle fracture config — see problems.phasefield_fracture.solve_phasefield_fracture_fixed.
 #
 # `input` below must already exist -- generate it with
 # scripts/generation/generate_rve.py and configs/generation/rve_random_small.yaml
@@ -22,7 +22,7 @@
 # uses, chosen here for the same reason: a nonlinear phase-field run makes many
 # Newton solves, so a ~630^2 grid is far too slow for a demo).
 
-fracture:
+phasefield_fracture:
   input: output/generation/rve_random_small_phi-0.35_seed-67.xdmf
   # input_L / input_dx (mm): domain size, for .npy or a bare .h5 only.
   # phase_key (default "phase"), orientation_key (default "orientation").
@@ -170,4 +170,4 @@ fracture:
   write_plastic_strain_tensor: true
 
 output:  output/simulation
-jobname: "{fracture.input.stem}_fracture_drucker_prager"
+jobname: "{phasefield_fracture.input.stem}_fracture_drucker_prager"

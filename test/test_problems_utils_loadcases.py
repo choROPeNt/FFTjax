@@ -199,7 +199,7 @@ for i in range(3):
 print("[8] PASSED")
 
 # ── [9] driven_component: the one loaded entry of a tensor eps_bar ──────────
-# What solve_fracture.py's free_surfaces derives its mask from, so it must
+# What solve_phasefield_fracture.py's free_surfaces derives its mask from, so it must
 # agree with the named cases' own component, accept either triangle for a
 # shear, and refuse anything that is not a single-component load.
 for name, (i, j) in BASE_COMPONENTS.items():

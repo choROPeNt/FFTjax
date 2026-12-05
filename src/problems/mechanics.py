@@ -334,7 +334,7 @@ def solve_displacement_based_nonlinear(
     kernels      : NewtonKernels for this problem (checked); None compiles per call
     state_on_failure : state returned when not converged: "initial" (default,
                    ``state_init``) or "trial" (return-mapped at the returned
-                   strain, for problems.fracture's driving force)
+                   strain, for problems.phasefield_fracture's driving force)
 
     Returns
     -------

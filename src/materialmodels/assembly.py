@@ -240,7 +240,7 @@ def assemble_local_update(materials: Sequence[ConstitutiveModel], phase: jnp.nda
                     "way to supply, so driving it here would silently return "
                     "UNDEGRADED stresses. Use "
                     "assemble_inelastic_pff_local_update and a fracture solve "
-                    "(problems.fracture), or swap the material for a plain "
+                    "(problems.phasefield_fracture), or swap the material for a plain "
                     "DruckerPrager if damage is not wanted"
                 )
             if hasattr(m, "stress_and_tangent_field"):
@@ -292,7 +292,7 @@ def assemble_pff_local_update(materials: Sequence[ConstitutiveModel], phase: jnp
                     "(it carries plastic state), which this combinator cannot "
                     "drive -- its stress_and_tangent_field takes (eps, d, eps_p, "
                     "alpha, W_p), not (eps, d). Use "
-                    "assemble_inelastic_pff_local_update, which problems.fracture "
+                    "assemble_inelastic_pff_local_update, which problems.phasefield_fracture "
                     "selects automatically for such a material"
                 )
             if hasattr(m, "psi_split"):
@@ -314,7 +314,7 @@ def assemble_inelastic_pff_local_update(
     materials: Sequence[ConstitutiveModel], phase: jnp.ndarray,
 ):
     """
-    Callables for problems.fracture when a phase is both plastic and damageable
+    Callables for problems.phasefield_fracture when a phase is both plastic and damageable
     (PhaseFieldDruckerPrager, duck-typed on ``driving_force_field``); other
     materials fall back and leave the plastic slots untouched, so phases mix
     freely.

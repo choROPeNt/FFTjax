@@ -2,7 +2,7 @@
 Standalone test for solve_displacement_based_nonlinear
 (problems/mechanics.py) -- the Newton-outer/CG-inner driver for a nonlinear
 per-voxel constitutive law. Lives in problems/, not solvers/, for the same
-reason problems.fracture's staggered loop does -- see problems/mechanics.py's
+reason problems.phasefield_fracture's staggered loop does -- see problems/mechanics.py's
 module docstring.
 
 Three checks

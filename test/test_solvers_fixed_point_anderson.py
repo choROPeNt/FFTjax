@@ -24,7 +24,7 @@ Seven checks
    of 499 steps), silent when residual growth is below its threshold (a
    diverging MAP is not acceleration's fault), and firing above it, where the
    fallback must be exactly the Picard iterate.
-7. Through the REAL coupled solver: problems.fracture.solve_fracture with an
+7. Through the REAL coupled solver: problems.phasefield_fracture.solve_phasefield_fracture with an
    accelerator must reach the same state as plain Picard in fewer staggered
    sweeps. Checked in the pre-severance regime, which is the one this
    package's results are verified in (see
@@ -46,7 +46,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
-from problems.fracture import solve_fracture
+from problems.phasefield_fracture import solve_phasefield_fracture
 from solvers.fixed_point.anderson import (AndersonAccelerator, NGMRESAccelerator,
                                      build_accelerator)
 
@@ -261,7 +261,7 @@ KW7 = dict(formulation="displacement", toler_lin=1e-8, maxiter_cg=200,
 st7 = None
 for k in range(1, 4):                      # walk to a loaded, damaged state
     eb = jnp.zeros((3, 3)).at[0, 0].set(0.002 * k)
-    s = solve_fracture(n7, L7, phase7, [mat7], eb, l0_7, None, d7, H7,
+    s = solve_phasefield_fracture(n7, L7, phase7, [mat7], eb, l0_7, None, d7, H7,
                        state_init=st7, toler_st_abs=1e-4, toler_st_rel=1e-5,
                        maxiter_st=60, **KW7)
     d7, H7, st7 = s.d, s.H, (s.eps_p, s.alpha, s.W_p)
@@ -271,7 +271,7 @@ assert float(jnp.max(d7)) < 0.95, (
 )
 
 eb7 = jnp.zeros((3, 3)).at[0, 0].set(0.008)
-ref7 = solve_fracture(n7, L7, phase7, [mat7], eb7, l0_7, None, d7, H7,
+ref7 = solve_phasefield_fracture(n7, L7, phase7, [mat7], eb7, l0_7, None, d7, H7,
                       state_init=st7, accelerator=None,
                       toler_st_abs=1e-7, toler_st_rel=1e-8, maxiter_st=200, **KW7)
 sig_ref = float(jnp.mean(ref7.sigma[0, 0]))
@@ -281,7 +281,7 @@ print(f"      {'Picard':16s} sweeps={ref7.staggered.iterations:3d}  "
       f"sigma_11={sig_ref:.5f} MPa")
 for name, acc in (("Anderson d=5", AndersonAccelerator(depth=5)),
                   ("NGMRES d=5", NGMRESAccelerator(depth=5))):
-    s = solve_fracture(n7, L7, phase7, [mat7], eb7, l0_7, None, d7, H7,
+    s = solve_phasefield_fracture(n7, L7, phase7, [mat7], eb7, l0_7, None, d7, H7,
                        state_init=st7, accelerator=acc,
                        toler_st_abs=1e-7, toler_st_rel=1e-8, maxiter_st=200, **KW7)
     sig = float(jnp.mean(s.sigma[0, 0]))

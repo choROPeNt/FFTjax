@@ -5,12 +5,12 @@ scaling) -- same fixed RVE/materials/load path, but here B is split across
 n_devices physical devices (one pmap lane each, vmapped internally over its
 B/n_devices share) instead of all landing on one device.
 
-solve_elastic needs no vmap/pmap-safe rewrite the way problems.fracture's
+solve_elastic needs no vmap/pmap-safe rewrite the way problems.phasefield_fracture's
 staggered PFF solve does: its CG solve (jax.scipy.sparse.linalg.cg) is
 already built on jax.lax.while_loop, a real JAX control-flow primitive that
 early-exits correctly per-lane under vmap/pmap -- unlike a Python-level
 `if converged: break`, which cannot vary per batch lane inside a trace (see
-problems.fracture.solve_fracture_fixed's docstring for why that solver
+problems.phasefield_fracture.solve_phasefield_fracture_fixed's docstring for why that solver
 needed a dedicated, always-run-to-maxiter variant instead). So this is a
 direct extension of the existing vmap benchmark, not a new solver path.
 

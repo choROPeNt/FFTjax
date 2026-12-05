@@ -1,5 +1,5 @@
 """
-Homogenize per-voxel solve_elastic.py/solve_fracture.py/solve_inelastic.py
+Homogenize per-voxel solve_elastic.py/solve_phasefield_fracture.py/solve_inelastic.py
 field output into a per-timestep table of volume-averaged strain, stress,
 von Mises stress, hydrostatic pressure, and (where written) plastic strain /
 damage -- see post.homogenize for the actual computation (reusable directly,
@@ -93,7 +93,7 @@ def _metadata_comment(h5_path: Path, field_names: tuple[str, ...]) -> str:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Homogenize per-voxel solve_elastic.py/solve_fracture.py/"
+        description="Homogenize per-voxel solve_elastic.py/solve_phasefield_fracture.py/"
                     "solve_inelastic.py field output into a per-timestep table of "
                     "volume-averaged strain, stress, von Mises stress, hydrostatic "
                     "pressure, and (where written) plastic strain / damage."

@@ -128,6 +128,6 @@ linked via the Colab badge above.
 - A cheaper homogeneous-only mixed-BC variant reusing the fixed reference-medium Green's operator
   (the old `dstrain_nw_cg_mixed`) hasn't been ported to the new layout yet —
   `formulation="displacement"` above is currently the only way to do mixed BC, heterogeneous or not.
-- See `problems.fracture.solve_fracture` and the [Phase-Field Fracture example](./phase-field.md)
+- See `problems.phasefield_fracture.solve_phasefield_fracture` and the [Phase-Field Fracture example](./phase-field.md)
   for coupling this kind of mechanical solve to damage evolution (`formulation="displacement"` is
   supported there too, via the same `control` argument).
