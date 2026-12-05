@@ -29,9 +29,10 @@ Usage
     python benchmark/benchmark_elastic_scaling.py --grid-sizes 128 256 --formulations ls
     # docs Benchmark page (square cell, cubes, 1 device):
     python benchmark/benchmark_elastic_scaling.py --rve square --nz 0 --devices 1 \\
-        --grid-sizes 16 24 32 48 64 96 128 --out docs/static/data/benchmark_elastic_scaling.json
+        --grid-sizes 16 24 32 48 64 96 128 --out "docs/static/data/{machine}/benchmark_elastic_scaling.json"
 
-Writes ``--out`` (default output/benchmark/elastic_scaling/results_<date>.json):
+Writes ``--out`` (default output/benchmark/elastic_scaling/results_<date>.json;
+``{machine}`` is replaced by this machine's slug, see utils.benchmarking):
 one row per grid size with flat keys ``<label>_d<n_devices>_<field>`` (setup_ms,
 compile_ms, run_ms, speedup, cg_iterations, max_rel_err_vs_1dev, ...);
 ``<label>_compile_ms`` / ``<label>_run_ms`` are the 1-device values (setup
@@ -85,6 +86,7 @@ from generation.rve import make_random_composite_rve, make_square_composite_rve
 from materialmodels.assembly import assemble_C_field
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from operators.fft_distributed import choose_device_count
+from utils.benchmarking import resolve_out
 from utils.devices import machine_name
 from problems.elastic import build_elastic_solver
 from solvers.elliptic.base import EllipticSolver
@@ -214,7 +216,7 @@ def main() -> None:
         print("No grid size completed -- nothing written.")
         return
     today = datetime.date.today().isoformat()
-    out = args.out or f"output/benchmark/elastic_scaling/results_{today}.json"
+    out = resolve_out(args.out or f"output/benchmark/elastic_scaling/results_{today}.json")
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w") as f:
         json.dump({

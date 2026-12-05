@@ -91,9 +91,11 @@ def machine_name() -> str:
             return out.stdout.strip()
     try:
         with open("/proc/cpuinfo") as f:
-            for line in f:
-                if line.startswith("model name"):
-                    return line.split(":", 1)[1].strip()
+            model = next((line.split(":", 1)[1].strip() for line in f if line.startswith("model name")), None)
+        with open("/proc/version") as f:
+            wsl = "microsoft" in f.read().lower()
+        if model:
+            return f"{model} (WSL2)" if wsl else model
     except OSError:
         pass
     return platform.processor() or platform.machine()

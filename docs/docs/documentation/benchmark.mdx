@@ -6,9 +6,11 @@ import BenchmarkChart from '@site/src/components/BenchmarkChart';
 
 #  Benchmark
 
-All numbers on this page come from one machine: an **Apple M1 Pro** (10 CPU cores, 32 GiB), JAX
-0.9.0.1 on the CPU backend in float64, NumPy 2.4.2, generated on 2026-12-05. A GPU shifts every
-JAX number down substantially; the relative picture between implementations is what carries over.
+Every chart has a **Machine** selector; each machine's results come from one run of
+`benchmark/run_docs_benchmarks.sh` (CPU backend, float64; the footer of each chart names the
+machine and the date). The numbers quoted in the text are from the **Apple M1 Pro** (10 cores,
+32 GiB, JAX 0.9.0.1, NumPy 2.4.2). A GPU shifts every JAX number down substantially; the relative
+picture between implementations is what carries over.
 
 ## Frequency grid construction
 
@@ -16,7 +18,7 @@ Scaling of `operators.green.build_freq_grid`, the frequency-grid construction us
 FFT-based solver, comparing plain NumPy, eager JAX, and JIT-compiled JAX from 8³ to 512³.
 
 <BenchmarkChart
-  src="/data/benchmark_set_freq.json"
+  src="/data/{machine}/benchmark_set_freq.json"
   xKey="elements"
   xLabel="grid elements (n³)"
   baseline="numpy_ms"
@@ -41,11 +43,11 @@ FFT-based solver, comparing plain NumPy, eager JAX, and JIT-compiled JAX from 8�
 
 The FFT is the per-iteration cost of every CG solver here. The benchmark times `fftn` of an n³
 complex128 field with NumPy (pocketfft, single-threaded), JAX (eager and JIT, XLA's CPU FFT), and
-FFTW3 through pyFFTW, with one thread and with all 10 cores. JIT compilation and FFTW planning
+FFTW3 through pyFFTW, with one thread and with all cores. JIT compilation and FFTW planning
 (`FFTW_MEASURE`) are one-off costs and are listed separately in the table view.
 
 <BenchmarkChart
-  src="/data/benchmark_set_freq.json"
+  src="/data/{machine}/benchmark_set_freq.json"
   xKey="elements"
   xLabel="grid elements (n³)"
   baseline="fft_numpy_ms"
@@ -54,29 +56,29 @@ FFTW3 through pyFFTW, with one thread and with all 10 cores. JIT compilation and
     {key: 'fft_jax_eager_ms', label: 'JAX eager', color: '#e16462'},
     {key: 'fft_jax_jit_run_ms', label: 'JAX JIT', color: '#6a00a8'},
     {key: 'fft_fftw_1t_run_ms', label: 'FFTW3 (1 thread)', color: '#fca636'},
-    {key: 'fft_fftw_mt_run_ms', label: 'FFTW3 (10 threads)', color: '#b12a90'},
+    {key: 'fft_fftw_mt_run_ms', label: 'FFTW3 (all cores)', color: '#b12a90'},
   ]}
   extraColumns={[
     {key: 'fft_jax_jit_compile_ms', label: 'JIT compile [ms]'},
     {key: 'fft_fftw_1t_plan_ms', label: 'FFTW plan 1t [ms]'},
-    {key: 'fft_fftw_mt_plan_ms', label: 'FFTW plan 10t [ms]'},
+    {key: 'fft_fftw_mt_plan_ms', label: 'FFTW plan all cores [ms]'},
   ]}
 />
 
 :::note[How to read it]
-- From 128³ up, **JAX JIT** and **FFTW3 on 10 threads** are within about 1.5x of each other and
-  tie at 512³ (252 vs. 255 ms), both roughly 10x faster than NumPy (2.6 s). Single-threaded FFTW3
-  is 2.2-2.6x faster than NumPy. So JAX loses nothing on the FFT against a tuned FFTW3, and it adds
-  JIT fusion, autodiff, and GPUs on top.
+- On the M1 Pro, from 128³ up, **JAX JIT** and **FFTW3 on all 10 cores** are within about 1.5x
+  of each other and tie at 512³ (252 vs. 255 ms), both roughly 10x faster than NumPy (2.6 s).
+  Single-threaded FFTW3 is 2.2-2.6x faster than NumPy. So JAX loses nothing on the FFT against a
+  tuned FFTW3, and it adds JIT fusion, autodiff, and GPUs on top.
 - All implementations agree with NumPy to about 5e-16 (relative).
-- **FFTW3 here is built from source with NEON** (`.venv/opt/fftw-neon`, FFTW 3.3.10). The pyFFTW
-  pip wheel and Homebrew's FFTW have no SIMD on Apple Silicon and run about 8x slower
-  (95 ms vs. 12.8 ms single-threaded at 128³), which would misrepresent FFTW. The build recipe is in
-  the script's docstring.
+- **FFTW3 is built from source with the CPU's SIMD** (`benchmark/build_fftw.sh`: NEON on Apple
+  Silicon; SSE2/AVX/AVX2, plus AVX-512 where available, on x86-64). On the M1 Pro the pyFFTW pip
+  wheel and Homebrew's FFTW have no SIMD and run about 8x slower (95 ms vs. 12.8 ms
+  single-threaded at 128³), which would misrepresent FFTW.
 :::
 
 ```bash
-pip install -e ".[benchmark]"            # pyFFTW; see the script for the NEON FFTW build
+bash benchmark/build_fftw.sh             # FFTW3 with SIMD + pyFFTW against it (once per venv)
 python benchmark/benchmark_set_freq_sweep.py
 ```
 
@@ -92,7 +94,7 @@ compiled solve; the one-off setup (Green operator, stiffness field) is in the ta
 device count with **Devices** (domain decomposition, see below).
 
 <BenchmarkChart
-  src="/data/benchmark_elastic_scaling.json"
+  src="/data/{machine}/benchmark_elastic_scaling.json"
   xKey="elements"
   xLabel="grid elements (n³)"
   series={[
@@ -123,8 +125,8 @@ device count with **Devices** (domain decomposition, see below).
 ## Domain decomposition
 
 One grid split across devices: x-slabs per device, a slab-decomposed distributed FFT, and the
-whole CG under one `shard_map` (`operators.fft_distributed`). On the M1 Pro the devices are 8
-virtual CPU devices (`FFTJAX_CPU_DEVICES`, default auto), which share the same cores and memory.
+whole CG under one `shard_map` (`operators.fft_distributed`). On a CPU the devices are virtual
+CPU devices (`FFTJAX_CPU_DEVICES`, default auto), which share the same cores and memory.
 On GPUs each device is a real GPU with its own memory, so the split also raises the largest
 grid that fits. The charts show the warm solve time per device count for the chosen
 **Formulation**; switch the metric to **speedup** to see it relative to one device. Decomposed
@@ -133,7 +135,7 @@ results match the single-device solve to ≤ 4e-12 (relative), with identical CG
 ### Square cell, n³ cubes
 
 <BenchmarkChart
-  src="/data/benchmark_elastic_scaling.json"
+  src="/data/{machine}/benchmark_elastic_scaling.json"
   xKey="elements"
   xLabel="grid elements (n³)"
   baseline="{f}_d1_run_ms"
@@ -161,7 +163,7 @@ The use case of the cure and fracture scripts: a random fiber packing (Catalanot
 fibers) to 1040² (2688 fibers), same materials and load.
 
 <BenchmarkChart
-  src="/data/benchmark_elastic_scaling_random2d.json"
+  src="/data/{machine}/benchmark_elastic_scaling_random2d.json"
   xKey="elements"
   xLabel="grid elements (2-D)"
   baseline="{f}_d1_run_ms"
@@ -185,18 +187,35 @@ fibers) to 1040² (2688 fibers), same materials and load.
 
 :::note[How to read it]
 - On CPU the gain comes from running the per-slab FFTs and voxel-wise products in parallel
-  beyond what XLA already threads; it saturates near 2-3x because the 8 virtual devices compete
-  for the same 10 cores and memory bandwidth. With 8 devices: 2.8x (Lippmann-Schwinger) and 3.1x
-  (displacement) at 128³, 2.9x and 3.4x on the 1040² random RVE.
+  beyond what XLA already threads; it saturates near 2-3x because the virtual devices compete
+  for the same cores and memory bandwidth. On the M1 Pro with 8 devices: 2.8x
+  (Lippmann-Schwinger) and 3.1x (displacement) at 128³, 2.9x and 3.4x on the 1040² random RVE.
 - Small grids gain little or lose: the slab exchange (`all_to_all`) costs more than it saves. In
   `auto` mode `utils.devices` therefore keeps at least 512 voxels per device.
 - Scripts choose the split with `devices: {decompose: auto | off | N}` in their config;
   Nx and Ny must be divisible by the device count (`grid_multiple` in the RVE generator).
 :::
 
+All three data sets of a machine (FFT sweep and both scaling cases) come from one command, which
+writes them to `docs/static/data/<machine>/` and adds the machine to the selector:
+
 ```bash
-python benchmark/benchmark_elastic_scaling.py --rve square --nz 0 \
-    --grid-sizes 16 24 32 48 64 96 128 --repeats 2 --out docs/static/data/benchmark_elastic_scaling.json
-python benchmark/benchmark_elastic_scaling.py --rve random --grid-sizes 128 256 512 1024 \
-    --repeats 2 --out docs/static/data/benchmark_elastic_scaling_random2d.json
+bash benchmark/run_docs_benchmarks.sh
 ```
+
+## Adding a machine
+
+Each machine gets its own data folder and appears in the **Machine** selector. On Linux or WSL2
+(Ubuntu shown), from the repository root:
+
+```bash
+sudo apt install build-essential python3-dev python3-venv curl
+python3 -m venv .venv && .venv/bin/pip install -e .
+bash benchmark/build_fftw.sh           # FFTW3 with AVX2 (and AVX-512 if present) + pyFFTW
+bash benchmark/run_docs_benchmarks.sh  # all three data sets, logs in output/benchmark/logs/
+```
+
+then commit `docs/static/data/<machine>/` and `docs/static/data/machines.json`. Under WSL2 the
+VM gets half the host RAM by default; raise `memory=` in `%UserProfile%\.wslconfig` for the
+largest grids (a size that runs out of memory only ends that sweep). Clone the repository inside
+the WSL file system (e.g. `~/`), not under `/mnt/c`, which is much slower.

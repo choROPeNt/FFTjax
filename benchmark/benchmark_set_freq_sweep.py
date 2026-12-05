@@ -23,8 +23,9 @@ precision NEON needs the aarch64 host triplet) and pyFFTW against it:
     PYFFTW_INCLUDE=$PREFIX/include PYFFTW_LIB_DIR=$PREFIX/lib LDFLAGS="-Wl,-rpath,$PREFIX/lib" \
         pip install --force-reinstall --no-binary pyfftw pyfftw
 
-Writes docs/static/data/benchmark_set_freq.json for the Benchmark page
-(docs/docs/documentation/benchmark.mdx).
+Writes docs/static/data/<machine>/benchmark_set_freq.json for the Benchmark
+page (docs/docs/documentation/benchmark.mdx; ``{machine}`` in ``--out`` is
+this machine's slug, see utils.benchmarking).
 
 Usage
 -----
@@ -47,6 +48,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from operators.green import build_freq_grid
+from utils.benchmarking import resolve_out
 from utils.devices import machine_name
 
 try:
@@ -56,7 +58,7 @@ except ImportError:
 
 GRID_SIZES = [8, 16, 24, 32, 48, 64, 96, 128, 160, 192, 256, 320, 384, 512]
 L = (1.0, 1.0, 1.0)
-OUT_PATH = "docs/static/data/benchmark_set_freq.json"
+OUT_PATH = "docs/static/data/{machine}/benchmark_set_freq.json"
 OOM_EXIT_CODE = 137
 THREADS = os.cpu_count() or 1
 
@@ -185,8 +187,9 @@ def main(forward: list[str]) -> None:
     if not results:
         print("No grid size completed -- nothing written.")
         return
-    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-    with open(args.out, "w") as f:
+    out = resolve_out(args.out)
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    with open(out, "w") as f:
         json.dump({
             "generated": datetime.date.today().isoformat(), "machine": machine_name(),
             "backend": jax.default_backend(),
@@ -195,7 +198,7 @@ def main(forward: list[str]) -> None:
             "fftw_threads_mt": THREADS, "numpy": np.__version__, "jax": jax.__version__,
             "results": results,
         }, f, indent=2)
-    print(f"\nWrote {len(results)} results to {args.out}")
+    print(f"\nWrote {len(results)} results to {out}")
 
 
 if __name__ == "__main__":
