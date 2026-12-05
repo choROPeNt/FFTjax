@@ -44,13 +44,15 @@ import os
 import subprocess
 import sys
 import time
+from typing import Callable, TypeVar
 
+T = TypeVar("T")
 OOM_EXIT_CODE = 137
 R_FIBER = 3.5e-3                      # mm
 VOX_PER_R = 8
 FORMULATIONS = {"ls": "lippmann_schwinger", "disp": "displacement"}
 
-parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
 parser.add_argument("--grid-sizes", type=int, nargs="+", default=[64, 128, 256, 512],
                     help="voxels per in-plane side (random: rounded up)")
 parser.add_argument("--nz", type=int, default=1, help="voxels through the thickness; 0 = cube")
@@ -83,7 +85,10 @@ from generation.rve import make_random_composite_rve, make_square_composite_rve
 from materialmodels.assembly import assemble_C_field
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from operators.fft_distributed import choose_device_count
+from utils.devices import machine_name
 from problems.elastic import build_elastic_solver
+from solvers.elliptic.base import EllipticSolver
+from solvers.types import EllipticSolution
 
 MATRIX = LinearElasticIsotropic(E=3.0e3, nu=0.35, name="epoxy matrix")
 FIBER = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="glass fiber")
@@ -114,19 +119,20 @@ def make_rve(N: int):
     return jnp.asarray(phase_np.reshape(-1)), tuple(int(v) for v in n), L, float(phi), n_fibers
 
 
-def time_ms(fn) -> tuple[float, object]:
+def time_ms(fn: Callable[[], T]) -> tuple[float, T]:
     t0 = time.perf_counter()
     out = fn()
     return (time.perf_counter() - t0) * 1e3, out
 
 
-def bench_one(n, L, phase, formulation: str, n_devices: int):
-    def setup():
+def bench_one(n, L, phase, formulation: str,
+              n_devices: int) -> tuple[EllipticSolution, float, float, float, float]:
+    def setup() -> tuple[EllipticSolver, jax.Array]:
         solver = build_elastic_solver(formulation, n, L, MATERIALS, toler_lin=args.toler_lin,
                                       maxiter=args.maxiter, n_devices=n_devices)
         return solver, jax.block_until_ready(assemble_C_field(MATERIALS, phase, n=n, n_devices=n_devices))
 
-    def solve():
+    def solve() -> EllipticSolution:
         sol = solver.solve(C_field, EPS_BAR)
         jax.block_until_ready(sol.flux)
         return sol
@@ -141,7 +147,8 @@ def bench(N: int) -> dict:
     phase, n, L, phi, n_fibers = make_rve(N)
     row = {"n": list(n), "elements": int(np.prod(n)), "volume_fraction": phi, "n_fibers": n_fibers}
     for label in args.formulations:
-        ref, t_ref = None, None
+        ref: jax.Array | None = None
+        t_ref = float("nan")
         for d in device_counts():
             sol, setup_ms, compile_ms, run_ms, run_std = bench_one(n, L, phase, FORMULATIONS[label], d)
             if ref is None:
@@ -211,7 +218,8 @@ def main() -> None:
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w") as f:
         json.dump({
-            "generated": today, "backend": jax.default_backend(), "device": str(jax.devices()[0]),
+            "generated": today, "machine": machine_name(), "backend": jax.default_backend(),
+            "device": str(jax.devices()[0]),
             "local_devices": jax.local_device_count(), "n_devices_tested": counts,
             "material": {
                 "matrix": {"name": MATRIX.name, "E": MATRIX.E, "nu": MATRIX.nu},

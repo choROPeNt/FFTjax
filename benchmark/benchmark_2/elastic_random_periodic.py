@@ -44,7 +44,7 @@ import numpy as np
 
 from generation.rve           import make_random_composite_rve
 from materialmodels.elastic   import LinearElasticIsotropic, TransverseIsotropic
-from problems.mechanics       import solve_elastic
+from problems.elastic         import solve_elastic
 from problems.utils.loadcases import free_surface_control
 from problems.elastic import ElasticIncrement
 from utils.io.xdmf_writer     import IncrementalWriter
