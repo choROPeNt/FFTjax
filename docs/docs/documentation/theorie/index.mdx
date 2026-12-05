@@ -64,10 +64,10 @@ elliptic solve in the project (mechanical, damage, thermal):
 physics-neutral `EllipticSolution` (`solvers/types.py`: `grad`, `flux`, `delta`, `grad_bar`,
 `status`). A `SolveStatus(converged, iterations, residual)` is what every iterative solve reports
 (the CG drivers, the staggered loop), and what the monitor prints and `StatsTable` records. Each problem wraps it in its own increment class — `ElasticIncrement`,
-`InelasticIncrement`, `ThermalIncrement`, `PhaseFieldFractureIncrement` (`problems/`) — which names the
+`InelasticIncrement`, `TransportIncrement`, `PhaseFieldFractureIncrement` (`problems/`) — which names the
 fields physically (`eps`/`sigma`, `grad_T`/`flux`, `d`/`H`) and knows its `macroscopic()`
-response and writer `fields()`. All are `NamedTuple`s (JAX pytrees, safe through
-`jit`/`grad`/`vmap`).
+response and writer `fields()`. All are JAX pytrees (`NamedTuple`s, or a registered dataclass
+with static names for `TransportIncrement`), safe through `jit`/`grad`/`vmap`.
 
 **Load stepping** (`problems/incremental.py`) wraps any per-increment `solve_fn(t) -> Solution`
 in an Abaqus-`*STATIC`-style loop — equal increments (`solve_fixed`) or adaptive step size, grown

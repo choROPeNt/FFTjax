@@ -98,7 +98,7 @@ def cycle_gammas(gamma_max: float, n_load: int, n_unload: int, n_reload: int) ->
 class LoadCase:
     """
     One macroscopic load path; ``gammas`` starts at 0, ``control``/``stress_bar``
-    as in problems.mechanics (None = pure strain).
+    as in problems.inelastic (None = pure strain).
     """
     name:       str
     i:          int

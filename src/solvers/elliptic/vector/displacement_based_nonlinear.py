@@ -1,68 +1,31 @@
 """
-Nonlinear mechanics: ``solve_displacement_based_nonlinear`` is the Newton-CG
-driver for nonlinear local laws (e.g. plasticity, one ``InelasticIncrement``
-per load point); it takes the caller's ``local_update`` instead of assembling
-materials. The linear elastic problem is problems.elastic.
+Displacement-based Newton-Krylov solve of div(sigma(eps)) = 0 for a nonlinear
+local law (plasticity, cure eigenstrain, phase-field fracture), with mixed
+strain/stress BC: Newton outer loop, CG / GMRES on each linearized
+correction. ``build_newton_kernels`` compiles the FFT-heavy pieces once per
+problem; ``solve_displacement_based_nonlinear`` runs one load point. The
+linear counterpart is solvers.elliptic.vector.displacement_based; the load
+path and material state live in problems.inelastic.
 """
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from functools import partial
-from typing import Any, Callable, NamedTuple, Tuple
+from typing import Any, Callable, Tuple
 from math import prod
 
 from jax import jit
 import jax.numpy as jnp
-import numpy as np
+from jax.scipy.sparse.linalg import gmres as _jax_gmres
 
 from operators.fft_distributed import distributed_fft_flat, distributed_ifft_flat
 from operators.green import nyquist_safe_xi
-from post.fields import homogenize, macroscopic_response, mechanical_fields
 from solvers.elliptic.vector.mixed_bc import (
     _ZERO_CONTROL, _active_pairs, macro_block_preconditioner, sv2sm as _sv2sm, sm2sv as _sm2sv,
 )
-from jax.scipy.sparse.linalg import gmres as _jax_gmres
 from solvers.krylov.cg import cg_solve, cg_solve_best
 from solvers.types import SolveStatus
 from utils.monitor import format_status, get_monitor
-
-class InelasticIncrement(NamedTuple):
-    """
-    One Newton solve of a stateful (plastic) material at one load point.
-
-    Attributes
-    ----------
-    eps, sigma : (3, 3, Nv) strain and stress
-    eps_p      : (3, 3, Nv) plastic strain, ``state[0]``
-    eps_bar    : (3, 3) macroscopic strain reached (stress-controlled entries solved)
-    state      : material state ``(eps_p, alpha)``; on non-convergence the
-                 last converged one (see solve_displacement_based_nonlinear)
-    converged  : Newton converged within maxiter_nr
-    n_iter     : Newton iterations run
-    residual   : relative Newton residual of the returned strain (NaN if not given)
-    """
-
-    eps:       jnp.ndarray
-    sigma:     jnp.ndarray
-    eps_p:     jnp.ndarray
-    eps_bar:   jnp.ndarray
-    state:     tuple
-    converged: bool
-    n_iter:    int
-    residual:  float = float("nan")
-
-    def statuses(self) -> dict[str, SolveStatus]:
-        return {"newton": SolveStatus(self.converged, self.n_iter, self.residual)}
-
-    def macroscopic(self) -> dict[str, Any]:
-        """Homogenized response (``post.fields.macroscopic_response``)."""
-        return macroscopic_response(*homogenize(self.eps, self.sigma))
-
-    def fields(self, n: Tuple[int, ...], L: Tuple[float, ...]) -> dict[str, np.ndarray]:
-        """``ElasticIncrement.fields`` plus the accumulated plastic strain ``strain_p``."""
-        fields = mechanical_fields(self.eps, self.sigma, self.eps_bar, n, L)
-        fields["strain_p"] = np.asarray(self.state[1]).reshape(n).astype(np.float64)
-        return fields
 
 
 _LINEAR_SOLVERS = ("cg", "cg_best", "gmres")
@@ -197,7 +160,7 @@ def build_newton_kernels(
     def linear_system(C_tan_k, iq, C0):
         """
         (A_op, M) of one Newton correction on the packed unknown: A_op negative
-        semidefinite, M positive definite (test_problems_mechanics_nonlinear checks).
+        semidefinite, M positive definite (test_solvers_displacement_nonlinear checks).
         """
         def A_op(x_flat):
             du, sv      = unpack(x_flat)
@@ -430,7 +393,7 @@ def solve_displacement_based_nonlinear(
             # the whole increment. Advancing it per iteration ratchets plastic flow and
             # drifts the stress: stalled ~1e-7 residuals at ~10 iterations, and past
             # eps_11 ~ 0.03 on a confined DP matrix outright divergence (152^3 tangled
-            # RVE; frozen: 8 iterations, test_problems_mechanics_nonlinear check 4).
+            # RVE; frozen: 8 iterations, test_solvers_displacement_nonlinear check 4).
     else:
         # Evaluate the strain of the last correction too: if it passes, the solve
         # converged (it used to be reported failed).

@@ -3,7 +3,7 @@ Elastic problem: build C(x), pick a formulation, solve.
 
 ``solve_elastic`` is the entry point (single or load-stepped, always a list
 of IncrementResult whose ``.solution`` is an ``ElasticIncrement``). Nonlinear
-local laws go through problems.mechanics.
+local laws go through problems.inelastic.
 """
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
