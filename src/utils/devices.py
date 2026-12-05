@@ -75,3 +75,25 @@ def configure_devices(cfg: dict, n: tuple[int, ...] | None = None) -> str:
     """Apply a config's ``devices: {decompose: auto|off|N}`` block; returns ``describe(n)``."""
     set_decomposition((cfg.get("devices") or {}).get("decompose", "auto"))
     return describe(n)
+
+
+def machine_name() -> str:
+    """Hardware label for benchmark results: accelerator kind, else the CPU model."""
+    import platform
+    import subprocess
+
+    device = jax.devices()[0]
+    if device.platform != "cpu":
+        return f"{device.device_kind} x{jax.device_count()}"
+    if platform.system() == "Darwin":
+        out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True)
+        if out.stdout.strip():
+            return out.stdout.strip()
+    try:
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine()

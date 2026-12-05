@@ -14,10 +14,22 @@ import styles from './styles.module.css';
  * @param {string} xKey - field name in each result row used for the x-axis
  * @param {string} xLabel - axis label for xKey
  * @param {string} [baseline] - field name to compute "speedup" against (enables the metric selector)
+ * @param {string} [baselineLabel] - how the baseline is named in the metric selector and axis
  * @param {{key: string, label: string, color: string}[]} series - candidate series, each togglable
  * @param {{key: string, label: string}[]} [extraColumns] - extra raw columns shown only in table view
+ * @param {{name: string, label: string, options: {value: string, label: string}[]}[]} [selectors] -
+ *   extra dropdowns; ``{name}`` in any key or label above is replaced by the selected value. A
+ *   ``{d}`` anywhere adds a "Devices" selector over the data file's ``n_devices_tested``.
  */
-export default function BenchmarkChart({src, xKey, xLabel, baseline, series, extraColumns = []}) {
+function formatCell(v) {
+  if (typeof v !== 'number') return v;
+  if (Number.isInteger(v)) return v.toLocaleString();
+  return Math.abs(v) < 1e-3 && v !== 0 ? v.toExponential(1) : v.toFixed(3);
+}
+
+export default function BenchmarkChart({
+  src, xKey, xLabel, baseline, baselineLabel, series, extraColumns = [], selectors = [],
+}) {
   const {colorMode} = useColorMode();
   const dataUrl = useBaseUrl(src);
 
@@ -26,6 +38,7 @@ export default function BenchmarkChart({src, xKey, xLabel, baseline, series, ext
   const [activeSeries, setActiveSeries] = useState(() => new Set(series.map((s) => s.key)));
   const [metric, setMetric] = useState('time');
   const [showTable, setShowTable] = useState(false);
+  const [choice, setChoice] = useState({});
 
   useEffect(() => {
     fetch(dataUrl)
@@ -43,18 +56,34 @@ export default function BenchmarkChart({src, xKey, xLabel, baseline, series, ext
     });
   }
 
+  // Dropdowns: the explicit ones plus "Devices" when any template uses {d}.
+  const usesDevices = JSON.stringify([series, extraColumns, baseline]).includes('{d}');
+  const deviceCounts = (data && data.n_devices_tested) || [1];
+  const allSelectors = [
+    ...(usesDevices ? [{
+      name: 'd', label: 'Devices',
+      options: deviceCounts.map((d) => ({value: String(d), label: d === 1 ? '1 device' : `${d} devices`})),
+    }] : []),
+    ...selectors,
+  ];
+  const fill = (text) => (text || '').replace(/\{(\w+)\}/g, (m, name) => {
+    const sel = allSelectors.find((x) => x.name === name);
+    return sel ? (choice[name] ?? sel.options[0].value) : m;
+  });
+
   function metricValue(row, key) {
-    if (metric === 'speedup' && baseline) return row[baseline] / row[key];
-    return row[key];
+    if (metric === 'speedup' && baseline) return row[fill(baseline)] / row[fill(key)];
+    return row[fill(key)];
   }
 
   const activeSeriesList = series.filter((s) => activeSeries.has(s.key));
+  const baselineName = fill(baselineLabel || baseline);
 
   const chartData = useMemo(() => {
     if (!data) return null;
     return {
       datasets: activeSeriesList.map((s) => ({
-        label: s.label,
+        label: fill(s.label),
         borderColor: s.color,
         backgroundColor: s.color,
         data: data.results.map((row) => ({x: row[xKey], y: metricValue(row, s.key)})),
@@ -63,7 +92,7 @@ export default function BenchmarkChart({src, xKey, xLabel, baseline, series, ext
       })),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, activeSeries, metric]);
+  }, [data, activeSeries, metric, choice]);
 
   if (error) {
     return <div className={styles.meta}>Could not load benchmark data.</div>;
@@ -91,7 +120,7 @@ export default function BenchmarkChart({src, xKey, xLabel, baseline, series, ext
         type: 'logarithmic',
         title: {
           display: true,
-          text: metric === 'speedup' ? `speedup vs ${baseline}` : 'time [ms]',
+          text: metric === 'speedup' ? `speedup vs ${baselineName}` : 'time [ms]',
           color: textColor,
         },
         grid: {color: gridColor},
@@ -109,10 +138,24 @@ export default function BenchmarkChart({src, xKey, xLabel, baseline, series, ext
             Metric{' '}
             <select value={metric} onChange={(e) => setMetric(e.target.value)}>
               <option value="time">Time [ms]</option>
-              <option value="speedup">Speedup vs {baseline}</option>
+              <option value="speedup">Speedup vs {baselineName}</option>
             </select>
           </label>
         )}
+
+        {allSelectors.map((sel) => (
+          <label key={sel.name}>
+            {sel.label || sel.name}{' '}
+            <select
+              value={choice[sel.name] ?? sel.options[0].value}
+              onChange={(e) => setChoice((c) => ({...c, [sel.name]: e.target.value}))}
+            >
+              {sel.options.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </label>
+        ))}
 
         {series.map((s) => (
           <label key={s.key} className={styles.series}>
@@ -121,7 +164,7 @@ export default function BenchmarkChart({src, xKey, xLabel, baseline, series, ext
               checked={activeSeries.has(s.key)}
               onChange={() => toggleSeries(s.key)}
             />{' '}
-            {s.label}
+            {fill(s.label)}
           </label>
         ))}
 
@@ -141,10 +184,10 @@ export default function BenchmarkChart({src, xKey, xLabel, baseline, series, ext
               <th>grid</th>
               <th>{xLabel}</th>
               {activeSeriesList.map((s) => (
-                <th key={s.key}>{s.label}</th>
+                <th key={s.key}>{fill(s.label)}</th>
               ))}
               {extraColumns.map((c) => (
-                <th key={c.key}>{c.label}</th>
+                <th key={c.key}>{fill(c.label)}</th>
               ))}
             </tr>
           </thead>
@@ -164,7 +207,7 @@ export default function BenchmarkChart({src, xKey, xLabel, baseline, series, ext
                   );
                 })}
                 {extraColumns.map((c) => (
-                  <td key={c.key}>{row[c.key]}</td>
+                  <td key={c.key}>{formatCell(row[fill(c.key)])}</td>
                 ))}
               </tr>
             ))}
@@ -175,7 +218,8 @@ export default function BenchmarkChart({src, xKey, xLabel, baseline, series, ext
       )}
 
       <div className={styles.meta}>
-        backend: {data.backend} · device: {data.device} · generated {data.generated}
+        {data.machine ? `${data.machine} · ` : ''}backend: {data.backend}
+        {data.local_devices > 1 ? ` (${data.local_devices} devices)` : ''} · generated {data.generated}
       </div>
     </div>
   );

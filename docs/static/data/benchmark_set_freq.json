@@ -1,5 +1,6 @@
 {
   "generated": "2026-12-05",
+  "machine": "Apple M1 Pro",
   "backend": "cpu",
   "device": "TFRT_CPU_0",
   "ndim": 3,

@@ -87,23 +87,26 @@ FFTjax's two elastic solver formulations ([`problems.elastic.solve_elastic`](htt
 a fixed quad_rve (square-packed 2-fiber composite, `generation.rve.make_square_composite_rve`, n³
 cubes): glass fiber in an epoxy matrix (E=70 GPa vs. 3 GPa, ν=0.20/0.35, Vf≈50%), under a
 prescribed macroscopic shear strain. The ~23x stiffness contrast makes both CG solvers actually
-iterate. **Compile** is the first call (setup, trace, XLA compile, and run); **Run** is a warm,
-already compiled solve. Both on one device.
+iterate. **Compile** is the first solve (trace, XLA compile, and run); **Run** is a warm, already
+compiled solve; the one-off setup (Green operator, stiffness field) is in the table view. Pick the
+device count with **Devices** (domain decomposition, see below).
 
 <BenchmarkChart
   src="/data/benchmark_elastic_scaling.json"
   xKey="elements"
   xLabel="grid elements (n³)"
   series={[
-    {key: 'ls_compile_ms', label: 'Lippmann-Schwinger — Compile', color: '#e16462'},
-    {key: 'ls_run_ms', label: 'Lippmann-Schwinger — Run', color: '#6a00a8'},
-    {key: 'disp_compile_ms', label: 'Displacement — Compile', color: '#fca636'},
-    {key: 'disp_run_ms', label: 'Displacement — Run', color: '#b12a90'},
+    {key: 'ls_d{d}_compile_ms', label: 'Lippmann-Schwinger — Compile', color: '#e16462'},
+    {key: 'ls_d{d}_run_ms', label: 'Lippmann-Schwinger — Run', color: '#6a00a8'},
+    {key: 'disp_d{d}_compile_ms', label: 'Displacement — Compile', color: '#fca636'},
+    {key: 'disp_d{d}_run_ms', label: 'Displacement — Run', color: '#b12a90'},
   ]}
   extraColumns={[
     {key: 'volume_fraction', label: 'Vf'},
-    {key: 'ls_d1_cg_iterations', label: 'LS CG iterations'},
-    {key: 'disp_d1_cg_iterations', label: 'Disp. CG iterations'},
+    {key: 'ls_d{d}_setup_ms', label: 'LS setup [ms]'},
+    {key: 'disp_d{d}_setup_ms', label: 'Disp. setup [ms]'},
+    {key: 'ls_d{d}_cg_iterations', label: 'LS CG iterations'},
+    {key: 'disp_d{d}_cg_iterations', label: 'Disp. CG iterations'},
   ]}
 />
 
@@ -120,48 +123,34 @@ already compiled solve. Both on one device.
 ## Domain decomposition
 
 One grid split across devices: x-slabs per device, a slab-decomposed distributed FFT, and the
-whole CG under one `shard_map` (`operators.fft_distributed`). On this CPU the devices are 8
+whole CG under one `shard_map` (`operators.fft_distributed`). On the M1 Pro the devices are 8
 virtual CPU devices (`FFTJAX_CPU_DEVICES`, default auto), which share the same cores and memory.
 On GPUs each device is a real GPU with its own memory, so the split also raises the largest
-grid that fits. The charts show the warm solve time per device count; switch the metric to
-**speedup** to see it relative to one device. Decomposed results match the single-device solve
-to ≤ 4e-12 (relative), with identical CG iteration counts.
+grid that fits. The charts show the warm solve time per device count for the chosen
+**Formulation**; switch the metric to **speedup** to see it relative to one device. Decomposed
+results match the single-device solve to ≤ 4e-12 (relative), with identical CG iteration counts.
 
 ### Square cell, n³ cubes
 
-Lippmann-Schwinger:
-
 <BenchmarkChart
   src="/data/benchmark_elastic_scaling.json"
   xKey="elements"
   xLabel="grid elements (n³)"
-  baseline="ls_d1_run_ms"
+  baseline="{f}_d1_run_ms"
+  baselineLabel="1 device"
+  selectors={[{name: 'f', label: 'Formulation', options: [
+    {value: 'ls', label: 'Lippmann-Schwinger'},
+    {value: 'disp', label: 'Displacement-based'},
+  ]}]}
   series={[
-    {key: 'ls_d1_run_ms', label: '1 device', color: '#8a8a8a'},
-    {key: 'ls_d2_run_ms', label: '2 devices', color: '#fca636'},
-    {key: 'ls_d4_run_ms', label: '4 devices', color: '#e16462'},
-    {key: 'ls_d8_run_ms', label: '8 devices', color: '#6a00a8'},
+    {key: '{f}_d1_run_ms', label: '1 device', color: '#8a8a8a'},
+    {key: '{f}_d2_run_ms', label: '2 devices', color: '#fca636'},
+    {key: '{f}_d4_run_ms', label: '4 devices', color: '#e16462'},
+    {key: '{f}_d8_run_ms', label: '8 devices', color: '#6a00a8'},
   ]}
   extraColumns={[
-    {key: 'ls_d8_max_rel_err_vs_1dev', label: 'max rel. diff (8 vs 1)'},
-  ]}
-/>
-
-Displacement-based:
-
-<BenchmarkChart
-  src="/data/benchmark_elastic_scaling.json"
-  xKey="elements"
-  xLabel="grid elements (n³)"
-  baseline="disp_d1_run_ms"
-  series={[
-    {key: 'disp_d1_run_ms', label: '1 device', color: '#8a8a8a'},
-    {key: 'disp_d2_run_ms', label: '2 devices', color: '#fca636'},
-    {key: 'disp_d4_run_ms', label: '4 devices', color: '#e16462'},
-    {key: 'disp_d8_run_ms', label: '8 devices', color: '#6a00a8'},
-  ]}
-  extraColumns={[
-    {key: 'disp_d8_max_rel_err_vs_1dev', label: 'max rel. diff (8 vs 1)'},
+    {key: '{f}_d1_cg_iterations', label: 'CG iterations'},
+    {key: '{f}_d8_max_rel_err_vs_1dev', label: 'max rel. diff (8 vs 1)'},
   ]}
 />
 
@@ -171,44 +160,28 @@ The use case of the cure and fracture scripts: a random fiber packing (Catalanot
 `generation.rve.make_random_composite_rve`, 8 voxels per fiber radius, Vf≈50%) from 152² (56
 fibers) to 1040² (2688 fibers), same materials and load.
 
-Lippmann-Schwinger:
-
 <BenchmarkChart
   src="/data/benchmark_elastic_scaling_random2d.json"
   xKey="elements"
   xLabel="grid elements (2-D)"
-  baseline="ls_d1_run_ms"
+  baseline="{f}_d1_run_ms"
+  baselineLabel="1 device"
+  selectors={[{name: 'f', label: 'Formulation', options: [
+    {value: 'ls', label: 'Lippmann-Schwinger'},
+    {value: 'disp', label: 'Displacement-based'},
+  ]}]}
   series={[
-    {key: 'ls_d1_run_ms', label: '1 device', color: '#8a8a8a'},
-    {key: 'ls_d2_run_ms', label: '2 devices', color: '#fca636'},
-    {key: 'ls_d4_run_ms', label: '4 devices', color: '#e16462'},
-    {key: 'ls_d8_run_ms', label: '8 devices', color: '#6a00a8'},
+    {key: '{f}_d1_run_ms', label: '1 device', color: '#8a8a8a'},
+    {key: '{f}_d2_run_ms', label: '2 devices', color: '#fca636'},
+    {key: '{f}_d4_run_ms', label: '4 devices', color: '#e16462'},
+    {key: '{f}_d8_run_ms', label: '8 devices', color: '#6a00a8'},
   ]}
   extraColumns={[
     {key: 'n_fibers', label: 'fibers'},
-    {key: 'ls_d8_max_rel_err_vs_1dev', label: 'max rel. diff (8 vs 1)'},
+    {key: '{f}_d1_cg_iterations', label: 'CG iterations'},
+    {key: '{f}_d8_max_rel_err_vs_1dev', label: 'max rel. diff (8 vs 1)'},
   ]}
 />
-
-Displacement-based:
-
-<BenchmarkChart
-  src="/data/benchmark_elastic_scaling_random2d.json"
-  xKey="elements"
-  xLabel="grid elements (2-D)"
-  baseline="disp_d1_run_ms"
-  series={[
-    {key: 'disp_d1_run_ms', label: '1 device', color: '#8a8a8a'},
-    {key: 'disp_d2_run_ms', label: '2 devices', color: '#fca636'},
-    {key: 'disp_d4_run_ms', label: '4 devices', color: '#e16462'},
-    {key: 'disp_d8_run_ms', label: '8 devices', color: '#6a00a8'},
-  ]}
-  extraColumns={[
-    {key: 'n_fibers', label: 'fibers'},
-    {key: 'disp_d8_max_rel_err_vs_1dev', label: 'max rel. diff (8 vs 1)'},
-  ]}
-/>
-
 
 :::note[How to read it]
 - On CPU the gain comes from running the per-slab FFTs and voxel-wise products in parallel

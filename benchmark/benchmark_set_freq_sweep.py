@@ -47,6 +47,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from operators.green import build_freq_grid
+from utils.devices import machine_name
 
 try:
     import pyfftw
@@ -187,7 +188,8 @@ def main(forward: list[str]) -> None:
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w") as f:
         json.dump({
-            "generated": datetime.date.today().isoformat(), "backend": jax.default_backend(),
+            "generated": datetime.date.today().isoformat(), "machine": machine_name(),
+            "backend": jax.default_backend(),
             "device": str(jax.devices()[0]), "ndim": 3, "fft_dtype": "complex128",
             "fftw": f"pyfftw {pyfftw.__version__}, FFTW_MEASURE, {fftw_build()}" if pyfftw else None,
             "fftw_threads_mt": THREADS, "numpy": np.__version__, "jax": jax.__version__,
