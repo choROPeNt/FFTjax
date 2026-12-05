@@ -13,7 +13,7 @@ import jax
 
 # auto only: guards tiny grids, where the slab exchange costs more than it
 # saves. Measured on CPU: 2 devices still win at 32^2 (512 voxels each), 8 at
-# 104^2 (benchmark/benchmark_domain_decomposition.py).
+# 104^2 (benchmark/benchmark_elastic_scaling.py).
 MIN_VOXELS_PER_DEVICE = 512
 
 _decompose: str | int = "auto"

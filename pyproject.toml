@@ -24,6 +24,7 @@ dependencies = [
 [project.optional-dependencies]
 cuda = ["jax[cuda13]"]
 tpu = ["jax[tpu]"]
+benchmark = ["pyfftw"]          # FFTW3 column of benchmark/benchmark_set_freq_sweep.py
 
 [project.urls]
 Homepage = "https://github.com/choROPeNt/FFTjax"
