@@ -7,7 +7,7 @@ gradient/divergence, not just a Laplacian), and
 pure gradient-BC and mixed flux-BC). All three use
 ``operators.fft_distributed.distributed_fft_flat``/``distributed_ifft_flat``
 as drop-in replacements for their own ``fft_``/``ifft_`` closures -- see
-``test_problems_mechanics_distributed.py`` for the same primitive wired into
+``test_problems_elastic_distributed.py`` for the same primitive wired into
 the vector (elasticity) solvers.
 
 Same isolation caveat as the other ``dev_pmap`` tests: run standalone, not

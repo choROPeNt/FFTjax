@@ -1,84 +1,30 @@
 """
-Mechanical (elasticity) problem: build C(x), pick a formulation, solve.
-
-``solve_mechanics`` is the entry point (single or load-stepped, always a list
-of IncrementResult whose ``.solution`` is a ``MechanicsIncrement``).
-``solve_displacement_based_nonlinear`` is the Newton-CG driver for nonlinear
-local laws (e.g. plasticity, one ``InelasticIncrement`` per load point); it
-takes the caller's ``local_update`` instead of assembling materials.
+Nonlinear mechanics: ``solve_displacement_based_nonlinear`` is the Newton-CG
+driver for nonlinear local laws (e.g. plasticity, one ``InelasticIncrement``
+per load point); it takes the caller's ``local_update`` instead of assembling
+materials. The linear elastic problem is problems.elastic.
 """
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from functools import partial
-from typing import Any, Callable, NamedTuple, Sequence, Tuple
+from typing import Any, Callable, NamedTuple, Tuple
 from math import prod
 
 from jax import jit
 import jax.numpy as jnp
 import numpy as np
 
-from materialmodels.assembly import assemble_C_field
 from operators.fft_distributed import distributed_fft_flat, distributed_ifft_flat
-from operators.galerkin import build_galerkin_projector
-from operators.green import build_freq_grid, build_reference_green_operator, nyquist_safe_xi
+from operators.green import nyquist_safe_xi
 from post.fields import homogenize, macroscopic_response, mechanical_fields
-from problems.incremental import IncrementResult, Observer, solve_stepping
-from solvers.elliptic.base import EllipticSolver
-from solvers.elliptic.vector.displacement_based import DisplacementBasedSolver
-from solvers.elliptic.vector.fourier_galerkin import FourierGalerkinSolver
-from solvers.elliptic.vector.lippmann_schwinger import LippmannSchwingerSolver
 from solvers.elliptic.vector.mixed_bc import (
     _ZERO_CONTROL, _active_pairs, macro_block_preconditioner, sv2sm as _sv2sm, sm2sv as _sm2sv,
 )
 from jax.scipy.sparse.linalg import gmres as _jax_gmres
 from solvers.krylov.cg import cg_solve, cg_solve_best
-from solvers.types import EllipticSolution, SolveStatus
+from solvers.types import SolveStatus
 from utils.monitor import format_status, get_monitor
-
-FORMULATIONS = ("lippmann_schwinger", "displacement", "fourier_galerkin")
-
-
-class MechanicsIncrement(NamedTuple):
-    """One elasticity increment: an ``EllipticSolution`` under mechanics names."""
-
-    solution: EllipticSolution
-
-    @property
-    def eps(self) -> jnp.ndarray:
-        """(3, 3, Nv) strain."""
-        return self.solution.grad
-
-    @property
-    def sigma(self) -> jnp.ndarray:
-        """(3, 3, Nv) stress."""
-        return self.solution.flux
-
-    @property
-    def delta(self) -> jnp.ndarray:
-        """(3, 3, Nv) strain correction from the CG solve."""
-        return self.solution.delta
-
-    @property
-    def eps_bar(self) -> jnp.ndarray:
-        """(3, 3) macroscopic strain, stress-controlled entries solved."""
-        return self.solution.grad_bar
-
-    @property
-    def converged(self) -> jnp.ndarray:
-        return self.solution.converged
-
-    def statuses(self) -> dict[str, SolveStatus]:
-        return {"cg": self.solution.status}
-
-    def macroscopic(self) -> dict[str, Any]:
-        """Homogenized response (``post.fields.macroscopic_response``)."""
-        return macroscopic_response(*homogenize(self.eps, self.sigma))
-
-    def fields(self, n: Tuple[int, ...], L: Tuple[float, ...]) -> dict[str, np.ndarray]:
-        """Strain, stress, von Mises and displacement grids for the writer."""
-        return mechanical_fields(self.eps, self.sigma, self.eps_bar, n, L)
-
 
 class InelasticIncrement(NamedTuple):
     """
@@ -113,147 +59,10 @@ class InelasticIncrement(NamedTuple):
         return macroscopic_response(*homogenize(self.eps, self.sigma))
 
     def fields(self, n: Tuple[int, ...], L: Tuple[float, ...]) -> dict[str, np.ndarray]:
-        """``MechanicsIncrement.fields`` plus the accumulated plastic strain ``strain_p``."""
+        """``ElasticIncrement.fields`` plus the accumulated plastic strain ``strain_p``."""
         fields = mechanical_fields(self.eps, self.sigma, self.eps_bar, n, L)
         fields["strain_p"] = np.asarray(self.state[1]).reshape(n).astype(np.float64)
         return fields
-
-
-def elastic_solver_from_op(
-    formulation: str,
-    n:           Tuple[int, ...],
-    op:          Any,
-    xi_flat:     jnp.ndarray,
-    control:     Tuple[Tuple[int, ...], ...] = _ZERO_CONTROL,
-    toler_lin:   float = 1e-6,
-    maxiter:     int = 1000,
-    n_devices:   int | None = None,
-) -> EllipticSolver:
-    """
-    The ``EllipticSolver`` of a formulation around an operator built once:
-    the reference Green operator (lippmann_schwinger) or Galerkin projector
-    (fourier_galerkin); displacement needs only ``xi_flat``.
-    """
-    if formulation == "lippmann_schwinger":
-        return LippmannSchwingerSolver(n, op, control, toler_lin, maxiter, n_devices=n_devices)
-    if formulation == "displacement":
-        return DisplacementBasedSolver(n, xi_flat, control, toler_lin, maxiter, n_devices=n_devices)
-    if formulation == "fourier_galerkin":
-        return FourierGalerkinSolver(n, op, control, toler_lin, maxiter, n_devices=n_devices)
-    raise ValueError(f"unknown formulation {formulation!r}, expected one of {FORMULATIONS}")
-
-
-def build_elastic_solver(
-    formulation: str,
-    n:           Tuple[int, ...],
-    L:           Tuple[float, ...],
-    materials:   list,
-    scheme:      str = "rotated",
-    control:     Tuple[Tuple[int, ...], ...] = _ZERO_CONTROL,
-    toler_lin:   float = 1e-6,
-    maxiter:     int = 1000,
-    n_devices:   int | None = None,
-) -> EllipticSolver:
-    """The ``EllipticSolver`` of a formulation; parameters as ``solve_mechanics``."""
-    if formulation == "lippmann_schwinger":
-        op = build_reference_green_operator(n, L, materials, scheme=scheme, n_devices=n_devices)
-    elif formulation == "fourier_galerkin":
-        op = build_galerkin_projector(n, L, scheme=scheme, n_devices=n_devices)
-    else:
-        op = None
-    xi_flat = build_freq_grid(n, L) if formulation == "displacement" else None
-    return elastic_solver_from_op(formulation, n, op, xi_flat, control, toler_lin, maxiter, n_devices)
-
-
-def _solve_mechanics_step(
-    n:           Tuple[int, ...],
-    L:           Tuple[float, ...],
-    phase:       jnp.ndarray,
-    materials:   list,
-    eps_bar:     jnp.ndarray,
-    formulation: str = "lippmann_schwinger",
-    scheme:      str = "rotated",
-    control:     Tuple[Tuple[int, ...], ...] = _ZERO_CONTROL,
-    stress_goal: jnp.ndarray | None = None,
-    toler_lin:   float = 1e-6,
-    maxiter:     int = 1000,
-    n_devices:   int | None = None,
-) -> MechanicsIncrement:
-    """One solve at a fixed macroscopic strain; parameters as ``solve_mechanics``."""
-    solver = build_elastic_solver(formulation, n, L, materials, scheme, control,
-                                  toler_lin, maxiter, n_devices)
-    C_field = assemble_C_field(materials, phase, n=n, n_devices=n_devices)
-    return MechanicsIncrement(solver.solve(C_field, eps_bar, stress_goal))
-
-
-def solve_mechanics(
-    n:            Tuple[int, ...],
-    L:            Tuple[float, ...],
-    phase:        jnp.ndarray,
-    materials:    list,
-    eps_bar:      jnp.ndarray,
-    stepping:     str = "single",
-    formulation:  str = "lippmann_schwinger",
-    scheme:       str = "rotated",
-    control:      Tuple[Tuple[int, ...], ...] | None = None,
-    stress_goal:  jnp.ndarray | None = None,
-    toler_lin:    float = 1e-6,
-    maxiter:      int = 1000,
-    n_devices:    int | None = None,
-    dt:           float | None = None,
-    dt_init:      float = 0.1,
-    dt_min:       float = 1e-4,
-    dt_max:       float = 0.5,
-    factor_inc:   float = 1.5,
-    factor_dec:   float = 0.5,
-    max_cutbacks: int = 5,
-    max_steps:    int = 1000,
-    observers:    Sequence[Observer] = (),
-) -> list[IncrementResult]:
-    """
-    Mechanical equilibrium on a phase-labelled periodic grid under a
-    macroscopic strain, optionally with mixed strain/stress control and load stepping.
-
-    Parameters
-    ----------
-    n, L        : grid shape and domain size
-    phase       : (Nv,) int phase index
-    materials   : material per phase
-    eps_bar     : (3, 3) macroscopic strain at t = 1; stress-controlled entries ignored
-    stepping    : "single" (one solve), "fixed" (increments of ``dt``) or
-                  "automatic" (adaptive with cutbacks, see problems.incremental)
-    formulation : "lippmann_schwinger" (reference medium; mixed BC by outer
-                  correction), "displacement" (true tangent, bordered CG) or
-                  "fourier_galerkin" (no reference medium, DC-identity mixed BC)
-    scheme      : "standard" or "rotated" (lippmann_schwinger, fourier_galerkin)
-    control     : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
-    stress_goal : (3, 3) macroscopic target stress, stress-controlled entries only (None = 0)
-    toler_lin, maxiter : CG tolerance and iteration cap
-    n_devices   : device cap for domain decomposition (None = all)
-    dt, dt_init, dt_min, dt_max, factor_inc, factor_dec, max_cutbacks, max_steps :
-                  load-stepping controls (``dt`` required for "fixed")
-    observers   : per-increment observers (IncrementalWriter, Monitor,
-                  StatsTable, callables), see problems.incremental
-
-    Returns
-    -------
-    list[IncrementResult], one per increment; ``.solution`` is a MechanicsIncrement
-    """
-    control = control if control is not None else _ZERO_CONTROL
-
-    def solve_fn(t: float) -> MechanicsIncrement:
-        return _solve_mechanics_step(
-            n, L, phase, materials, t * eps_bar,
-            formulation=formulation, scheme=scheme, control=control,
-            stress_goal=stress_goal, toler_lin=toler_lin, maxiter=maxiter,
-            n_devices=n_devices,
-        )
-
-    return solve_stepping(
-        solve_fn, stepping, observers, dt=dt,
-        dt_init=dt_init, dt_min=dt_min, dt_max=dt_max, factor_inc=factor_inc,
-        factor_dec=factor_dec, max_cutbacks=max_cutbacks, max_steps=max_steps,
-    )
 
 
 _LINEAR_SOLVERS = ("cg", "cg_best", "gmres")
@@ -525,7 +334,7 @@ def solve_displacement_based_nonlinear(
     kernels      : NewtonKernels for this problem (checked); None compiles per call
     state_on_failure : state returned when not converged: "initial" (default,
                    ``state_init``) or "trial" (return-mapped at the returned
-                   strain, for problems.fracture's driving force)
+                   strain, for problems.phasefield_fracture's driving force)
 
     Returns
     -------

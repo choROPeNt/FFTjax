@@ -68,7 +68,7 @@ def free_surface_control(i: int, j: int) -> tuple[tuple[int, int, int], ...]:
 def driven_component(eps_bar: Any) -> tuple[int, int]:
     """
     The one component a single-component (3, 3) eps_bar drives, so
-    ``free_surfaces`` works for tensor-driven configs (solve_fracture.py) as in
+    ``free_surfaces`` works for tensor-driven configs (solve_phasefield_fracture.py) as in
     resolve_cases. Raises ValueError unless exactly one upper-triangle entry is
     nonzero.
     """

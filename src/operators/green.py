@@ -4,6 +4,7 @@ import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on 
 
 from functools import partial
 
+import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
@@ -131,6 +132,14 @@ def build_green_operator(
     return jnp.where(safe[None, None, None, None, :], Gamma, 0.0)
 
 
+# Jitted: an eager shard_map of a fresh partial recompiles on every build.
+@partial(jax.jit, static_argnames=("scheme", "dx", "n_devices"))
+def _green_sharded(xi_flat, lam0, mu0, scheme, dx, n_devices):
+    """``build_green_operator`` as x-slabs across ``n_devices``."""
+    build_local = partial(build_green_operator, lam0=lam0, mu0=mu0, scheme=scheme, dx=dx)
+    return shard_voxel_tensor(build_local, xi_flat, n_devices)
+
+
 class GreenOperatorBasic(LinearOperator):
     """Green's operator, standard (Moulinec-Suquet) scheme. Self-adjoint."""
 
@@ -146,8 +155,7 @@ class GreenOperatorBasic(LinearOperator):
         xi_flat = build_freq_grid(self.n, self.L)
         resolved_n_devices = choose_device_count(self.n, self.n_devices)
         if resolved_n_devices > 1:
-            build_local = partial(build_green_operator, lam0=self.lam0, mu0=self.mu0, scheme='standard')
-            return shard_voxel_tensor(build_local, xi_flat, resolved_n_devices)
+            return _green_sharded(xi_flat, self.lam0, self.mu0, 'standard', None, resolved_n_devices)
         return build_green_operator(xi_flat, self.lam0, self.mu0, scheme='standard')
 
     def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
@@ -178,8 +186,8 @@ class GreenOperatorWillot(GreenOperatorBasic):
         xi_flat = build_freq_grid(self.n, self.L)
         resolved_n_devices = choose_device_count(self.n, self.n_devices)
         if resolved_n_devices > 1:
-            build_local = partial(build_green_operator, lam0=self.lam0, mu0=self.mu0, scheme='rotated', dx=self.dx)
-            return shard_voxel_tensor(build_local, xi_flat, resolved_n_devices)
+            dx = tuple(float(h) for h in self.dx)
+            return _green_sharded(xi_flat, self.lam0, self.mu0, 'rotated', dx, resolved_n_devices)
         return build_green_operator(xi_flat, self.lam0, self.mu0, scheme='rotated', dx=self.dx)
 
 

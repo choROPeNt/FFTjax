@@ -4,7 +4,7 @@ Standalone test for materialmodels.phasefield.drucker_prager
 phase-field damage through the effective stress -- and for the assembly and
 driver wiring that carries it
 (materialmodels.assembly.assemble_inelastic_pff_local_update,
-problems.fracture's "newton" staggered path).
+problems.phasefield_fracture's "newton" staggered path).
 
 Ten checks
 ----------
@@ -37,17 +37,17 @@ Ten checks
 7. Driving force: drive - psi_pos must equal beta_p*W_p exactly, and psi_pos
    must demonstrably be built on the ELASTIC strain (assert it differs from
    the total-strain split once plastic, or the check proves nothing).
-8. Through the real driver: problems.fracture.solve_fracture on a seeded
+8. Through the real driver: problems.phasefield_fracture.solve_phasefield_fracture on a seeded
    cube must auto-select the newton path, converge, crack, and SOFTEN; and
    macroscopic tension must damage more than compression of the same
    magnitude -- the pressure sensitivity surviving into fracture, which is
    the point of this model over a brittle matrix.
-9. Guard rails: lippmann_schwinger raises, solve_fracture_fixed raises, and
+9. Guard rails: lippmann_schwinger raises, solve_phasefield_fracture_fixed raises, and
    both other assembly combinators raise rather than silently driving this
    material undegraded.
-10. The Newton warm start across increments (problems.fracture's eps_init):
+10. The Newton warm start across increments (problems.phasefield_fracture's eps_init):
    restarting a mixed-BC sweep from its own converged strain must pass the
-   first Newton residual check, and solve_fracture_incremental must thread
+   first Newton residual check, and solve_phasefield_fracture_incremental must thread
    the previous increment's strain far enough past the peak that a cold
    first sweep would fail.
 
@@ -75,7 +75,7 @@ from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
 from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
 from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
 from materialmodels.phasefield.splits import amor_split
-from problems.fracture import solve_fracture, solve_fracture_fixed, solve_fracture_incremental
+from problems.phasefield_fracture import solve_phasefield_fracture, solve_phasefield_fracture_fixed, solve_phasefield_fracture_incremental
 
 E, NU, SY, H = 3.76e3, 0.39, 56.1, 1.0e3
 A_F, A_G, GC = 0.13, 0.05, 6.4e-4
@@ -390,14 +390,14 @@ _SOLVE_KW = dict(formulation="displacement", toler_lin=1e-8, maxiter_cg=600,
 
 def _pull(eps11, n_steps=6):
     """Load-step to eps11 and return the (sigma_11, d_max, alpha_max) history."""
-    # eps_init threaded exactly as solve_fracture_incremental does it. Without
+    # eps_init threaded exactly as solve_phasefield_fracture_incremental does it. Without
     # it the last increments here start Newton cold, which past the peak can
     # fail or not depending on round-off -- see check 10.
     d, Hh, st, eps = d_seed, H_seed, None, None
     hist = []
     for k in range(1, n_steps + 1):
         eb = jnp.zeros((3, 3)).at[0, 0].set(eps11 * k / n_steps)
-        sol = solve_fracture(n8, L8, phase8, [mat8], eb, l0_8, None, d, Hh,
+        sol = solve_phasefield_fracture(n8, L8, phase8, [mat8], eb, l0_8, None, d, Hh,
                              state_init=st, eps_init=eps, **_SOLVE_KW)
         d, Hh, st, eps = sol.d, sol.H, (sol.eps_p, sol.alpha, sol.W_p), sol.eps
         hist.append((float(jnp.mean(sol.sigma[0, 0])), float(jnp.max(sol.d)),
@@ -447,12 +447,12 @@ def _raises(fn, needle, what):
 
 
 eb9 = jnp.zeros((3, 3)).at[0, 0].set(0.01)
-_raises(lambda: solve_fracture(n8, L8, phase8, [mat8], eb9, l0_8, None,
+_raises(lambda: solve_phasefield_fracture(n8, L8, phase8, [mat8], eb9, l0_8, None,
                                d_seed, H_seed, formulation="lippmann_schwinger"),
         "cannot be used with a stateful", "lippmann_schwinger + coupled material")
-_raises(lambda: solve_fracture_fixed(n8, L8, phase8, [mat8], eb9, l0_8, None,
+_raises(lambda: solve_phasefield_fracture_fixed(n8, L8, phase8, [mat8], eb9, l0_8, None,
                                      d_seed, H_seed, formulation="displacement"),
-        "cannot take a stateful", "solve_fracture_fixed + coupled material")
+        "cannot take a stateful", "solve_phasefield_fracture_fixed + coupled material")
 
 eps9 = _sym(jnp.array(rng.normal(scale=0.01, size=(3, 3, Nv8)).transpose(2, 0, 1))
             ).transpose(1, 2, 0)
@@ -500,15 +500,15 @@ kw10 = dict(_SOLVE_KW, control=ctrl10)
 d10, H10, st10, eps10 = d_seed, H_seed, None, None
 for k in (1, 2):
     eb = jnp.zeros((3, 3)).at[0, 0].set(0.002 * k)
-    s10 = solve_fracture(n8, L8, phase8, [mat8], eb, l0_8, None, d10, H10,
+    s10 = solve_phasefield_fracture(n8, L8, phase8, [mat8], eb, l0_8, None, d10, H10,
                          state_init=st10, eps_init=eps10, **kw10)
     assert bool(s10.converged), f"mixed-BC setup increment {k} did not converge"
     d10, H10, st10, eps10 = s10.d, s10.H, (s10.eps_p, s10.alpha, s10.W_p), s10.eps
 eb10 = jnp.zeros((3, 3)).at[0, 0].set(0.006)
 kw10_one = dict(kw10, maxiter_st=1)
-one = solve_fracture(n8, L8, phase8, [mat8], eb10, l0_8, None, d10, H10,
+one = solve_phasefield_fracture(n8, L8, phase8, [mat8], eb10, l0_8, None, d10, H10,
                      state_init=st10, eps_init=eps10, **kw10_one)
-again = solve_fracture(n8, L8, phase8, [mat8], eb10, l0_8, None, d10, H10,
+again = solve_phasefield_fracture(n8, L8, phase8, [mat8], eb10, l0_8, None, d10, H10,
                        state_init=st10, eps_init=one.eps, **kw10_one)
 lat = float(jnp.mean(one.eps[1, 1]))
 print(f"[10] mixed BC, one sweep: nr={int(one.mechanics.status.iterations)} (alpha_max="
@@ -521,14 +521,14 @@ assert int(again.mechanics.status.iterations) == 1, (
     f"restart from a converged strain took {int(again.mechanics.status.iterations)} Newton iterations "
     "-- eps_init is not being split back into the state it came from")
 
-# (b) solve_fracture_incremental must thread it. Pulled this far past the
+# (b) solve_phasefield_fracture_incremental must thread it. Pulled this far past the
 # peak, a first sweep started from the uniform eps_bar fails Newton, and
 # stepping="fixed" raises on the first increment that does not converge.
-res10 = solve_fracture_incremental(
+res10 = solve_phasefield_fracture_incremental(
     n8, L8, phase8, [mat8], jnp.zeros((3, 3)).at[0, 0].set(0.016), l0_8, None,
     d_seed, H_seed, stepping="fixed", dt_step=1.0 / 8, **_SOLVE_KW)
 sig10 = [float(jnp.mean(r.solution.sigma[0, 0])) for r in res10]
-print("[10] solve_fracture_incremental, 8 fixed steps to eps_11=0.016: "
+print("[10] solve_phasefield_fracture_incremental, 8 fixed steps to eps_11=0.016: "
       f"sigma_11 = {' '.join(f'{s:.3g}' for s in sig10)}")
 assert all(bool(r.solution.mechanics.converged) for r in res10)
 assert all(s > 0.0 for s in sig10), \

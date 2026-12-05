@@ -2,7 +2,7 @@
 
 import jax.numpy as jnp
 
-from problems.mechanics import solve_mechanics
+from problems.elastic import solve_elastic
 
 
 def effective_modulus(
@@ -22,7 +22,7 @@ def effective_modulus(
 
     Parameters
     ----------
-    phase, materials, n, L : as solve_mechanics
+    phase, materials, n, L : as solve_elastic
     component : (i, i); shear is not supported
     eps0      : applied strain
     toler_lin, maxiter : CG tolerance and cap
@@ -44,7 +44,7 @@ def effective_modulus(
     stress_goal = jnp.zeros((3, 3))
     eps_bar = jnp.zeros((3, 3)).at[i, i].set(eps0)
 
-    results = solve_mechanics(
+    results = solve_elastic(
         n, L, phase, materials, eps_bar,
         formulation="displacement", control=control, stress_goal=stress_goal,
         toler_lin=toler_lin, maxiter=maxiter,

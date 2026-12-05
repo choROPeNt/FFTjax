@@ -1,18 +1,18 @@
 # Six base load cases in one run — same microstructure and materials as
-# configs/simulation/mechanics_example.yaml, with eps_bar/control/stress_bar
+# configs/simulation/elastic_example.yaml, with eps_bar/control/stress_bar
 # replaced by loading.cases: base6. Geometry and materials are per-RVE, not
-# per-case, so scripts/simulation/solve_mechanics.py reads and assembles
+# per-case, so scripts/simulation/solve_elastic.py reads and assembles
 # them ONCE and then loops the six cases.
-# {mechanics.input.stem} → "rve_random_phi-0.35_seed-67"  (used in output path)
+# {elastic.input.stem} → "rve_random_phi-0.35_seed-67"  (used in output path)
 #
 # `input` below must already exist -- generate it first with
 # scripts/generation/generate_rve.py (see configs/generation/rve_random.yaml).
 
-mechanics:
+elastic:
   input: output/generation/rve_random_phi-0.35_seed-67.xdmf
 
   # indexed by 0-based phase id (0=matrix, 1=fibre) -- same materials as
-  # mechanics_example.yaml.
+  # elastic_example.yaml.
   materials:
     - model: isotropic_elastic
       E:    3.760e3              # MPa
@@ -38,11 +38,11 @@ mechanics:
     # Each case drives its own component and leaves every other macroscopic
     # stress zero, normals and shears alike -- the mask is derived per case,
     # which the one fixed
-    # `control` mechanics_example.yaml spells out by hand cannot do across
+    # `control` elastic_example.yaml spells out by hand cannot do across
     # six cases.
     free_surfaces: true
 
-    # ENGINEERING strain, same magnitude as mechanics_example.yaml's
+    # ENGINEERING strain, same magnitude as elastic_example.yaml's
     # eps_bar[0,0]: eps_bar[i,i] = gamma_max for a normal case,
     # eps_bar[i,j] = gamma_max/2 for a shear one, so all six cases are the
     # same size of load. Reached in ONE solve -- `stepping` below owns the
@@ -61,4 +61,4 @@ mechanics:
     mode: single
 
 output:  output/simulation
-jobname: "{mechanics.input.stem}_base6"
+jobname: "{elastic.input.stem}_base6"

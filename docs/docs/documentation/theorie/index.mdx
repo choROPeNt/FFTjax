@@ -63,8 +63,8 @@ elliptic solve in the project (mechanical, damage, thermal):
 **Solution types** — every elliptic solver (elasticity and conduction) returns one
 physics-neutral `EllipticSolution` (`solvers/types.py`: `grad`, `flux`, `delta`, `grad_bar`,
 `status`). A `SolveStatus(converged, iterations, residual)` is what every iterative solve reports
-(the CG drivers, the staggered loop), and what the monitor prints and `StatsTable` records. Each problem wraps it in its own increment class — `MechanicsIncrement`,
-`InelasticIncrement`, `ThermalIncrement`, `FractureIncrement` (`problems/`) — which names the
+(the CG drivers, the staggered loop), and what the monitor prints and `StatsTable` records. Each problem wraps it in its own increment class — `ElasticIncrement`,
+`InelasticIncrement`, `ThermalIncrement`, `PhaseFieldFractureIncrement` (`problems/`) — which names the
 fields physically (`eps`/`sigma`, `grad_T`/`flux`, `d`/`H`) and knows its `macroscopic()`
 response and writer `fields()`. All are `NamedTuple`s (JAX pytrees, safe through
 `jit`/`grad`/`vmap`).

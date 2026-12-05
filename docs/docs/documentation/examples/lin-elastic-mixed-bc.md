@@ -10,7 +10,7 @@ under (axial extension imposed at the grips, lateral surfaces free to contract v
 effect). The point is to measure the composite's effective Poisson's ratios, which a fully
 strain-constrained case cannot show.
 
-This uses `problems.mechanics.solve_mechanics(..., formulation="displacement", control=...)`, the
+This uses `problems.elastic.solve_elastic(..., formulation="displacement", control=...)`, the
 displacement-based solver — required here because the reference-medium (`lippmann_schwinger`)
 formulation can't do stress-controlled macroscopic directions at all; our fibre/matrix composite is
 heterogeneous, so this is the correct choice.
@@ -21,7 +21,7 @@ import numpy as np
 
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.mechanics import solve_mechanics
+from problems.elastic import solve_elastic
 from post.fields import field_to_grid, compute_displacement
 
 # Composite RVE: square-packed 2-fibre geometry, same as the Linear-Elastic example.
@@ -58,7 +58,7 @@ stress_goal = jnp.array([
     [0.0, 0.0, 0.0],
 ])
 
-results = solve_mechanics(
+results = solve_elastic(
     n, L, phase, materials, eps_bar,
     formulation="displacement", control=control, stress_goal=stress_goal,
     toler_lin=1e-6, maxiter=2000,
@@ -128,6 +128,6 @@ linked via the Colab badge above.
 - A cheaper homogeneous-only mixed-BC variant reusing the fixed reference-medium Green's operator
   (the old `dstrain_nw_cg_mixed`) hasn't been ported to the new layout yet —
   `formulation="displacement"` above is currently the only way to do mixed BC, heterogeneous or not.
-- See `problems.fracture.solve_fracture` and the [Phase-Field Fracture example](./phase-field.md)
+- See `problems.phasefield_fracture.solve_phasefield_fracture` and the [Phase-Field Fracture example](./phase-field.md)
   for coupling this kind of mechanical solve to damage evolution (`formulation="displacement"` is
   supported there too, via the same `control` argument).

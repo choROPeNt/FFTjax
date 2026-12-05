@@ -96,7 +96,7 @@ def solve_thermal(
 ) -> list[IncrementResult]:
     """
     Steady-state conduction under a macroscopic gradient, optionally with
-    mixed gradient/flux control and load stepping (as solve_mechanics; for
+    mixed gradient/flux control and load stepping (as solve_elastic; for
     linear conduction "single" suffices).
 
     Parameters

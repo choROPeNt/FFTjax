@@ -2,14 +2,14 @@
 Progress and timing reports for every solve, from one place.
 
 The solve layers -- problems.incremental's increments and cutback attempts,
-problems.mechanics's Newton iterations, problems.fracture's staggered
+problems.mechanics's Newton iterations, problems.phasefield_fracture's staggered
 sweeps, the field writes -- each open a timed *stage* here instead of
 printing and timing on their own. A driver script (or notebook) activates
 one Monitor for the run; how much of that nesting is printed is one setting,
 the deepest level shown (``LEVELS``)::
 
     with Monitor(level="increment"):          # prints the dated "Started:" banner
-        solve_mechanics(...)                  # library code: get_monitor().stage(...)
+        solve_elastic(...)                  # library code: get_monitor().stage(...)
                                               # on exit: solver totals + timing summary
 
 Library code never takes a monitor argument -- it calls ``get_monitor()``,

@@ -1,5 +1,5 @@
 """
-Batch-size scaling benchmark for jax.vmap(solve_mechanics), companion to
+Batch-size scaling benchmark for jax.vmap(solve_elastic), companion to
 notebooks/mechanics/lin-elastic_strain_vmap.ipynb.
 
 Every load path in the batch is the *same* macroscopic strain (in-plane
@@ -40,8 +40,8 @@ import numpy as np
 
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.mechanics import solve_mechanics
-from problems.mechanics import MechanicsIncrement
+from problems.elastic import solve_elastic
+from problems.elastic import ElasticIncrement
 
 BATCH_SIZES = [1, 2, 4, 8, 16, 32, 64 , 128, 256, 512, 1024, 2048, 4096, 4608, 5120,5632, 6144]
 REPEATS     = 5
@@ -93,10 +93,10 @@ def bench(B, solve_one, solve_one_jit, n, L, phase, materials):
         run_loop, REPEATS, lambda outs: jax.block_until_ready(outs),
     )
 
-    # solve_mechanics always returns list[IncrementResult] (one element here,
-    # stepping="single") -- [0].solution is the batched MechanicsIncrement.
-    sol_batch = cast(MechanicsIncrement, out[0].solution)
-    sol_loop  = [cast(MechanicsIncrement, r[0].solution) for r in loop_out]
+    # solve_elastic always returns list[IncrementResult] (one element here,
+    # stepping="single") -- [0].solution is the batched ElasticIncrement.
+    sol_batch = cast(ElasticIncrement, out[0].solution)
+    sol_loop  = [cast(ElasticIncrement, r[0].solution) for r in loop_out]
     converged = bool(jnp.all(sol_batch.converged))
     tau_xy_batch = float(jnp.mean(sol_batch.sigma[:, 1, 0]))
     tau_xy_loop  = float(jnp.mean(sol_loop[0].sigma[1, 0]))
@@ -129,7 +129,7 @@ if __name__ == "__main__":
     materials = [matrix, fiber]
 
     def solve_one(eps_bar):
-        return solve_mechanics(
+        return solve_elastic(
             n, L, phase, materials, eps_bar,
             scheme="rotated", toler_lin=TOLER_LIN, maxiter=MAXITER,
         )

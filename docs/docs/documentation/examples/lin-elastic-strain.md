@@ -3,7 +3,7 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/mechanics/lin-elastic_strain.ipynb)
 
 A minimal walkthrough of FFTjax's strain-based Newton-CG elastic solver
-(`problems.mechanics.solve_mechanics`) on a **two-phase composite**: a glass-fiber
+(`problems.elastic.solve_elastic`) on a **two-phase composite**: a glass-fiber
 reinforcement in an epoxy matrix, arranged in a square-packed pattern via
 `generation.rve.make_square_composite_rve`, under a prescribed macroscopic strain.
 
@@ -44,7 +44,7 @@ print("X64 enabled:", utils.precision.X64_ENABLED,
 
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.mechanics import solve_mechanics
+from problems.elastic import solve_elastic
 from post.fields import field_to_grid, von_mises, compute_displacement, to_voigt
 
 # Composite RVE: square-packed 2-fibre geometry (Vf~0.5, 5 um fibre radius), a 1-voxel-thick slab
@@ -68,7 +68,7 @@ eps_bar = jnp.array([
     [0.0, 0.0, 0.0],
 ])
 
-results = solve_mechanics(
+results = solve_elastic(
     n, L, phase, materials, eps_bar,
     scheme="rotated", toler_lin=1e-6, maxiter=1000,
 )

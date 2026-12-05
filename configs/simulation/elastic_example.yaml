@@ -1,13 +1,13 @@
 # Mechanical homogenization config — loads a microstructure, solves under a
 # prescribed macroscopic strain.
-# {mechanics.input.stem} → "rve_random_phi-0.55_seed-67"  (used in output path)
+# {elastic.input.stem} → "rve_random_phi-0.55_seed-67"  (used in output path)
 #
 # `input` below must already exist -- generate it first with
 # scripts/generation/generate_rve.py (e.g. configs/generation/rve_random.yaml
 # for a randomly-packed periodic RVE; generation.rve.make_square_composite_rve
 # gives a quadratic/square-packed one, not yet wired to that script's CLI).
 
-mechanics:
+elastic:
   input: output/generation/rve_random_phi-0.35_seed-67.xdmf
   # input_L / input_dx (mm): domain size, for .npy or a bare .h5 only (no
   #   embedded length). Give exactly one -- the other is derived (L = n*dx).
@@ -78,7 +78,7 @@ mechanics:
   #   grows by factor_inc after a converged increment, shrinks by factor_dec
   #   and retries (up to max_cutbacks times) after a non-converged one.
   #   Only meaningfully exercised once a nonlinear (e.g. plastic) solve is
-  #   behind solve_mechanics -- pure linear elasticity always converges in
+  #   behind solve_elastic -- pure linear elasticity always converges in
   #   one CG solve, so cutback never actually triggers here, but the
   #   load-history (one written increment per step) is still useful.
   stepping:
@@ -93,4 +93,4 @@ mechanics:
     max_steps:    1000
 
 output:  output/simulation
-jobname: "{mechanics.input.stem}"
+jobname: "{elastic.input.stem}"

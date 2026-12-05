@@ -38,8 +38,8 @@ Gotchas:
   symmetric part, CODE_REVIEW.md R1, N3).
 - Newton cycling past the softening branch (small NEGATIVE stress under
   tension, irreproducible results) came from starting each increment at the
-  uniform eps_bar; problems.fracture threads ``eps_init`` (the previous
-  strain) for it. A caller driving solve_fracture directly must too.
+  uniform eps_bar; problems.phasefield_fracture threads ``eps_init`` (the previous
+  strain) for it. A caller driving solve_phasefield_fracture directly must too.
 - The tangent jumps across p_eff = 0 (g K vs K), as in PhaseFieldIsotropic.
 - A fully cracked voxel keeps flowing plastically while transmitting almost
   nothing; eps_p and alpha inside a crack are not meaningful.

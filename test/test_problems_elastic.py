@@ -1,9 +1,9 @@
 """
-Standalone test for solve_mechanics (problems/mechanics.py).
+Standalone test for solve_elastic (problems/elastic.py).
 
 Six checks
 ----------
-1. End-to-end parity -- solve_mechanics on the same glass-fiber/epoxy
+1. End-to-end parity -- solve_elastic on the same glass-fiber/epoxy
    composite RVE as notebooks/mechanics/lin-elastic_strain.ipynb and
    test_elliptic_vector_lippmann_schwinger.py must reproduce the known
    tau_xy (avg) = 7.625369 MPa result, going through the full wiring layer
@@ -33,7 +33,7 @@ Six checks
 
 Usage
 -----
-    python -m pytest test/test_problems_mechanics.py
+    python -m pytest test/test_problems_elastic.py
 """
 
 import os
@@ -51,8 +51,8 @@ import pytest
 
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.mechanics import solve_mechanics
-from problems.mechanics import MechanicsIncrement
+from problems.elastic import solve_elastic
+from problems.elastic import ElasticIncrement
 
 
 phase_np, n, L, phi_act = make_square_composite_rve(
@@ -73,7 +73,7 @@ eps_bar = jnp.array([
 
 # ── 1. end-to-end parity with the known notebook result ─────────────────────
 
-sol = cast(MechanicsIncrement, solve_mechanics(
+sol = cast(ElasticIncrement, solve_elastic(
     n, L, phase, materials, eps_bar,
     formulation="lippmann_schwinger", scheme="rotated",
     toler_lin=1e-6, maxiter=1000,
@@ -86,7 +86,7 @@ print(f"[1] rotated scheme: tau_xy = {tau_xy:.6f} MPa, converged={bool(sol.conve
 
 # ── 2. standard scheme runs and converges ────────────────────────────────────
 
-sol_std = cast(MechanicsIncrement, solve_mechanics(
+sol_std = cast(ElasticIncrement, solve_elastic(
     n, L, phase, materials, eps_bar,
     formulation="lippmann_schwinger", scheme="standard",
     toler_lin=1e-6, maxiter=2000,
@@ -99,7 +99,7 @@ print(f"[2] standard scheme: tau_xy = {float(jnp.mean(sol_std.sigma[1, 0])):.6f}
 
 # ── 3. displacement-based formulation runs, converges, and roughly agrees ────
 
-sol_disp = cast(MechanicsIncrement, solve_mechanics(
+sol_disp = cast(ElasticIncrement, solve_elastic(
     n, L, phase, materials, eps_bar,
     formulation="displacement",
     toler_lin=1e-6, maxiter=2000,
@@ -117,10 +117,10 @@ print(f"[3] displacement formulation: tau_xy = {tau_xy_disp:.6f} MPa, "
 # ── 4. unknown formulation/scheme raise clear errors ─────────────────────────
 
 with pytest.raises(ValueError):
-    solve_mechanics(n, L, phase, materials, eps_bar, formulation="bogus")
+    solve_elastic(n, L, phase, materials, eps_bar, formulation="bogus")
 
 with pytest.raises(ValueError):
-    solve_mechanics(n, L, phase, materials, eps_bar, scheme="bogus")
+    solve_elastic(n, L, phase, materials, eps_bar, scheme="bogus")
 
 
 # ── 4b. lippmann_schwinger + all-zero control tolerates a leftover macroscopic
@@ -128,7 +128,7 @@ with pytest.raises(ValueError):
 #
 # Regression test: with no stress-controlled entry, a (3, 3) stress_goal is
 # ignored (it once reached the pure-strain solve as a per-voxel field and crashed).
-sol_zero_control_leftover_goal = cast(MechanicsIncrement, solve_mechanics(
+sol_zero_control_leftover_goal = cast(ElasticIncrement, solve_elastic(
     n, L, phase, materials, eps_bar,
     formulation="lippmann_schwinger", scheme="rotated",
     control=((0, 0, 0), (0, 0, 0), (0, 0, 0)), stress_goal=jnp.zeros((3, 3)),
@@ -143,7 +143,7 @@ print("[4b] lippmann_schwinger + all-zero control + leftover (3,3) stress_goal: 
 
 # ── 5. fourier_galerkin formulation runs, converges, and roughly agrees ──────
 
-sol_fg = cast(MechanicsIncrement, solve_mechanics(
+sol_fg = cast(ElasticIncrement, solve_elastic(
     n, L, phase, materials, eps_bar,
     formulation="fourier_galerkin", scheme="rotated",
     toler_lin=1e-6, maxiter=2000,
@@ -170,13 +170,13 @@ stress_goal_mixed = jnp.array([
     [0.0,  0.0, 0.0],
 ])
 
-sol_fg_mixed = cast(MechanicsIncrement, solve_mechanics(
+sol_fg_mixed = cast(ElasticIncrement, solve_elastic(
     n, L, phase, materials, jnp.zeros((3, 3)),
     formulation="fourier_galerkin", scheme="rotated",
     control=control_mixed, stress_goal=stress_goal_mixed,
     toler_lin=1e-6, maxiter=2000,
 )[0].solution)
-sol_disp_mixed = cast(MechanicsIncrement, solve_mechanics(
+sol_disp_mixed = cast(ElasticIncrement, solve_elastic(
     n, L, phase, materials, jnp.zeros((3, 3)),
     formulation="displacement",
     control=control_mixed, stress_goal=stress_goal_mixed,

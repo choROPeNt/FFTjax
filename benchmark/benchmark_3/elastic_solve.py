@@ -5,7 +5,7 @@ TexGen export resolutions), looped over one at a time and, for each file,
 over every (formulation, scheme) pair in SOLVER_CONFIGS -- Lippmann-
 Schwinger with the rotated (GreenOperatorWillot) and standard
 (GreenOperatorBasic) schemes, the displacement-based formulation (scheme
-doesn't apply there, see solve_mechanics's own docstring), and the
+doesn't apply there, see solve_elastic's own docstring), and the
 reference-medium-free Fourier-Galerkin formulation (Vondrejc et al 2014;
 see notes/FOURIER_GALERKIN.md).
 
@@ -14,15 +14,15 @@ jax.local_device_count() devices -- genuinely memory-scaling: C_field, G
 and every CG state vector are built and kept as x-slab shards, never
 gathered onto one device (see materialmodels.assembly.assemble_C_field and
 the *_sharded solvers). On a single-device machine it's exactly the
-original single-device solve (see test/test_problems_mechanics_distributed.py).
+original single-device solve (see test/test_problems_elastic_distributed.py).
 Each row's ``n_devices_pmap`` field reports how many devices it used.
 Device memory columns are device 0's (each device holds ~1/n_devices).
 
 Tracks wall-clock read/jit/solve time and peak memory (host RSS, plus JAX
 device memory on GPU/TPU) per (file, solver) pair. jit_time_s is
-solve_mechanics's first call for that pair's grid shape (XLA trace + compile
+solve_elastic's first call for that pair's grid shape (XLA trace + compile
 + run -- lax.while_loop inside the CG solve always compiles to XLA on first
-use for a given shape, even with no explicit jax.jit on solve_mechanics
+use for a given shape, even with no explicit jax.jit on solve_elastic
 itself); solve_time_s is a second, identical call, which hits the now-warm
 compilation cache -- steady-state solve time with jit overhead no longer in it.
 
@@ -32,7 +32,7 @@ problem data is on the device, so the fixed runtime cost lands in
 ``solve_device_mb`` are each stage's own peak on top of what was live when
 it started (see stage_peak_mb -- flagged ``*_exact: False`` when the stage
 stayed under an earlier peak and only an upper bound is known).
-``problem_device_mb`` is the first solve_mechanics call's peak minus that
+``problem_device_mb`` is the first solve_elastic call's peak minus that
 baseline -- the grid's real device requirement -- with ``bytes_per_voxel``
 and ``max_voxels_at_limit`` (linear extrapolation to the allocator limit,
 ``device_limit_mb``) derived from it.
@@ -61,7 +61,7 @@ field-data output (see CLAUDE.md's IO conventions) -- one
 alongside the JSON summary in OUT_DIR, ONLY when --write-fields is passed
 (off by default -- the write itself costs real time/device memory on top
 of the solve at these grid sizes, not worth paying on every quick sweep).
-Same fields as MechanicsIncrement.fields() (post.fields.mechanical_fields),
+Same fields as ElasticIncrement.fields() (post.fields.mechanical_fields),
 written by hand rather than through an IncrementalWriter observer so
 yarn_index (not a production field) goes into the same increment.
 
@@ -96,8 +96,8 @@ from materialmodels.assembly import assemble_C_field
 from materialmodels.factory import build_material
 from operators.fft_distributed import choose_device_count
 from post.fields import homogenize
-from problems.mechanics import solve_mechanics
-from problems.mechanics import MechanicsIncrement
+from problems.elastic import solve_elastic
+from problems.elastic import ElasticIncrement
 from utils.io.reader import SimulationReader
 from utils.io.xdmf_writer import IncrementalWriter
 
@@ -124,7 +124,7 @@ MAXITER = 1000
 # GreenOperatorBasic for "lippmann_schwinger", and the equivalent rotated
 # vs. standard discretisation of the reference-medium-free projector for
 # "fourier_galerkin" (operators.galerkin.GalerkinProjector); passed through
-# unchanged for "displacement" too, where solve_mechanics ignores it.
+# unchanged for "displacement" too, where solve_elastic ignores it.
 SOLVER_CONFIGS: list[tuple[str, str, str]] = [
     ("ls_rotated",   "lippmann_schwinger", "rotated"),
     ("ls_standard",  "lippmann_schwinger", "standard"),
@@ -238,10 +238,10 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
     # solve itself -- an 18.5 GiB single allocation at 600x600x85, on every
     # formulation equally, since every one of them called this the same
     # unsharded way). n=n opts this into the same auto-sharded assembly
-    # solve_mechanics's own internal call now uses (see assemble_C_field's
+    # solve_elastic's own internal call now uses (see assemble_C_field's
     # docstring) -- without it, this standalone diagnostic call would OOM
     # and abort the whole (file, solver) subprocess before ever reaching
-    # the solve below, masking that the actual fix works. solve_mechanics
+    # the solve below, masking that the actual fix works. solve_elastic
     # below builds its own C_field again internally (no way to hand it a
     # precomputed one through that API), so this genuinely costs an extra
     # materials-assembly pass -- acceptable for a benchmark script, not
@@ -249,7 +249,7 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
     mem_before_materials = mem_snapshot(path, label, n, "inputs on device")
     jax.block_until_ready(assemble_C_field(materials, phase, n=n))
     # the returned C_field is dropped right away (never bound), so it is not
-    # resident during the solve below -- solve_mechanics builds its own.
+    # resident during the solve below -- solve_elastic builds its own.
     mem_after_materials = mem_snapshot(path, label, n, "materials")
 
     # First call: XLA trace + compile (lax.while_loop inside the CG solve
@@ -262,9 +262,9 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
     n_devices_pmap = choose_device_count(n)
 
     def _solve():
-        results = solve_mechanics(n, L, phase, materials, EPS_BAR, formulation=formulation,
+        results = solve_elastic(n, L, phase, materials, EPS_BAR, formulation=formulation,
                                    scheme=scheme, toler_lin=TOLER_LIN, maxiter=MAXITER)
-        sol = cast(MechanicsIncrement, results[0].solution)
+        sol = cast(ElasticIncrement, results[0].solution)
         jax.block_until_ready(sol.sigma)
         return sol
 
@@ -298,7 +298,7 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
     # Homogenized modulus from the already-solved fields -- no second solve.
     # eps_bar_h/sigma_bar_h are the *actual* volume averages (homogenize()),
     # not just the prescribed EPS_BAR, so this stays correct even if
-    # solve_mechanics didn't fully converge. This is the constrained
+    # solve_elastic didn't fully converge. This is the constrained
     # (pure-strain-BC) modulus, not a free-surface engineering modulus --
     # for the latter (with transverse Poisson's ratios), see
     # learning.extractors.effective_modulus, which needs its own separate
@@ -318,7 +318,7 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
         mem_after_materials["device"], mem_after_jit["device"])
 
     # The number to report / extrapolate with: everything the first
-    # solve_mechanics call (compile + solve -- the call that OOMs) needs on
+    # solve_elastic call (compile + solve -- the call that OOMs) needs on
     # the device *for this grid*, i.e. its peak minus the fixed runtime
     # baseline. Inputs (phase, orientations) are included, since they are
     # part of the problem. Only valid if the solve set the process peak

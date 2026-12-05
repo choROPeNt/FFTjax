@@ -70,7 +70,7 @@ import matplotlib.pyplot as plt
 
 from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
 from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
-from problems.fracture import solve_fracture
+from problems.phasefield_fracture import solve_phasefield_fracture
 
 print("JAX backend:", jax.default_backend())
 print("Devices:", jax.devices())
@@ -128,7 +128,7 @@ for label, material in CASES:
     print(f"\n=== {label} ===")
     print(material)
     # The brittle material takes the linear mechanical sub-solve and the
-    # plastic ones the Newton path -- solve_fracture picks per materials list,
+    # plastic ones the Newton path -- solve_phasefield_fracture picks per materials list,
     # so this loop needs no special-casing. formulation="displacement" is
     # required by the plastic cases and fine for the brittle one.
     d, Hh, state = d_seed, H_seed, None
@@ -137,7 +137,7 @@ for label, material in CASES:
           f"{'stag':>6s}{'nr':>4s}{'mech':>6s}")
     for k in range(1, N_STEPS + 1):
         eps_bar = jnp.zeros((3, 3)).at[0, 0].set(EPS_MAX * k / N_STEPS)
-        sol = solve_fracture(
+        sol = solve_phasefield_fracture(
             n, L, phase, [material], eps_bar, l0, None, d, Hh,
             formulation="displacement",
             toler_lin=1e-8, maxiter_cg=800,

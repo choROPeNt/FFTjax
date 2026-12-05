@@ -1,16 +1,16 @@
 """
-Multi-device scaling benchmark for jax.pmap(jax.vmap(solve_mechanics)),
+Multi-device scaling benchmark for jax.pmap(jax.vmap(solve_elastic)),
 companion to benchmark_vmap_batch_scaling.py (single-device batch-size
 scaling) -- same fixed RVE/materials/load path, but here B is split across
 n_devices physical devices (one pmap lane each, vmapped internally over its
 B/n_devices share) instead of all landing on one device.
 
-solve_mechanics needs no vmap/pmap-safe rewrite the way problems.fracture's
+solve_elastic needs no vmap/pmap-safe rewrite the way problems.phasefield_fracture's
 staggered PFF solve does: its CG solve (jax.scipy.sparse.linalg.cg) is
 already built on jax.lax.while_loop, a real JAX control-flow primitive that
 early-exits correctly per-lane under vmap/pmap -- unlike a Python-level
 `if converged: break`, which cannot vary per batch lane inside a trace (see
-problems.fracture.solve_fracture_fixed's docstring for why that solver
+problems.phasefield_fracture.solve_phasefield_fracture_fixed's docstring for why that solver
 needed a dedicated, always-run-to-maxiter variant instead). So this is a
 direct extension of the existing vmap benchmark, not a new solver path.
 
@@ -60,8 +60,8 @@ import numpy as np
 
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.mechanics import solve_mechanics
-from problems.mechanics import MechanicsIncrement
+from problems.elastic import solve_elastic
+from problems.elastic import ElasticIncrement
 
 # Divisible by every candidate device count below (1, 2, 4, 8) so every
 # (B, n_devices) pair in the sweep splits evenly -- no ragged remainder to
@@ -112,10 +112,10 @@ def bench(B, n_devices, devices, solve_one):
         lambda: solve_pmap(eps_bar_batch), REPEATS, jax.block_until_ready,
     )
 
-    # solve_mechanics always returns list[IncrementResult] (one element
+    # solve_elastic always returns list[IncrementResult] (one element
     # here, stepping="single") -- [0].solution is the (n_devices,
-    # per_device, ...)-shaped MechanicsIncrement.
-    sol = cast(MechanicsIncrement, out[0].solution)
+    # per_device, ...)-shaped ElasticIncrement.
+    sol = cast(ElasticIncrement, out[0].solution)
     converged = bool(jnp.all(sol.converged))
     tau_xy = float(jnp.mean(sol.sigma[:, :, 1, 0]))
 
@@ -143,7 +143,7 @@ if __name__ == "__main__":
     materials = [matrix, fiber]
 
     def solve_one(eps_bar):
-        return solve_mechanics(
+        return solve_elastic(
             n, L, phase, materials, eps_bar,
             scheme="rotated", toler_lin=TOLER_LIN, maxiter=MAXITER,
         )

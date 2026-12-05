@@ -3,7 +3,7 @@ Readers for FFTjax file formats; all return numpy arrays in XYZ C-order.
 
     read_xdmf  simulation output .h5/.xdmf (or a bare .h5, given L or dx)
     read_increment            one increment's fields and attributes, no n/L needed
-    read_fracture_checkpoint  a fracture increment's restart state, solver layout
+    read_phasefield_fracture_checkpoint  a fracture increment's restart state, solver layout
     read_vtu   TexGen / generate_weave voxel mesh
     read_vti   vtkImageData field file
     read_npz   numpy archive (e.g. preprocessing output)
@@ -12,7 +12,7 @@ Readers for FFTjax file formats; all return numpy arrays in XYZ C-order.
     >>> n, L, fields = read_xdmf("output/simulation/myrun.h5")
     >>> n, L, phase, orient, yarn_index, vf = read_vtu("data/200.vtu")
     >>> n, L, phase = read_npy("geom.npy", dx=(0.001, 0.001, 0.001))
-    >>> ck = read_fracture_checkpoint("output/simulation/myrun.h5", 12)
+    >>> ck = read_phasefield_fracture_checkpoint("output/simulation/myrun.h5", 12)
 """
 
 from __future__ import annotations
@@ -188,7 +188,7 @@ def read_increment(
     return fields, attrs
 
 
-def read_fracture_checkpoint(
+def read_phasefield_fracture_checkpoint(
     path: str | Path,
     increment: int,
     n: tuple[int, ...] | None = None,
@@ -199,7 +199,7 @@ def read_fracture_checkpoint(
     inverse of to_voigt(field_to_grid(.)), axes un-reversed and Voigt (tensor
     shear) back to (3, 3, Nv). Exact for float64 symmetric tensors, which eps
     and eps_p are to the bit on the Drucker-Prager path
-    (test_problems_fracture_restart), so a restart reproduces the run.
+    (test_problems_phasefield_fracture_restart), so a restart reproduces the run.
 
     Parameters
     ----------
@@ -224,7 +224,7 @@ def read_fracture_checkpoint(
     if "history" not in fields:
         raise KeyError(
             f"{where} is not a checkpoint: it has no 'history' field -- the run "
-            "was written without a checkpoint writer (solve_fracture.py: "
+            "was written without a checkpoint writer (solve_phasefield_fracture.py: "
             "checkpoint: true), so H, and with it the state, is not on disk")
     plastic = "strain_p" in fields
     required = ["damage", "strain"] + (["eps_p", "plastic_work"] if plastic else [])

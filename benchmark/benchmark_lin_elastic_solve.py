@@ -1,7 +1,7 @@
 """
 Sweeps grid resolution on a fixed quad_rve (square-packed 2-fibre composite,
 generation.rve.make_square_composite_rve) comparing FFTjax's elastic solver
-formulations, both driven through problems.mechanics.solve_mechanics on the
+formulations, both driven through problems.elastic.solve_elastic on the
 identical fully strain-controlled BC:
 - lippmann_schwinger -- reference-medium CG correction (Willot 'rotated' scheme)
 - displacement        -- true heterogeneous tangent, no reference medium
@@ -11,7 +11,7 @@ its FFT-heavy Gamma0 apply across jax.local_device_count() devices (see
 operators.projection.Gamma0Operator) -- no separate solver config or
 formulation needed for that, it's always on; on a single-device machine
 (the common case) it's exactly the original single-device solve (see
-test/test_problems_mechanics_distributed.py). Its "ls_n_devices" field in
+test/test_problems_elastic_distributed.py). Its "ls_n_devices" field in
 the output reports how many it actually used. Only the Gamma0 apply is
 decomposed so far, not C_field itself -- this doesn't (yet) change the
 memory-scaling picture at N=512 the comment below describes; it hits the
@@ -63,8 +63,8 @@ import numpy as np
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from operators.fft_distributed import choose_device_count
-from problems.mechanics import solve_mechanics
-from problems.mechanics import MechanicsIncrement
+from problems.elastic import solve_elastic
+from problems.elastic import ElasticIncrement
 
 GRID_SIZES = [16, 24, 32, 48, 64, 96, 128, 160, 192, 224, 256, 320, 384, 448, 512]
 OOM_EXIT_CODE = 137  # conventional 128 + SIGKILL(9), also used when we catch the error ourselves
@@ -88,7 +88,7 @@ EPS_BAR = jnp.array([
     [0.0, 0.0, 0.0],
 ])
 
-# (label, formulation, scheme) -- scheme is ignored by solve_mechanics unless
+# (label, formulation, scheme) -- scheme is ignored by solve_elastic unless
 # formulation == "lippmann_schwinger", so it's harmless to pass either way.
 SOLVER_FORMULATIONS: list[tuple[str, str, str]] = [
     ("ls",   "lippmann_schwinger", "rotated"),
@@ -96,14 +96,14 @@ SOLVER_FORMULATIONS: list[tuple[str, str, str]] = [
 ]
 
 
-def _solve_one(n, L, phase, formulation: str, scheme: str) -> MechanicsIncrement:
-    """One solve_mechanics call -- solve_mechanics always wraps its result in
+def _solve_one(n, L, phase, formulation: str, scheme: str) -> ElasticIncrement:
+    """One solve_elastic call -- solve_elastic always wraps its result in
     list[IncrementResult] (stepping="single" always gives exactly one)."""
-    results = solve_mechanics(
+    results = solve_elastic(
         n, L, phase, MATERIALS, EPS_BAR, formulation=formulation, scheme=scheme,
         toler_lin=TOLER_LIN, maxiter=MAXITER,
     )
-    return cast(MechanicsIncrement, results[0].solution)
+    return cast(ElasticIncrement, results[0].solution)
 
 
 def bench(N, repeats=None):

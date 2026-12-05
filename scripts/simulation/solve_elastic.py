@@ -5,10 +5,10 @@ Loads an existing microstructure (XDMF/HDF5, e.g. from
 scripts/generation/generate_weave.py or generate_rve.py) via
 utils.io.reader.SimulationReader, then solves the mechanical equilibrium
 problem under a prescribed macroscopic strain via
-problems.mechanics.solve_mechanics, which also owns writing each accepted
+problems.elastic.solve_elastic, which also owns writing each accepted
 increment to the XDMF/HDF5 output. Geometry logic and solver
 wiring both live outside this script -- see src/generation/,
-src/materialmodels/, src/problems/mechanics.py, src/problems/incremental.py.
+src/materialmodels/, src/problems/elastic.py, src/problems/incremental.py.
 
 ``stepping.mode`` selects how the target strain is reached:
   single    (default) -- one solve at the full eps_bar, no load stepping.
@@ -26,7 +26,7 @@ target (eps_bar is ignored on those entries). Omit both for pure strain BC.
 
 Several load cases per run
 --------------------------
-A ``mechanics.loading`` block turns the config into a SWEEP: several load
+A ``elastic.loading`` block turns the config into a SWEEP: several load
 cases on the one microstructure, each its own solve and its own output files
 (suffixed ``_<case>``), with the geometry read and materials built once.
 ``cases: base6`` is the canonical set (uniaxial x/y/z, shear xy/xz/yz, in
@@ -53,18 +53,21 @@ several times the solve's own wall time per increment:
 
 String values in the YAML support {variable} interpolation:
   output:  "output/simulation"
-  jobname: "{mechanics.input.stem}"
+  jobname: "{elastic.input.stem}"
+
+Domain decomposition: top-level ``devices: {decompose: auto | off | N}``
+(default auto: all GPUs, else the virtual CPU devices; see utils.devices).
 
 Usage
 -----
-    python scripts/simulation/solve_mechanics.py configs/simulation/mechanics_example.yaml
-    python scripts/simulation/solve_mechanics.py configs/simulation/sve_base6_uni.yaml
+    python scripts/simulation/solve_elastic.py configs/simulation/elastic_example.yaml
+    python scripts/simulation/solve_elastic.py configs/simulation/sve_base6_uni.yaml
     # one case out of a sweep, or just what would run:
-    python scripts/simulation/solve_mechanics.py <config> --cases shear_xy
-    python scripts/simulation/solve_mechanics.py <config> --list-cases
+    python scripts/simulation/solve_elastic.py <config> --cases shear_xy
+    python scripts/simulation/solve_elastic.py <config> --list-cases
     # progress detail (default: the config's top-level log_level, else
     # "increment" -- one line per step); see utils.monitor:
-    python scripts/simulation/solve_mechanics.py <config> --log-level solve
+    python scripts/simulation/solve_elastic.py <config> --log-level solve
 
 Output
 ------
@@ -94,8 +97,9 @@ import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on 
 import jax.numpy as jnp
 
 from materialmodels.factory import build_material
-from problems.mechanics import solve_mechanics
+from problems.elastic import solve_elastic
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases
+from utils.devices import configure_devices
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
 from utils.io.stats import StatsTable
@@ -108,7 +112,7 @@ def main():
     )
     parser.add_argument("config", type=Path, help="YAML configuration file")
     parser.add_argument("--cases", type=str, default=None,
-                        help="comma-separated subset of mechanics.loading.cases to run, in "
+                        help="comma-separated subset of elastic.loading.cases to run, in "
                              "the given order (default: all of them)")
     parser.add_argument("--list-cases", action="store_true",
                         help="print the load cases this config resolves to and exit "
@@ -120,7 +124,7 @@ def main():
     args = parser.parse_args()
 
     cfg  = load_config(args.config)
-    mcfg = cfg["mechanics"]
+    mcfg = cfg["elastic"]
     scfg = mcfg.get("stepping", {})
     lcfg = mcfg.get("loading")
     print(f"Config : {args.config}")
@@ -148,11 +152,11 @@ def main():
             print(f"error: {exc}", file=sys.stderr)
             return 2
     elif args.cases:
-        print("error: --cases needs a `mechanics.loading` block in the config.", file=sys.stderr)
+        print("error: --cases needs a `elastic.loading` block in the config.", file=sys.stderr)
         return 2
     if args.list_cases:
         if cases is None:
-            print("  (no `mechanics.loading` block -- single eps_bar run, no load cases)")
+            print("  (no `elastic.loading` block -- single eps_bar run, no load cases)")
         for case in cases or []:
             print(f"  {case.describe(path=False)}")
         return 0
@@ -173,6 +177,7 @@ def main():
     ).read()
     phase = jnp.array(phase_np)
     print(f"Grid   : {n}   phi = {float(np.mean(phase_np > 0)):.3f}")
+    print(f"Devices: {configure_devices(cfg, n)}")
 
     # ── materials (list, indexed by 0-based phase id) ───────────────────────
     # orientations: passed through so a phase config'd with `fiber_dir:
@@ -277,7 +282,7 @@ def run_case(*, name, stem, eps_bar, control, stress_goal, n, L, phase, phase_np
                                   "von_mises": np.zeros(n), "displacement": np.zeros((*n, 3))},
                               time=0.0)
 
-        results = solve_mechanics(
+        results = solve_elastic(
             n, L, phase, materials, eps_bar,
             stepping     = mode,
             formulation  = mcfg.get("formulation", "lippmann_schwinger"),

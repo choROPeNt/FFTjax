@@ -4,7 +4,7 @@
 #
 # `input` below must already exist -- generate it first with
 # scripts/generation/generate_rve.py and configs/generation/rve_random_small.yaml
-# (a coarser-voxel RVE than configs/simulation/mechanics_example.yaml's --
+# (a coarser-voxel RVE than configs/simulation/elastic_example.yaml's --
 # each load step here is a full Newton-CG solve, not just one CG solve, so a
 # ~630^2 grid would make this example impractically slow).
 

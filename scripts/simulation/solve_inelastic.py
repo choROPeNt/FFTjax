@@ -9,7 +9,7 @@ phases and plastic phases), then drives a macroscopic strain through a
 load / unload / reload cycle via
 problems.mechanics.solve_displacement_based_nonlinear -- the Newton-outer/
 CG-inner driver a stateful, strain-dependent-tangent material needs (unlike
-scripts/simulation/solve_mechanics.py's fixed-C_field linear solve). Plastic
+scripts/simulation/solve_elastic.py's fixed-C_field linear solve). Plastic
 state (eps_p, alpha) is threaded across load steps by this script, never
 stored on the material instances -- see materialmodels/inelastic/
 plasticity_j2.py and notebooks/mechanics/in-elastic_J2.ipynb for the underlying model
@@ -38,7 +38,7 @@ eps_p. scripts/postprocessing/homogenize.py picks the field up automatically
 when it is present.
 
 ``control``/``stress_bar`` (both optional, omit for pure strain BC) give a
-mixed macroscopic strain/stress BC, exactly as in solve_mechanics.py's
+mixed macroscopic strain/stress BC, exactly as in solve_elastic.py's
 config: control's 1-entries mark directions that are stress- rather than
 strain-controlled, stress_bar their target stress, and eps_bar is ignored
 there. For a pressure-sensitive matrix (drucker_prager) this is not a
@@ -84,6 +84,9 @@ step index -- NOT the applied strain, which reverses direction twice across
 the cycle and so isn't a valid (monotonic) XDMF time axis; a viewer such as
 ParaView silently mishandles duplicate/non-monotonic time values (verified
 the hard way while building the reference notebook).
+
+Domain decomposition: top-level ``devices: {decompose: auto | off | N}``
+(default auto: all GPUs, else the virtual CPU devices; see utils.devices).
 
 Usage
 -----
@@ -136,6 +139,7 @@ from post.fields import field_to_grid, to_voigt
 from problems.incremental import IncrementResult, solve_path
 from problems.mechanics import InelasticIncrement, build_newton_kernels, solve_displacement_based_nonlinear
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voigt_label
+from utils.devices import configure_devices
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
 from utils.io.stats import StatsTable
@@ -373,6 +377,7 @@ def main():
     phase = jnp.array(phase_np)
     xi_flat = build_freq_grid(n, L)
     print(f"Grid   : {n}   phi = {float(np.mean(phase_np > 0)):.3f}")
+    print(f"Devices: {configure_devices(cfg, n)}")
 
     # ── materials (list, indexed by 0-based phase id; any mix of plain
     #    elastic, J2Plasticity and DruckerPrager models) ─────────────────────

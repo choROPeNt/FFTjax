@@ -24,7 +24,7 @@ Five checks
    material's phase" voxels (utils.io.reader.read_vtu's own convention)
    silently NaN-poisoned operators.green.build_reference_green_operator's
    spatial average and, from it, the whole Lippmann-Schwinger solve (see
-   test_problems_mechanics_ls_zero_orientation.py for the full end-to-end
+   test_problems_elastic_ls_zero_orientation.py for the full end-to-end
    regression).
 
 Usage

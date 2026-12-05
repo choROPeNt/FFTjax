@@ -1,5 +1,5 @@
 """
-Correctness check for ``problems.mechanics.solve_mechanics``'s automatic
+Correctness check for ``problems.elastic.solve_elastic``'s automatic
 domain decomposition, across every formulation that's been wired for it --
 the full CG solve, not just one FFT-heavy operator apply (see
 ``test_operators_projection_distributed.py`` for that narrower check on
@@ -15,7 +15,7 @@ just the Lippmann-Schwinger/Fourier-Galerkin family's shared
   injection masked to device 0 -- the mixed-BC case exercises that injection
   with a genuinely nonzero, solved-for value, so it's the stronger check.
 
-There is only ONE ``solve_mechanics`` now (no separate "distributed" entry
+There is only ONE ``solve_elastic`` now (no separate "distributed" entry
 point) -- passing ``n_devices`` caps the device count each formulation
 auto-detects via ``jax.local_device_count()``; ``n_devices=None`` (the
 default) is exactly the original single-device solve on a single-device
@@ -25,8 +25,8 @@ Same isolation caveat as the other ``dev_pmap`` tests: run standalone, not
 inside the full ``pytest test/`` sweep. Fake device count via ``DEVICES``
 (default 4):
 
-    DEVICES=2 python -m pytest test/test_problems_mechanics_distributed.py -v
-    DEVICES=8 python -m pytest test/test_problems_mechanics_distributed.py -v
+    DEVICES=2 python -m pytest test/test_problems_elastic_distributed.py -v
+    DEVICES=8 python -m pytest test/test_problems_elastic_distributed.py -v
 """
 
 import os
@@ -47,8 +47,8 @@ import jax
 import jax.numpy as jnp
 
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.mechanics import solve_mechanics
-from problems.mechanics import MechanicsIncrement
+from problems.elastic import solve_elastic
+from problems.elastic import ElasticIncrement
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)
@@ -91,12 +91,12 @@ def _build_case():
     return phase, [matrix, fiber]
 
 
-def _solve(phase, materials, formulation, control, n_devices) -> MechanicsIncrement:
-    results = solve_mechanics(
+def _solve(phase, materials, formulation, control, n_devices) -> ElasticIncrement:
+    results = solve_elastic(
         N, L, phase, materials, EPS_BAR, formulation=formulation, control=control,
         scheme="rotated", toler_lin=TOLER_LIN, maxiter=MAXITER, n_devices=n_devices,
     )
-    return cast(MechanicsIncrement, results[0].solution)
+    return cast(ElasticIncrement, results[0].solution)
 
 
 @pytest.mark.parametrize("formulation,control", CASES)

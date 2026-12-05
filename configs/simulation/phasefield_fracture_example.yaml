@@ -1,6 +1,6 @@
 # Phase-field fracture config — mechanics + AT2 damage on a loaded
 # microstructure.
-# {fracture.input.stem} → "rve_random_phi-0.35_seed-67"  (used in output path)
+# {phasefield_fracture.input.stem} → "rve_random_phi-0.35_seed-67"  (used in output path)
 #
 # `input` below must already exist -- generate it first with
 # scripts/generation/generate_rve.py (e.g. configs/generation/rve_random.yaml
@@ -13,7 +13,7 @@
 # approximation for an anisotropic one -- same approximation
 # problems.mechanics's lippmann_schwinger reference medium already makes.
 
-fracture:
+phasefield_fracture:
   input: output/generation/rve_quad_phi-0.55.xdmf
   # input_L / input_dx (mm): domain size, for .npy or a bare .h5 only (no
   #   embedded length). Give exactly one -- the other is derived (L = n*dx).
@@ -56,7 +56,7 @@ fracture:
                                   # phase damage-immune regardless)
       name: carbon fibre
       # fiber_dir is required for transverse_isotropic
-      # see mechanics_example.yaml for the [x,y,z] / from_input alternatives.
+      # see elastic_example.yaml for the [x,y,z] / from_input alternatives.
       fiber_dir: [0.0, 0.0, 1.0]
 
   eps_bar:                    # prescribed macroscopic strain (3x3), reached at t=1
@@ -117,6 +117,6 @@ fracture:
     # max_steps:    1000
 
 output:  output/simulation
-jobname: "{fracture.input.stem}_fracture"
+jobname: "{phasefield_fracture.input.stem}_fracture"
 
 # stats: "{jobname}_stats.csv"   # optional; default "{jobname}_stats.npy" -- extension picks format

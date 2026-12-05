@@ -19,7 +19,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
-from problems.fracture import solve_fracture
+from problems.phasefield_fracture import solve_phasefield_fracture
 
 n, L = (20, 20, 20), (1.0, 1.0, 1.0)
 Nv = int(np.prod(n))
@@ -34,9 +34,9 @@ material = PhaseFieldDruckerPrager(
 )
 
 # formulation="displacement" is REQUIRED: a stateful phase-field material makes
-# the mechanical sub-problem nonlinear, so solve_fracture switches to its Newton
+# the mechanical sub-problem nonlinear, so solve_phasefield_fracture switches to its Newton
 # sub-solve, and the lippmann_schwinger reference-medium form has no nonlinear path.
-sol = solve_fracture(
+sol = solve_phasefield_fracture(
     n, L, phase, [material], eps_bar, l0, None, d, H,
     formulation="displacement",
     toler_nr=1e-7, maxiter_nr=40,     # Newton (mechanical)
@@ -95,7 +95,7 @@ choice, and plastic-strain-driven compressive strutting were each reproduced in 
 each **ruled out**. The tangent's non-symmetry (up to ~30% once a voxel is both damaged and
 plastic — see the [theory page](../theorie/damage#what-this-costs-numerically)) is a plausible
 contributor but has not been shown to be the cause. Treat results past the softening branch as
-unverified; `problems.fracture` folds the mechanical failure into the increment's convergence
+unverified; `problems.phasefield_fracture` folds the mechanical failure into the increment's convergence
 flag, so a load stepper in `automatic` mode cuts back on it.
 :::
 
@@ -108,8 +108,8 @@ on damage before homogenizing any plastic strain.
 
 ## Config-driven equivalent
 
-`configs/simulation/fracture_drucker_prager_example.yaml` runs the same physics on a real
-microstructure through `scripts/simulation/solve_fracture.py`:
+`configs/simulation/phasefield_fracture_drucker_prager_example.yaml` runs the same physics on a real
+microstructure through `scripts/simulation/solve_phasefield_fracture.py`:
 
 ```yaml
 materials:

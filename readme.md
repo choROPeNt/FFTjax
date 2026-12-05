@@ -63,7 +63,7 @@ macroscopic strain:
 import jax.numpy as jnp
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.mechanics import solve_mechanics
+from problems.elastic import solve_elastic
 
 # Square-packed glass-fiber/epoxy RVE
 phase_np, n, L, phi_act = make_square_composite_rve(phi=0.5, r_fiber=0.005, dx=0.0002, N_min=32, nz=1)
@@ -76,7 +76,7 @@ materials = [
 # Prescribed macroscopic shear strain
 eps_bar = jnp.array([[0.0, 1.0e-3, 0.0], [1.0e-3, 0.0, 0.0], [0.0, 0.0, 0.0]])
 
-results = solve_mechanics(n, L, phase, materials, eps_bar)
+results = solve_elastic(n, L, phase, materials, eps_bar)
 sol = results[0].solution
 print("converged:", bool(sol.converged))
 print("tau_xy (avg):", float(jnp.mean(sol.sigma[0, 1])))
