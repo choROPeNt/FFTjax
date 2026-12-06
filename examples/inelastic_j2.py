@@ -43,6 +43,8 @@ use_style()
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.inelastic.plasticity_j2 import J2Plasticity
+from materialmodels.stiffness import MandelStiffness
+from materialmodels.tensors import tensor4_to_mandel
 from operators.green import build_freq_grid
 from solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
 
@@ -80,14 +82,14 @@ def local_update(eps_field, state):
         eps_field, eps_p_field, alpha_field
     )
     sigma_el = jnp.einsum("ijkl,klm->ijm", C_fiber, eps_field)
-    C_el = jnp.broadcast_to(C_fiber[..., None], C_pl.shape)
+    C_el = tensor4_to_mandel(C_fiber)[..., None]   # C_pl is a (6, 6, Nv) Mandel tangent
 
     is_matrix = (phase == 0)
     sigma = jnp.where(is_matrix, sigma_pl, sigma_el)
     C_tan = jnp.where(is_matrix, C_pl, C_el)
     eps_p_out = jnp.where(is_matrix, eps_p_new, eps_p_field)
     alpha_out = jnp.where(is_matrix, alpha_new, alpha_field)
-    return sigma, C_tan, (eps_p_out, alpha_out)
+    return sigma, MandelStiffness(C_tan), (eps_p_out, alpha_out)
 
 
 # Load / unload / reload cycle in macroscopic shear strain, including the

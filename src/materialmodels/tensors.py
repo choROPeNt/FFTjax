@@ -7,6 +7,7 @@ Voigt conversion is numpy (once per material); Mandel and rotation are
 jax.numpy (per voxel). 2nd-order Voigt for output lives in post.fields.
 """
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -87,6 +88,31 @@ def mandel_to_tensor4(C6: jnp.ndarray) -> jnp.ndarray:
     """Inverse of ``tensor4_to_mandel``: (6, 6, ...) -> minor-symmetric (3, 3, 3, 3, ...)."""
     C6 = C6 / jnp.asarray(_MANDEL_WW, C6.dtype).reshape((6, 6) + (1,) * (C6.ndim - 2))
     return C6[_MANDEL_INDEX[:, :, None, None], _MANDEL_INDEX[None, None, :, :]]
+
+
+def stress_and_mandel_tangent(stress_fn, eps: jnp.ndarray):
+    """
+    One voxel's stress and consistent tangent, the tangent by ``jax.jacfwd`` in
+    Mandel coordinates: 6 directions instead of 9, and the (6, 6) Mandel
+    tangent directly (minor-symmetric by construction).
+
+    Parameters
+    ----------
+    stress_fn : (3, 3) strain -> (sigma (3, 3), aux)
+    eps       : (3, 3), evaluated as sym(eps)
+
+    Returns
+    -------
+    sigma : (3, 3)
+    C6    : (6, 6) Mandel tangent d sigma6 / d eps6
+    aux   : stress_fn's aux at eps
+    """
+    def fn6(e6):
+        sigma, aux = stress_fn(mandel_to_tensor2(e6))
+        return tensor2_to_mandel(sigma), (sigma, aux)
+
+    C6, (sigma, aux) = jax.jacfwd(fn6, has_aux=True)(tensor2_to_mandel(eps))
+    return sigma, C6, aux
 
 
 def rotation_from_direction(d: jnp.ndarray) -> jnp.ndarray:

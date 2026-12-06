@@ -125,3 +125,32 @@ class PhaseStiffness(StiffnessField):
 
     def partition_spec(self):
         return PhaseStiffness(P(), x_slab_spec(1), None if self.scale is None else x_slab_spec(1))
+
+
+@jax.tree_util.register_dataclass
+@dataclass(frozen=True)
+class MandelStiffness(StiffnessField):
+    """
+    Per-voxel Mandel matrix, e.g. a consistent tangent: 36 floats per voxel
+    instead of 81. Need not be symmetric (non-associated flow).
+
+    C6 : (6, 6, Nv)
+    """
+
+    C6: jnp.ndarray
+
+    def apply(self, eps):
+        e6 = tensor2_to_mandel(eps)
+        return mandel_to_tensor2(jnp.sum(self.C6 * e6[None, :, :], axis=1))   # elementwise: no layout copy
+
+    def mean(self):
+        return mandel_to_tensor4(jnp.mean(self.C6, axis=-1))
+
+    def dense(self):
+        return mandel_to_tensor4(self.C6)
+
+    def shard(self, n_devices):
+        return MandelStiffness(shard_x_slabs(self.C6, n_devices))
+
+    def partition_spec(self):
+        return MandelStiffness(x_slab_spec(3))

@@ -13,6 +13,7 @@ import jax.numpy as jnp
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.phasefield.degradation import degradation_at2
 from materialmodels.phasefield.splits import amor_split
+from materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
 
 
 class PhaseFieldIsotropic(LinearElasticIsotropic):
@@ -46,16 +47,16 @@ class PhaseFieldIsotropic(LinearElasticIsotropic):
         C_tan   : (3, 3, 3, 3)
         psi_pos : scalar driving force, for update_history_hybrid
         """
-        def _stress_fn(e):
-            def _psi_fn(e2):
-                psi_pos, psi_neg = self.psi_split(e2)
-                return degradation_at2(d, k=self.k_res) * psi_pos + psi_neg, psi_pos
+        sigma, C6, psi_pos = self.stress_and_tangent_mandel(eps, d)
+        return sigma, mandel_to_tensor4(C6), psi_pos
 
-            sigma, psi_pos = jax.grad(_psi_fn, has_aux=True)(e)
-            return sigma, (sigma, psi_pos)
+    def stress_and_tangent_mandel(self, eps: jnp.ndarray, d: jnp.ndarray):
+        """``stress_and_tangent`` with the tangent as a (6, 6) Mandel matrix."""
+        def _psi_fn(e):
+            psi_pos, psi_neg = self.psi_split(e)
+            return degradation_at2(d, k=self.k_res) * psi_pos + psi_neg, psi_pos
 
-        C_tan, (sigma, psi_pos) = jax.jacfwd(_stress_fn, has_aux=True)(eps)
-        return sigma, C_tan, psi_pos
+        return stress_and_mandel_tangent(lambda e: jax.grad(_psi_fn, has_aux=True)(e), eps)
 
     def stress(self, eps: jnp.ndarray, d: jnp.ndarray) -> jnp.ndarray:
         """``sigma`` of one voxel."""
@@ -81,13 +82,13 @@ class PhaseFieldIsotropic(LinearElasticIsotropic):
         Returns
         -------
         sigma_field   : (3, 3, Nv)
-        C_field       : (3, 3, 3, 3, Nv)
+        C6_field      : (6, 6, Nv) Mandel tangent
         psi_pos_field : (Nv,)
         """
         eps_vox = eps_field.transpose(2, 0, 1)
-        sigma_vox, C_vox, psi_pos_field = jax.vmap(self.stress_and_tangent)(eps_vox, d_field)
+        sigma_vox, C_vox, psi_pos_field = jax.vmap(self.stress_and_tangent_mandel)(eps_vox, d_field)
         sigma_field = sigma_vox.transpose(1, 2, 0)
-        C_field     = C_vox.transpose(1, 2, 3, 4, 0)
+        C_field     = C_vox.transpose(1, 2, 0)
         return sigma_field, C_field, psi_pos_field
 
     def __repr__(self) -> str:

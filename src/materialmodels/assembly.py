@@ -8,8 +8,8 @@ import jax.numpy as jnp
 from materialmodels.base import ConstitutiveModel, TransportModel
 from materialmodels.phasefield.degradation import degradation_at2
 from materialmodels.phasefield.splits import amor_split
-from materialmodels.stiffness import DenseStiffness, PhaseStiffness, StiffnessField
-from materialmodels.tensors import isotropic_equivalent_lame
+from materialmodels.stiffness import DenseStiffness, MandelStiffness, PhaseStiffness, StiffnessField
+from materialmodels.tensors import isotropic_equivalent_lame, tensor4_to_mandel
 from operators.fft_distributed import choose_device_count, shard_x_slabs, x_slab_shard_map, x_slab_spec
 
 
@@ -215,7 +215,7 @@ def assemble_local_update(materials: Sequence[ConstitutiveModel], phase: jnp.nda
     def local_update(eps_field, state):
         eps_p_field, alpha_field = state
         sigma  = jnp.zeros((3, 3, Nv))
-        C_tan  = jnp.zeros((3, 3, 3, 3, Nv))
+        C_tan  = jnp.zeros((6, 6, Nv))
         eps_p_out = eps_p_field
         alpha_out = alpha_field
 
@@ -238,13 +238,13 @@ def assemble_local_update(materials: Sequence[ConstitutiveModel], phase: jnp.nda
                 eps_p_out = jnp.where(mask, eps_p_i, eps_p_out)
                 alpha_out = jnp.where(mask, alpha_i, alpha_out)
             else:
-                C_i = m.elastic_stiffness_tensor()
-                sigma_i = jnp.einsum("ijkl,klm->ijm", C_i, eps_field)
-                C_i = jnp.broadcast_to(C_i[..., None], (3, 3, 3, 3, Nv))
+                C_el = m.elastic_stiffness_tensor()
+                sigma_i = jnp.einsum("ijkl,klm->ijm", C_el, eps_field)
+                C_i = tensor4_to_mandel(C_el)[..., None]
             sigma = jnp.where(mask, sigma_i, sigma)
             C_tan = jnp.where(mask, C_i, C_tan)
 
-        return sigma, C_tan, (eps_p_out, alpha_out)
+        return sigma, MandelStiffness(C_tan), (eps_p_out, alpha_out)
 
     state0 = (jnp.zeros((3, 3, Nv)), jnp.zeros(Nv))
     return local_update, state0
@@ -264,13 +264,13 @@ def assemble_pff_local_update(materials: Sequence[ConstitutiveModel], phase: jnp
 
     Returns
     -------
-    local_update : callable, (3, 3, Nv) and (Nv,) -> (3, 3, Nv), (3, 3, 3, 3, Nv)
+    local_update : callable, (3, 3, Nv) and (Nv,) -> (3, 3, Nv), MandelStiffness
     """
     Nv = phase.shape[0]
 
     def local_update(eps_field, d_field):
         sigma = jnp.zeros((3, 3, Nv))
-        C_tan = jnp.zeros((3, 3, 3, 3, Nv))
+        C_tan = jnp.zeros((6, 6, Nv))
 
         for i, m in enumerate(materials):
             mask = (phase == i)
@@ -288,12 +288,12 @@ def assemble_pff_local_update(materials: Sequence[ConstitutiveModel], phase: jnp
             else:
                 g = degradation_at2(d_field, k=m.k_res)
                 C_elastic = m.elastic_stiffness_tensor()
-                C_i = g[None, None, None, None, :] * C_elastic[..., None]
-                sigma_i = jnp.einsum("ijklm,klm->ijm", C_i, eps_field)
+                sigma_i = g * jnp.einsum("ijkl,klm->ijm", C_elastic, eps_field)
+                C_i = tensor4_to_mandel(C_elastic)[..., None] * g
             sigma = jnp.where(mask, sigma_i, sigma)
             C_tan = jnp.where(mask, C_i, C_tan)
 
-        return sigma, C_tan
+        return sigma, MandelStiffness(C_tan)
 
     return local_update
 
@@ -318,7 +318,7 @@ def assemble_inelastic_pff_local_update(
     def local_update(eps_field, d_field, state):
         eps_p_field, alpha_field, W_p_field = state
         sigma = jnp.zeros((3, 3, Nv))
-        C_tan = jnp.zeros((3, 3, 3, 3, Nv))
+        C_tan = jnp.zeros((6, 6, Nv))
         eps_p_out, alpha_out, W_p_out = eps_p_field, alpha_field, W_p_field
 
         for i, m in enumerate(materials):
@@ -339,12 +339,12 @@ def assemble_inelastic_pff_local_update(
                 # stiffness, identical to assemble_pff_local_update's fallback.
                 g = degradation_at2(d_field, k=m.k_res)
                 C_elastic = m.elastic_stiffness_tensor()
-                C_i = g[None, None, None, None, :] * C_elastic[..., None]
-                sigma_i = jnp.einsum("ijklm,klm->ijm", C_i, eps_field)
+                sigma_i = g * jnp.einsum("ijkl,klm->ijm", C_elastic, eps_field)
+                C_i = tensor4_to_mandel(C_elastic)[..., None] * g
             sigma = jnp.where(mask, sigma_i, sigma)
             C_tan = jnp.where(mask, C_i, C_tan)
 
-        return sigma, C_tan, (eps_p_out, alpha_out, W_p_out)
+        return sigma, MandelStiffness(C_tan), (eps_p_out, alpha_out, W_p_out)
 
     def driving_force(eps_field, state):
         eps_p_field, _alpha_field, W_p_field = state

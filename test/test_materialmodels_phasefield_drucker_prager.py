@@ -476,7 +476,7 @@ phase9 = jnp.array(([0] * (Nv8 // 2) + [1] * (Nv8 // 4)
 lu9, df9, st9 = assemble_inelastic_pff_local_update(mats9, phase9)
 sig9, C9, (ep9, al9, wp9) = lu9(eps9, d9, st9)
 drive9, psi9 = df9(eps9, (ep9, al9, wp9))
-assert bool(jnp.all(jnp.isfinite(sig9))) and bool(jnp.all(jnp.isfinite(C9)))
+assert bool(jnp.all(jnp.isfinite(sig9))) and bool(jnp.all(jnp.isfinite(C9.C6)))
 assert bool(jnp.all(jnp.isfinite(drive9)))
 # Only the coupled phase may have advanced plastic state.
 other = (phase9 != 0)
