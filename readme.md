@@ -27,15 +27,17 @@
 
 ## What is FFTjax?
 
-FFTjax is a next-generation FFT-based spectral solver framework inspired by classical FFT homogenization approaches such as FFTMAD — reimagined in JAX for differentiable, GPU-accelerated scientific computing.
+FFT-based homogenization of periodic microstructures in JAX: fully differentiable, GPU-accelerated, and split across multiple GPUs or CPU cores by domain decomposition. Built to compute structure–property relationships in active-learning loops.
 
-At its core, FFTjax implements variational FFT solvers for periodic unit cells, enabling efficient solutions of mechanical, thermal, and multi-physics boundary value problems using spectral methods.
+FFTjax is inspired by classical FFT homogenization codes such as FFTMAD and rebuilt in JAX. It solves mechanical, thermal and multi-physics problems on voxelized periodic unit cells with spectral methods.
 
 Built for modern computational mechanics, FFTjax bridges:
 
-- 🏗 Variational FFT homogenization
+- 🏗 FFT-based homogenization
 - ⚙️ JIT-compiled, hardware-accelerated execution
+- 🧩 Domain decomposition across multiple GPUs or CPU cores
 - 🔁 End-to-end automatic differentiation
+- 🧠 Structure–property relationships and active learning
 - 🎯 Inverse material calibration
 - 📊 Bayesian optimization & uncertainty quantification
 
