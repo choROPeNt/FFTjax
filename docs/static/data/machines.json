@@ -2,5 +2,13 @@
   {
     "slug": "apple-m1-pro",
     "label": "Apple M1 Pro · 10 cores · 32 GiB · macOS"
+  },
+  {
+    "slug": "nvidia-rtx-a2000-laptop-gpu-x1",
+    "label": "NVIDIA RTX A2000 Laptop GPU x1 · 8 cores · 63 GiB · Linux"
+  },
+  {
+    "slug": "11th-gen-intel-core-i7-11800h-wsl2",
+    "label": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz (WSL2) · 8 cores · 63 GiB · Linux"
   }
 ]

@@ -1,0 +1,154 @@
+{
+  "generated": "2026-12-05",
+  "machine": "NVIDIA RTX A2000 Laptop GPU x1",
+  "backend": "gpu",
+  "device": "cuda:0",
+  "local_devices": 1,
+  "n_devices_tested": [
+    1
+  ],
+  "material": {
+    "matrix": {
+      "name": "epoxy matrix",
+      "E": 3000.0,
+      "nu": 0.35
+    },
+    "fiber": {
+      "name": "glass fiber",
+      "E": 70000.0,
+      "nu": 0.2
+    },
+    "volume_fraction_target": 0.5,
+    "geometry": "random fiber packing (Catalanotti 2016)"
+  },
+  "solver": {
+    "toler_lin": 1e-06,
+    "maxiter": 2000,
+    "repeats": 2,
+    "eps_bar": [
+      [
+        0.0,
+        0.001,
+        0.0
+      ],
+      [
+        0.001,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    "formulations": {
+      "ls": "lippmann_schwinger",
+      "disp": "displacement"
+    }
+  },
+  "results": [
+    {
+      "n": [
+        151,
+        150,
+        1
+      ],
+      "elements": 22650,
+      "volume_fraction": 0.5003973509933775,
+      "n_fibers": 56,
+      "ls_compile_ms": 4224.048055000026,
+      "ls_run_ms": 505.4960754999911,
+      "ls_converged": true,
+      "ls_d1_n_devices": 1,
+      "ls_d1_setup_ms": 2405.7383900000104,
+      "ls_d1_compile_ms": 1818.3096650000152,
+      "ls_d1_run_ms": 505.4960754999911,
+      "ls_d1_run_ms_std": 0.07484050001949072,
+      "ls_d1_speedup": 1.0,
+      "ls_d1_cg_iterations": 109,
+      "ls_d1_converged": true,
+      "ls_d1_max_rel_err_vs_1dev": 0.0,
+      "disp_compile_ms": 980.1006049999614,
+      "disp_run_ms": 129.79303400004483,
+      "disp_converged": true,
+      "disp_d1_n_devices": 1,
+      "disp_d1_setup_ms": 15.641209000023082,
+      "disp_d1_compile_ms": 964.4593959999384,
+      "disp_d1_run_ms": 129.79303400004483,
+      "disp_d1_run_ms_std": 0.3717309999728968,
+      "disp_d1_speedup": 1.0,
+      "disp_d1_cg_iterations": 35,
+      "disp_d1_converged": true,
+      "disp_d1_max_rel_err_vs_1dev": 0.0
+    },
+    {
+      "n": [
+        259,
+        262,
+        1
+      ],
+      "elements": 67858,
+      "volume_fraction": 0.5002063131834125,
+      "n_fibers": 168,
+      "ls_compile_ms": 4801.3962889999675,
+      "ls_run_ms": 1083.006193000017,
+      "ls_converged": true,
+      "ls_d1_n_devices": 1,
+      "ls_d1_setup_ms": 2526.183008999965,
+      "ls_d1_compile_ms": 2275.2132800000027,
+      "ls_d1_run_ms": 1083.006193000017,
+      "ls_d1_run_ms_std": 6.014074999995955,
+      "ls_d1_speedup": 1.0,
+      "ls_d1_cg_iterations": 107,
+      "ls_d1_converged": true,
+      "ls_d1_max_rel_err_vs_1dev": 0.0,
+      "disp_compile_ms": 1277.5464249999686,
+      "disp_run_ms": 410.6595119999952,
+      "disp_converged": true,
+      "disp_d1_n_devices": 1,
+      "disp_d1_setup_ms": 15.21935300002042,
+      "disp_d1_compile_ms": 1262.3270719999482,
+      "disp_d1_run_ms": 410.6595119999952,
+      "disp_d1_run_ms_std": 1.156689999959326,
+      "disp_d1_speedup": 1.0,
+      "disp_d1_cg_iterations": 35,
+      "disp_d1_converged": true,
+      "disp_d1_max_rel_err_vs_1dev": 0.0
+    },
+    {
+      "n": [
+        518,
+        523,
+        1
+      ],
+      "elements": 270914,
+      "volume_fraction": 0.5008489779044273,
+      "n_fibers": 672,
+      "ls_compile_ms": 8748.518743999852,
+      "ls_run_ms": 4893.2311204999905,
+      "ls_converged": true,
+      "ls_d1_n_devices": 1,
+      "ls_d1_setup_ms": 2505.7546639999373,
+      "ls_d1_compile_ms": 6242.764079999915,
+      "ls_d1_run_ms": 4893.2311204999905,
+      "ls_d1_run_ms_std": 18.585080499974538,
+      "ls_d1_speedup": 1.0,
+      "ls_d1_cg_iterations": 128,
+      "ls_d1_converged": true,
+      "ls_d1_max_rel_err_vs_1dev": 0.0,
+      "disp_compile_ms": 2831.5504559999454,
+      "disp_run_ms": 1905.7053509999946,
+      "disp_converged": true,
+      "disp_d1_n_devices": 1,
+      "disp_d1_setup_ms": 16.286832999981016,
+      "disp_d1_compile_ms": 2815.2636229999644,
+      "disp_d1_run_ms": 1905.7053509999946,
+      "disp_d1_run_ms_std": 0.11349699997253992,
+      "disp_d1_speedup": 1.0,
+      "disp_d1_cg_iterations": 35,
+      "disp_d1_converged": true,
+      "disp_d1_max_rel_err_vs_1dev": 0.0
+    }
+  ]
+}
