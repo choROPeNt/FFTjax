@@ -59,3 +59,29 @@
 .table td:first-child {
   text-align: left;
 }
+
+.machines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  font-weight: 600;
+}
+
+.machines label {
+  font-weight: normal;
+}
+
+.styleTag {
+  font-size: 0.7rem;
+  margin-left: 0.3rem;
+  padding: 0 0.35rem;
+  border-radius: 0.25rem;
+  border: 1px solid var(--ifm-color-emphasis-400);
+  color: var(--ifm-font-color-secondary);
+}
+
+.tableWrap {
+  overflow-x: auto;
+}

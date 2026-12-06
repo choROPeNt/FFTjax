@@ -6,7 +6,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 import styles from './styles.module.css';
 
 /**
- * Interactive benchmark chart. Fetches a JSON results file (produced by the
+ * Interactive benchmark chart. Fetches JSON results files (produced by the
  * benchmark scripts under benchmark/) and renders a toggleable line chart /
  * table, matching the current color scheme.
  *
@@ -19,14 +19,27 @@ import styles from './styles.module.css';
  * @param {{key: string, label: string}[]} [extraColumns] - extra raw columns shown only in table view
  * @param {{name: string, label: string, options: {value: string, label: string}[]}[]} [selectors] -
  *   extra dropdowns; ``{name}`` in any key or label above is replaced by the selected value. A
- *   ``{d}`` anywhere adds a "Devices" selector over the data file's ``n_devices_tested``.
- * @param {string} [machinesSrc] - machine list for ``{machine}`` in ``src`` (a "Machine" selector)
+ *   ``{d}`` anywhere adds a "Devices" selector over the data files' ``n_devices_tested``.
+ * @param {string} [machinesSrc] - machine list for ``{machine}`` in ``src``: one checkbox per
+ *   machine; several checked machines are overlaid (color = series, line style = machine) and
+ *   each machine's speedup is against its own baseline
  */
 function formatCell(v) {
   if (typeof v !== 'number') return v;
   if (Number.isInteger(v)) return v.toLocaleString();
   return Math.abs(v) < 1e-3 && v !== 0 ? v.toExponential(1) : v.toFixed(3);
 }
+
+// line style and marker per checked machine (color stays the series')
+const MACHINE_STYLES = [
+  {dash: [], point: 'circle'},
+  {dash: [7, 4], point: 'rect'},
+  {dash: [2, 3], point: 'triangle'},
+  {dash: [10, 3, 2, 3], point: 'crossRot'},
+];
+const STYLE_NAMES = ['solid', 'dashed', 'dotted', 'dash-dot'];
+
+const shortName = (label) => (label || '').split(' · ')[0];
 
 export default function BenchmarkChart({
   src, xKey, xLabel, baseline, baselineLabel, series, extraColumns = [], selectors = [],
@@ -35,44 +48,46 @@ export default function BenchmarkChart({
   const {colorMode} = useColorMode();
   const usesMachine = src.includes('{machine}');
   const machinesUrl = useBaseUrl(machinesSrc);
-  const [machines, setMachines] = useState(null);
-  const [machine, setMachine] = useState(null);
-  const dataUrl = useBaseUrl(usesMachine ? src.replace('{machine}', machine || '') : src);
-
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(false);
+  const srcUrl = useBaseUrl(src);
+  const [machines, setMachines] = useState(usesMachine ? null : [{slug: '', label: ''}]);
+  const [checked, setChecked] = useState(null);       // checked machine slugs, in list order
+  const [loaded, setLoaded] = useState({});           // slug -> data | 'error'
   const [activeSeries, setActiveSeries] = useState(() => new Set(series.map((s) => s.key)));
   const [metric, setMetric] = useState('time');
   const [showTable, setShowTable] = useState(false);
   const [choice, setChoice] = useState({});
 
   useEffect(() => {
-    if (!usesMachine) return;
+    if (!usesMachine) {
+      setChecked(['']);
+      return;
+    }
     fetch(machinesUrl)
       .then((r) => r.json())
       .then((list) => {
         setMachines(list);
-        setMachine((m) => m || (list[0] && list[0].slug));
+        setChecked((c) => c || list.map((m) => m.slug));
       })
-      .catch(() => setError(true));
+      .catch(() => setMachines([]));
   }, [machinesUrl, usesMachine]);
 
   useEffect(() => {
-    if (usesMachine && !machine) return;
-    let stale = false;               // a newer machine choice replaces this fetch
-    setError(false);
-    setData(null);
-    fetch(dataUrl)
-      .then((r) => {
-        if (!r.ok) throw new Error(r.status);
-        return r.json();
-      })
-      .then((d) => !stale && setData(d))
-      .catch(() => !stale && setError(true));
+    if (!checked) return;
+    let stale = false;               // a newer selection replaces these fetches
+    checked.filter((slug) => !(slug in loaded)).forEach((slug) => {
+      fetch(srcUrl.replace('{machine}', slug))
+        .then((r) => {
+          if (!r.ok) throw new Error(r.status);
+          return r.json();
+        })
+        .then((d) => !stale && setLoaded((l) => ({...l, [slug]: d})))
+        .catch(() => !stale && setLoaded((l) => ({...l, [slug]: 'error'})));
+    });
     return () => {
       stale = true;
     };
-  }, [dataUrl, usesMachine, machine]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checked, srcUrl]);
 
   function toggleSeries(key) {
     setActiveSeries((prev) => {
@@ -83,13 +98,37 @@ export default function BenchmarkChart({
     });
   }
 
-  // Dropdowns: the explicit ones plus "Devices" when any template uses {d}.
+  function toggleMachine(slug) {
+    setChecked((prev) => {
+      const next = prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug];
+      return machines.map((m) => m.slug).filter((s) => next.includes(s));
+    });
+  }
+
+  // checked machines whose data arrived, with their line style
+  const runs = (checked || [])
+    .filter((slug) => loaded[slug] && loaded[slug] !== 'error')
+    .map((slug, i) => ({
+      slug,
+      data: loaded[slug],
+      name: usesMachine ? shortName((machines.find((m) => m.slug === slug) || {}).label) : '',
+      style: MACHINE_STYLES[i % MACHINE_STYLES.length],
+      styleName: STYLE_NAMES[i % STYLE_NAMES.length],
+    }));
+  const missing = (checked || []).filter((slug) => loaded[slug] === 'error');
+  const pending = (checked || []).some((slug) => !(slug in loaded));
+  const multi = runs.length > 1;
+
+  // Dropdowns: the explicit ones plus "Devices" when any template uses {d}, over the
+  // device counts of all checked machines (a machine without a count shows no line).
   const usesDevices = JSON.stringify([series, extraColumns, baseline]).includes('{d}');
-  const deviceCounts = (data && data.n_devices_tested) || [1];
+  const deviceCounts = [...new Set(runs.flatMap((r) => r.data.n_devices_tested || [1]))]
+    .sort((a, b) => a - b);
   const allSelectors = [
     ...(usesDevices ? [{
       name: 'd', label: 'Devices',
-      options: deviceCounts.map((d) => ({value: String(d), label: d === 1 ? '1 device' : `${d} devices`})),
+      options: (deviceCounts.length ? deviceCounts : [1])
+        .map((d) => ({value: String(d), label: d === 1 ? '1 device' : `${d} devices`})),
     }] : []),
     ...selectors,
   ];
@@ -103,46 +142,63 @@ export default function BenchmarkChart({
   });
 
   function metricValue(row, key) {
-    if (metric === 'speedup' && baseline) return row[fill(baseline)] / row[fill(key)];
-    return row[fill(key)];
+    const v = row[fill(key)];
+    if (v === undefined || v === null) return null;
+    if (metric === 'speedup' && baseline) {
+      const b = row[fill(baseline)];
+      return b === undefined || b === null ? null : b / v;
+    }
+    return v;
   }
 
   const activeSeriesList = series.filter((s) => activeSeries.has(s.key));
   const baselineName = fill(baselineLabel || baseline);
+  const seriesLabel = (s, run) => (multi ? `${fill(s.label)} · ${run.name}` : fill(s.label));
 
-  const chartData = useMemo(() => {
-    if (!data) return null;
-    return {
-      datasets: activeSeriesList.map((s) => ({
-        label: fill(s.label),
-        borderColor: s.color,
-        backgroundColor: s.color,
-        data: data.results.map((row) => ({x: row[xKey], y: metricValue(row, s.key)})),
-        tension: 0.25,
-        pointRadius: 3,
-      })),
-    };
+  const chartData = useMemo(() => ({
+    datasets: runs.flatMap((run) => activeSeriesList.map((s) => ({
+      label: seriesLabel(s, run),
+      borderColor: s.color,
+      backgroundColor: s.color,
+      borderDash: run.style.dash,
+      pointStyle: run.style.point,
+      data: run.data.results
+        .map((row) => ({x: row[xKey], y: metricValue(row, s.key)}))
+        .filter((p) => p.y !== null && Number.isFinite(p.y)),
+      tension: 0.25,
+      pointRadius: 3,
+    }))).filter((ds) => ds.data.length),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, activeSeries, metric, choice]);
+  }), [loaded, checked, activeSeries, metric, choice, machines]);
 
-  const machineSelect = usesMachine && machines && (
-    <label>
-      Machine{' '}
-      <select value={machine || ''} onChange={(e) => setMachine(e.target.value)}>
-        {machines.map((m) => (
-          <option key={m.slug} value={m.slug}>{m.label}</option>
-        ))}
-      </select>
-    </label>
+  const machineBoxes = usesMachine && machines && machines.length > 0 && (
+    <div className={styles.machines}>
+      <span>Machines</span>
+      {machines.map((m) => {
+        const run = runs.find((r) => r.slug === m.slug);
+        return (
+          <label key={m.slug} className={styles.series} title={m.label}>
+            <input
+              type="checkbox"
+              checked={(checked || []).includes(m.slug)}
+              onChange={() => toggleMachine(m.slug)}
+            />{' '}
+            {shortName(m.label)}
+            {multi && run ? <span className={styles.styleTag}>{run.styleName}</span> : null}
+          </label>
+        );
+      })}
+    </div>
   );
 
-  if (error || !data) {
+  if (!runs.length) {
+    let msg = 'Loading benchmark…';
+    if (checked && !checked.length) msg = 'Select at least one machine.';
+    else if (!pending) msg = 'No benchmark data for the selected machine(s) yet.';
     return (
       <div className={styles.block}>
-        {machineSelect && <div className={styles.controls}>{machineSelect}</div>}
-        <div className={styles.meta}>
-          {error ? 'No benchmark data for this machine yet.' : 'Loading benchmark…'}
-        </div>
+        {machineBoxes && <div className={styles.controls}>{machineBoxes}</div>}
+        <div className={styles.meta}>{msg}</div>
       </div>
     );
   }
@@ -173,13 +229,20 @@ export default function BenchmarkChart({
         ticks: {color: textColor},
       },
     },
-    plugins: {legend: {labels: {color: textColor}}},
+    plugins: {legend: {labels: {color: textColor, usePointStyle: multi}}},
   };
+
+  // table: one row per x over all checked machines, one column per (series, machine)
+  const xs = [...new Set(runs.flatMap((r) => r.data.results.map((row) => row[xKey])))]
+    .sort((a, b) => a - b);
+  const rowAt = (run, x) => run.data.results.find((row) => row[xKey] === x);
+  const anyRow = (x) => runs.map((r) => rowAt(r, x)).find(Boolean);
+  const suffix = metric === 'speedup' ? '×' : ' ms';
 
   return (
     <div className={styles.block}>
       <div className={styles.controls}>
-        {machineSelect}
+        {machineBoxes}
         {baseline && (
           <label>
             Metric{' '}
@@ -225,48 +288,66 @@ export default function BenchmarkChart({
       </div>
 
       {showTable ? (
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>grid</th>
-              <th>{xLabel}</th>
-              {activeSeriesList.map((s) => (
-                <th key={s.key}>{fill(s.label)}</th>
-              ))}
-              {extraColumns.map((c) => (
-                <th key={c.key}>{fill(c.label)}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.results.map((row, i) => (
-              <tr key={i}>
-                <td>{Array.isArray(row.n) ? row.n.join('×') : row[xKey]}</td>
-                <td>{row[xKey].toLocaleString()}</td>
-                {activeSeriesList.map((s) => {
-                  const v = metricValue(row, s.key);
-                  const suffix = metric === 'speedup' ? '×' : ' ms';
-                  return (
-                    <td key={s.key}>
-                      {v.toFixed(v < 1 ? 4 : 2)}
-                      {suffix}
-                    </td>
-                  );
-                })}
-                {extraColumns.map((c) => (
-                  <td key={c.key}>{formatCell(row[fill(c.key)])}</td>
-                ))}
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th>grid</th>
+                <th>{xLabel}</th>
+                {runs.flatMap((run) => activeSeriesList.map((s) => (
+                  <th key={`${run.slug}-${s.key}`}>{seriesLabel(s, run)}</th>
+                )))}
+                {runs.flatMap((run) => extraColumns.map((c) => (
+                  <th key={`${run.slug}-x-${c.key}`}>
+                    {multi ? `${fill(c.label)} · ${run.name}` : fill(c.label)}
+                  </th>
+                )))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {xs.map((x) => {
+                const any = anyRow(x);
+                return (
+                  <tr key={x}>
+                    <td>{Array.isArray(any.n) ? any.n.join('×') : x}</td>
+                    <td>{x.toLocaleString()}</td>
+                    {runs.flatMap((run) => activeSeriesList.map((s) => {
+                      const row = rowAt(run, x);
+                      const v = row ? metricValue(row, s.key) : null;
+                      return (
+                        <td key={`${run.slug}-${s.key}`}>
+                          {v === null || !Number.isFinite(v) ? '–' : `${v.toFixed(v < 1 ? 4 : 2)}${suffix}`}
+                        </td>
+                      );
+                    }))}
+                    {runs.flatMap((run) => extraColumns.map((c) => {
+                      const row = rowAt(run, x);
+                      const v = row ? row[fill(c.key)] : undefined;
+                      return <td key={`${run.slug}-x-${c.key}`}>{v === undefined ? '–' : formatCell(v)}</td>;
+                    }))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <Line data={chartData} options={options} />
       )}
 
       <div className={styles.meta}>
-        {data.machine ? `${data.machine} · ` : ''}backend: {data.backend}
-        {data.local_devices > 1 ? ` (${data.local_devices} devices)` : ''} · generated {data.generated}
+        {runs.map((run) => (
+          <div key={run.slug}>
+            {multi ? `${run.styleName}: ` : ''}
+            {run.data.machine ? `${run.data.machine} · ` : ''}backend: {run.data.backend}
+            {run.data.local_devices > 1 ? ` (${run.data.local_devices} devices)` : ''} · generated{' '}
+            {run.data.generated}
+          </div>
+        ))}
+        {missing.length > 0 && (
+          <div>No data yet for: {missing.map((slug) => shortName(
+            (machines.find((m) => m.slug === slug) || {}).label) || slug).join(', ')}</div>
+        )}
       </div>
     </div>
   );

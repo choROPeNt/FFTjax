@@ -6,11 +6,13 @@ import BenchmarkChart from '@site/src/components/BenchmarkChart';
 
 #  Benchmark
 
-Every chart has a **Machine** selector; each machine's results come from one run of
-`benchmark/run_docs_benchmarks.sh` (CPU backend, float64; the footer of each chart names the
-machine and the date). The numbers quoted in the text are from the **Apple M1 Pro** (10 cores,
-32 GiB, JAX 0.9.0.1, NumPy 2.4.2). A GPU shifts every JAX number down substantially; the relative
-picture between implementations is what carries over.
+Every chart has **Machines** checkboxes, CPUs and GPUs alike; check several to compare them in
+one graph. The color is the series and the line style is the machine (solid, dashed, dotted, …,
+named next to each checkbox and in the footer); under *Speedup*, each machine is measured
+against its own baseline. Each machine's results come from one run of
+`benchmark/run_docs_benchmarks.sh` (float64; the footer names the machine, backend, and date). The
+numbers quoted in the text are from the **Apple M1 Pro** (10 cores, 32 GiB, JAX 0.9.0.1, NumPy
+2.4.2). A machine without a given series (e.g. 2–8 devices on a single GPU) shows no line for it.
 
 ## Frequency grid construction
 
@@ -197,7 +199,7 @@ fibers) to 1040² (2688 fibers), same materials and load.
 :::
 
 All three data sets of a machine (FFT sweep and both scaling cases) come from one command, which
-writes them to `docs/static/data/<machine>/` and adds the machine to the selector:
+writes them to `docs/static/data/<machine>/` and adds the machine to the checkboxes:
 
 ```bash
 bash benchmark/run_docs_benchmarks.sh
@@ -205,7 +207,7 @@ bash benchmark/run_docs_benchmarks.sh
 
 ## Adding a machine
 
-Each machine gets its own data folder and appears in the **Machine** selector. On Linux or WSL2
+Each machine gets its own data folder and appears in the **Machines** checkboxes. On Linux or WSL2
 (Ubuntu shown), from the repository root:
 
 ```bash
