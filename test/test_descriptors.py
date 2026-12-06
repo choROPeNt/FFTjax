@@ -160,3 +160,17 @@ def test_rve_volume_and_realizations_are_consistent():
     assert n_realizations(V1 / 10, A, phi * (1 - phi), phi, eps) == 10   # 10 SVEs of V/10
     assert np.isclose(rve_volume(A, phi * (1 - phi), phi, eps, n=10), V1 / 10)
 
+
+
+def test_c2_nonperiodic_matches_pair_count():
+    from scipy import ndimage
+
+    g = random_grid((14, 11, 1), p=0.5)
+    c2 = two_point_cluster_function(g, g.shape, periodic=False)
+    lab = ndimage.label(g[:, :, 0] == 1)[0]
+    for dx, dy in [(0, 0), (2, 1), (-3, 2), (5, -4)]:
+        x0, x1, y0, y1 = max(0, -dx), min(14, 14 - dx), max(0, -dy), min(11, 11 - dy)
+        a, b = lab[x0:x1, y0:y1], lab[x0 + dx:x1 + dx, y0 + dy:y1 + dy]
+        assert np.isclose(c2[dx, dy, 0], np.mean((a > 0) & (a == b)))
+    s2 = two_point_correlation(g, g.shape, periodic=False)
+    assert np.all(c2 <= s2 + 1e-12) and np.isclose(c2[0, 0, 0], s2[0, 0, 0])

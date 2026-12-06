@@ -49,9 +49,11 @@ def two_point_correlation(phase, n, i: int = 1, j: int | None = None,
     return _autocorrelation(g == i, b) if periodic else _correlation_open(g == i, b)
 
 
-def cluster_labels(mask: np.ndarray) -> tuple[np.ndarray, int]:
+def cluster_labels(mask: np.ndarray, periodic: bool = True) -> tuple[np.ndarray, int]:
     """Face-connected clusters of a boolean grid, joined across the periodic faces: (labels, count)."""
     labels, count = ndimage.label(mask)
+    if not periodic:
+        return labels, int(count)
     parent = np.arange(count + 1)
 
     def root(k):
@@ -74,18 +76,29 @@ def cluster_labels(mask: np.ndarray) -> tuple[np.ndarray, int]:
     return compact[labels], int(compact.max())
 
 
-def two_point_cluster_function(phase, n, i: int = 1, batch: int = 64) -> np.ndarray:
-    """C2(r) <= S2(r): x and x + r in the same (periodic) cluster of phase i; one FFT per cluster."""
+def two_point_cluster_function(phase, n, i: int = 1, batch: int = 64,
+                               periodic: bool = True) -> np.ndarray:
+    """
+    C2(r) <= S2(r): x and x + r in the same cluster of phase i; one FFT per cluster.
+    ``periodic=False`` for images: clusters end at the edges, only pairs inside count.
+    """
     g = _grid(phase, n)
-    labels, count = cluster_labels(g == i)
+    labels, count = cluster_labels(g == i, periodic)
+    shape = g.shape if periodic else tuple(2 * m for m in g.shape)
+    axes = tuple(range(1, g.ndim + 1))
     flat = jnp.asarray(labels.ravel())
-    total = jnp.zeros(g.shape[:-1] + (g.shape[-1] // 2 + 1,))
+    total = jnp.zeros(shape[:-1] + (shape[-1] // 2 + 1,))
     for start in range(1, count + 1, batch):
         ks = jnp.arange(start, min(start + batch, count + 1))
         masks = (flat[None, :] == ks[:, None]).astype(float).reshape((-1,) + g.shape)
-        f = jnp.fft.rfftn(masks, axes=tuple(range(1, g.ndim + 1)))
+        f = jnp.fft.rfftn(masks, s=shape, axes=axes)
         total = total + jnp.sum(jnp.abs(f) ** 2, axis=0)
-    return np.asarray(jnp.fft.irfftn(total, s=g.shape)) / g.size
+    corr = np.asarray(jnp.fft.irfftn(total, s=shape))
+    if periodic:
+        return corr / g.size
+    idx = np.ix_(*[np.fft.fftfreq(m, d=1.0 / m).astype(int) % (2 * m) for m in g.shape])
+    count_r = np.asarray(jnp.fft.irfftn(jnp.abs(jnp.fft.rfftn(jnp.ones(g.shape), s=shape)) ** 2, s=shape))
+    return corr[idx] / np.maximum(np.rint(count_r[idx]), 1.0)
 
 
 def three_point_correlation(phase, n, r1, i: int = 1) -> np.ndarray:
