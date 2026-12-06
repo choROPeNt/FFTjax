@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fftjax"
 version = "0.0.1"
-description = "image-based, GPU-accelerated, differentiable FFT-based spectral solver framework built on JAX"
+description = "Fully differentiable, GPU-accelerated FFT-based homogenization of periodic microstructures in JAX, with domain decomposition across multiple GPUs or CPU cores"
 readme = "readme.md"
 requires-python = ">=3.10"
 authors = [

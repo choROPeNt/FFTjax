@@ -17,7 +17,7 @@ const CARDS = [
   {
     emoji: '📖',
     title: 'Theorie',
-    description: 'Background on variational FFT homogenization and the underlying theory.',
+    description: 'Background on FFT-based homogenization and the underlying theory.',
     to: '/documentation/theorie',
   },
   {
