@@ -100,3 +100,63 @@ def test_radial_average_zero_and_tail():
     r, f = radial_average(s2, (16.0, 16.0, 1.0))
     assert r[0] == 0.0 and np.isclose(f[0], g.mean())
     assert abs(f[-1] - g.mean() ** 2) < 0.05                    # uncorrelated noise: S2 -> phi^2
+
+
+def test_pca_matches_covariance_and_reconstructs():
+    from descriptors import pca
+
+    X = RNG.standard_normal((20, 3)) @ RNG.standard_normal((3, 50)) + 5.0   # rank 3 + offset
+    basis, Z = pca(X)
+    assert np.allclose(basis.inverse_transform(Z), X)                      # all components: exact
+    assert np.isclose(basis.explained_variance_ratio.sum(), 1.0)
+    assert np.allclose(basis.explained_variance_ratio[:3].sum(), 1.0)      # rank 3
+    assert np.allclose(basis.components @ basis.components.T, np.eye(len(Z[0])), atol=1e-10)
+    lam = np.linalg.eigvalsh(np.cov(X.T, bias=True))[::-1][:3]             # covariance eigenvalues
+    assert np.allclose(basis.singular_values[:3] ** 2 / len(X), lam)
+    b3, Z3 = pca(X, n_components=3)
+    assert np.allclose(b3.inverse_transform(Z3), X) and np.allclose(b3.transform(X), Z3)
+
+
+def test_pca_separates_s2_of_two_ensembles():
+    from descriptors import pca
+
+    maps = [two_point_correlation(random_grid((16, 16, 1), p), (16, 16, 1))
+            for p in [0.2] * 5 + [0.5] * 5]
+    _, Z = pca(maps, n_components=2)
+    assert np.max(Z[:5, 0]) < np.min(Z[5:, 0]) or np.min(Z[:5, 0]) > np.max(Z[5:, 0])
+
+
+def test_s2_nonperiodic_matches_pair_count():
+    g = random_grid((13, 10, 1))
+    s2 = two_point_correlation(g, g.shape, periodic=False)
+    a = g[:, :, 0]
+    for dx, dy in [(0, 0), (3, 2), (-4, 1), (6, -5)]:
+        x0, x1, y0, y1 = max(0, -dx), min(13, 13 - dx), max(0, -dy), min(10, 10 - dy)
+        brute = np.mean(a[x0:x1, y0:y1] * a[x0 + dx:x1 + dx, y0 + dy:y1 + dy])
+        assert np.isclose(s2[dx, dy, 0], brute)
+
+
+def test_integral_range_of_independent_voxels_is_one_voxel():
+    from descriptors.representative import (
+        fit_integral_range, integral_range_covariance, window_variance,
+    )
+
+    n = (512, 512, 1)
+    g = (RNG.random(n) < 0.3).astype(int)
+    phi = g.mean()
+    R, A = integral_range_covariance(two_point_correlation(g, n), phi, n)
+    assert np.isclose(A[0], 1.0) and abs(A[np.searchsorted(R, 5)] - 1.0) < 0.05
+    V, D2, _ = window_variance(g, n, n, [4, 8, 16])
+    assert abs(fit_integral_range(V, D2, phi * (1 - phi))[0] - 1.0) < 0.05
+
+
+def test_rve_volume_and_realizations_are_consistent():
+    from descriptors.representative import n_realizations, rve_volume
+
+    A, phi, eps = 2.0, 0.5, 0.02
+    V1 = rve_volume(A, phi * (1 - phi), phi, eps)
+    assert np.isclose(V1, 4 * (1 - phi) * A / (eps ** 2 * phi))          # alpha = 1, Z = phi
+    assert n_realizations(V1, A, phi * (1 - phi), phi, eps) == 1
+    assert n_realizations(V1 / 10, A, phi * (1 - phi), phi, eps) == 10   # 10 SVEs of V/10
+    assert np.isclose(rve_volume(A, phi * (1 - phi), phi, eps, n=10), V1 / 10)
+

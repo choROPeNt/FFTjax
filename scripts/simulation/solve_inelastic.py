@@ -3,14 +3,15 @@ Elastoplastic homogenization on a loaded microstructure — YAML-driven.
 
 Loads an existing microstructure (XDMF/HDF5, e.g. from
 scripts/generation/generate_weave.py or generate_rve.py) via
-utils.io.reader.SimulationReader, builds a per-phase local_update via
+utils.io.reader.SimulationReader, lets solve_inelastic build a per-phase local_update via
 materialmodels.assembly.assemble_local_update (any mix of plain elastic
 phases and plastic phases), then drives a macroscopic strain through a
 load / unload / reload cycle via
-problems.mechanics.solve_displacement_based_nonlinear -- the Newton-outer/
-CG-inner driver a stateful, strain-dependent-tangent material needs (unlike
+problems.inelastic.solve_inelastic -- one Newton-outer/CG-inner solve
+(solvers.elliptic.vector.displacement_based_nonlinear) per load point, as a
+stateful, strain-dependent-tangent material needs (unlike
 scripts/simulation/solve_elastic.py's fixed-C_field linear solve). Plastic
-state (eps_p, alpha) is threaded across load steps by this script, never
+state (eps_p, alpha) is threaded across load steps by solve_inelastic, never
 stored on the material instances -- see materialmodels/inelastic/
 plasticity_j2.py and notebooks/mechanics/in-elastic_J2.ipynb for the underlying model
 and its from-scratch demonstration.
@@ -132,12 +133,11 @@ sys.path.insert(0, "src")
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 
-from materialmodels.assembly import assemble_local_update, describe_materials
+from materialmodels.assembly import describe_materials
 from materialmodels.factory import build_material
-from operators.green import build_freq_grid
 from post.fields import field_to_grid, to_voigt
-from problems.incremental import IncrementResult, solve_path
-from problems.mechanics import InelasticIncrement, build_newton_kernels, solve_displacement_based_nonlinear
+from problems.utils.incremental import IncrementResult
+from problems.inelastic import InelasticIncrement, solve_inelastic
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voigt_label
 from utils.devices import configure_devices
 from utils.config import field_write_mode, load_config
@@ -146,17 +146,12 @@ from utils.io.stats import StatsTable
 from utils.io.xdmf_writer import IncrementalWriter
 from utils.monitor import add_log_level_argument, get_monitor, monitor_from
 
-def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
-             local_update, state0, solver, src, write_fields="all",
-             write_eps_p=False) -> dict:
+def run_case(case: LoadCase, *, stem, n, L, Nv, phase, phase_np, materials, solver, src,
+             write_fields="all", write_eps_p=False) -> dict:
     """
-    Run one load case's whole strain path and write its XDMF/HDF5, stats and
-    metadata. Returns a summary row for the end-of-run table.
-
-    Everything expensive that does NOT depend on the load case (geometry,
-    materials, local_update, frequency grid) is built by the caller once and
-    passed in; the only per-case state is the plastic state, which starts
-    from ``state0`` every time -- see the module docstring.
+    Run one load case's whole strain path (problems.inelastic.solve_inelastic,
+    from the virgin plastic state) and write its XDMF/HDF5, stats and metadata.
+    Returns a summary row for the end-of-run table.
 
     A non-converged step ends this case early and is reported in the returned
     summary (``ok``) rather than raised, so a sweep can keep the partial
@@ -166,72 +161,8 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
     i_comp, j_comp = case.i, case.j
     control     = case.control
     stress_goal = None if case.stress_bar is None else jnp.asarray(case.stress_bar)
-    # Zero where strain-controlled, one where stress-controlled -- used both to
-    # keep eps_bar out of the solved-for directions and to keep the warm start
-    # from double-counting them (see the load loop below).
-    control_arr = jnp.zeros((3, 3)) if control is None else jnp.asarray(control, dtype=jnp.float64)
-    # The Newton solve's compiled pieces, once per case (they depend on the
-    # control mask): every load point of the path then reuses them instead of
-    # tracing and compiling the residual and the CG correction afresh.
-    kernels = build_newton_kernels(n, local_update, control=control,
-                                   maxiter_lin=solver.get("maxiter_lin", 1000))
-
     print(f"Case   : {case.describe()}")
-
-    # Carried from one load point to the next by solve_fn: the plastic state
-    # and the last point's strain (the Newton warm start). A non-converged
-    # point ends the path (problems.incremental.solve_path), so what it leaves
-    # here is never read by a later solve -- only ``state`` for the final
-    # report, and the solver hands back the last CONVERGED state on failure.
-    carry = {"state": state0, "eps_prev": jnp.zeros((3, 3, Nv)), "first": True}
     t_case = time.perf_counter()
-
-    def solve_fn(gamma: float) -> InelasticIncrement:
-        first, carry["first"] = carry["first"], False
-        eps_bar_step = jnp.asarray(case.eps_bar(gamma))
-
-        # The virgin state is the trivial eps = sigma = 0 solution only if
-        # nothing is being asked of it -- with a nonzero stress target
-        # (a preload) even gamma = 0 is a real solve.
-        trivial = (first and gamma == 0.0
-                   and (stress_goal is None or not bool(jnp.any(stress_goal))))
-        if trivial:
-            sol = InelasticIncrement(eps=jnp.zeros((3, 3, Nv)), sigma=jnp.zeros((3, 3, Nv)),
-                                    eps_p=carry["state"][0], eps_bar=jnp.zeros((3, 3)),
-                                    state=carry["state"], converged=True, n_iter=0)
-        else:
-            eps_prev_full = carry["eps_prev"]
-            # Baseline carries only the strain-controlled directions --
-            # matching what the solver builds internally, so delta_init
-            # stays the zero-mean fluctuation it is meant to be.
-            eps0_step = jnp.ones((3, 3, Nv)) * (eps_bar_step * (1.0 - control_arr))[:, :, None]
-            # warm start: previous step's converged strain minus this step's
-            # new baseline -- keeps Newton converging past yield, whichever
-            # direction gamma moves (see problems.mechanics's own docstring).
-            delta_init = eps_prev_full - eps0_step
-            # Mixed-BC half of the same warm start: the previous step's
-            # converged macroscopic strain on the stress-controlled
-            # directions (e.g. the lateral contraction under axial
-            # tension), which is a far better guess than 0 and is what
-            # keeps the bordered Newton solve inside its basin. Masked by
-            # control_arr so the strain-controlled entries stay with
-            # eps0_step and are not counted twice.
-            eps_bar_free_init = jnp.mean(eps_prev_full, axis=-1) * control_arr
-            eps, sigma, state, converged, n_iter, residual = solve_displacement_based_nonlinear(
-                n, xi_flat, eps_bar_step, local_update, carry["state"],
-                delta_init=delta_init,
-                control=control, stress_goal=stress_goal,
-                eps_bar_free_init=eps_bar_free_init,
-                kernels=kernels, return_residual=True,
-                **solver,
-            )
-            sol = InelasticIncrement(eps=eps, sigma=sigma, eps_p=state[0],
-                                    eps_bar=jnp.mean(eps, axis=-1), state=state,
-                                    converged=converged, n_iter=n_iter,
-                                    residual=float(residual))
-        carry["eps_prev"] = sol.eps
-        carry["state"]    = sol.state
-        return sol
 
     def report(r: IncrementResult) -> None:
         """This case's driven and solved-for strains and the BC residual,
@@ -275,7 +206,9 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
         # then stay valid (see run_case's docstring). first_step=0: path
         # entry 0 is the virgin state, step 0 in the output.
         observers = [report, stats] + ([write] if writer is not None else [])
-        results = solve_path(solve_fn, case.gammas, observers, first_step=0)
+        results = solve_inelastic(n, L, phase, materials, case.eps_bar, case.gammas,
+                                  control=control, stress_goal=stress_goal,
+                                  observers=observers, **solver)
     last = results[-1]
     ok = bool(last.solution.converged)
     failed_at = None if ok else last.step
@@ -283,7 +216,7 @@ def run_case(case: LoadCase, *, stem, n, L, Nv, xi_flat, phase_np, materials,
         print(f"  !! Newton did not converge at step {last.step}, gamma={last.t:.4f} "
               f"-- stopping case {case.name!r} here")
 
-    _, alpha_final = carry["state"]
+    _, alpha_final = cast(InelasticIncrement, last.solution).state
     n_plastic = int(jnp.sum(alpha_final > 1e-12))
     with h5py.File(stem + ".h5", "a") as f:
         f.attrs["n"] = np.array(n, dtype=int)
@@ -375,7 +308,6 @@ def main():
     ).read()
     Nv = int(np.prod(n))
     phase = jnp.array(phase_np)
-    xi_flat = build_freq_grid(n, L)
     print(f"Grid   : {n}   phi = {float(np.mean(phase_np > 0)):.3f}")
     print(f"Devices: {configure_devices(cfg, n)}")
 
@@ -384,8 +316,6 @@ def main():
     orientations = jnp.array(orientations_np)
     materials = [build_material(m, orientations=orientations) for m in icfg["materials"]]
     describe_materials(materials)
-
-    local_update, state0 = assemble_local_update(materials, phase)
 
     solver = dict(
         toler_lin   = float(icfg.get("toler_lin", 1e-7)),
@@ -414,9 +344,8 @@ def main():
             stem = f"{output}/{jobname}_{case.name}" if suffixed else f"{output}/{jobname}"
             print(f"\n── load case {k}/{len(cases)} ─────────────────────────────────────────")
             summaries.append(run_case(
-                case, stem=stem, n=n, L=L, Nv=Nv, xi_flat=xi_flat, phase_np=phase_np,
-                materials=materials, local_update=local_update, state0=state0,
-                solver=solver, src=src, write_fields=write_fields,
+                case, stem=stem, n=n, L=L, Nv=Nv, phase=phase, phase_np=phase_np,
+                materials=materials, solver=solver, src=src, write_fields=write_fields,
                 write_eps_p=write_eps_p,
             ))
             if not summaries[-1]["ok"] and not args.keep_going:

@@ -66,7 +66,9 @@ import jax.numpy as jnp
 
 from materialmodels.base import ConductivityModel, DiffusivityModel
 from materialmodels.factory import build_material
-from problems import diffusion, thermal
+from problems.transport import (
+    effective_transport_tensor, solve_transport, solve_transport_transient,
+)
 from utils.devices import configure_devices
 from utils.config import field_write_mode, load_config
 from utils.io.reader import SimulationReader
@@ -74,12 +76,10 @@ from utils.io.stats import StatsTable
 from utils.io.xdmf_writer import IncrementalWriter
 from utils.monitor import add_log_level_argument, monitor_from
 
-# physics -> (material base, steady, transient, effective, field name, tensor name)
+# config section -> (material base, field name, effective tensor name)
 _PHYSICS = {
-    "thermal":   (ConductivityModel, thermal.solve_thermal, thermal.solve_thermal_transient,
-                  thermal.effective_conductivity, "temperature", "K_eff"),
-    "diffusion": (DiffusivityModel, diffusion.solve_diffusion, diffusion.solve_diffusion_transient,
-                  diffusion.effective_diffusivity, "concentration", "D_eff"),
+    "thermal":   (ConductivityModel, "temperature", "K_eff"),
+    "diffusion": (DiffusivityModel, "concentration", "D_eff"),
 }
 
 
@@ -115,7 +115,7 @@ def main() -> int:
         return 2
     physics = sections[0]
     pcfg = cfg[physics]
-    base, solve_steady, solve_transient, effective, field_name, tensor_name = _PHYSICS[physics]
+    base, field_name, tensor_name = _PHYSICS[physics]
     analysis = pcfg.get("analysis", "steady")
     if analysis not in ("steady", "transient"):
         print(f"error: {physics}.analysis must be 'steady' or 'transient', got {analysis!r}", file=sys.stderr)
@@ -164,7 +164,7 @@ def main() -> int:
         if analysis == "steady":
             control = pcfg.get("control")
             flux_goal = pcfg.get("flux_goal")
-            results = solve_steady(
+            results = solve_transport(
                 n, L, phase, materials, grad_bar,
                 control=tuple(int(c) for c in control) if control else None,
                 flux_goal=jnp.asarray(flux_goal, dtype=jnp.float64) if flux_goal else None,
@@ -174,14 +174,14 @@ def main() -> int:
             times = output_times(pcfg)
             initial = per_phase(pcfg.get("initial", 0.0), phase_np, len(materials), "initial")
             source = per_phase(pcfg.get("source", 0.0), phase_np, len(materials), "source")
-            results = solve_transient(
+            results = solve_transport_transient(
                 n, L, phase, materials, times, grad_bar, initial, source,
                 toler_lin=toler_lin, maxiter=maxiter, observers=observers,
             )
 
     K_eff = None
     if analysis == "steady" and pcfg.get("effective", False):
-        K_eff = effective(n, L, phase, materials, toler_lin=toler_lin, maxiter=maxiter)
+        K_eff = effective_transport_tensor(n, L, phase, materials, toler_lin=toler_lin, maxiter=maxiter)
         print(f"\n{tensor_name} =")
         for row in K_eff:
             print("  [" + "  ".join(f"{v: .6e}" for v in row) + "]")

@@ -6,7 +6,7 @@ Amor split, AT2 degradation and hybrid irreversibility (Schneider & Kaestner
 2025); a stateful phase-field material (PhaseFieldDruckerPrager) switches the
 mechanical sub-solve to the Newton driver. The caller carries (d, H) and the
 plastic state across increments; solve_phasefield_fracture_incremental does so over
-problems.incremental.
+problems.utils.incremental.
 """
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
@@ -25,9 +25,9 @@ from materialmodels.phasefield.driving_force import lame_field, strain_energy_am
 from operators.galerkin import build_galerkin_projector
 from operators.green import build_freq_grid, build_reference_green_operator
 from post.fields import field_to_grid, homogenize, macroscopic_response, mechanical_fields, to_voigt
-from problems.incremental import IncrementResult, Observer, solve_stepping
+from problems.utils.incremental import IncrementResult, Observer, solve_stepping
 from problems.elastic import elastic_solver_from_op
-from problems.mechanics import build_newton_kernels, solve_displacement_based_nonlinear
+from solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
 from solvers.fixed_point.anderson import build_accelerator
 from solvers.elliptic.scalar import solve_damage_helmholtz_bounded, solve_damage_helmholtz_cg
 from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL
@@ -164,7 +164,7 @@ class PhaseFieldFractureSetup(NamedTuple):
     nl_driving_force: Callable | None  # newton: jitted (eps, state) -> (drive, psi_pos)
     state0:           tuple | None     # newton: virgin plastic state
     C0:               jnp.ndarray | None  # newton: fixed elastic reference of the CG preconditioner
-    newton_kernels:   object | None    # newton: problems.mechanics.NewtonKernels
+    newton_kernels:   object | None    # newton: solvers.elliptic.vector.displacement_based_nonlinear.NewtonKernels
     pff_local_update: Callable | None  # linear: (eps, d) -> (sigma, C_tan)
     lam_vox:          jnp.ndarray
     mu_vox:           jnp.ndarray
@@ -851,7 +851,7 @@ def solve_phasefield_fracture_incremental(
     first_step:   int = 1,
 ) -> list[IncrementResult]:
     """
-    solve_phasefield_fracture, load-stepped via problems.incremental (as solve_elastic).
+    solve_phasefield_fracture, load-stepped via problems.utils.incremental (as solve_elastic).
 
     (d, H), the plastic state, the last strain (the next increment's warm
     start) and t_prev advance in an internal observer that runs before

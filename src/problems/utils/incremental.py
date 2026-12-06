@@ -32,6 +32,8 @@ then runs without a verdict, fixed/automatic stepping raise.
 
 from __future__ import annotations
 
+import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, NamedTuple, Protocol, Sequence, runtime_checkable
 

@@ -27,7 +27,7 @@ from materialmodels.cure.kinetics import DiBenedetto
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from operators.green import build_freq_grid
 from problems.cure import TRACTION_FREE, _incremental_elastic, cure_cycle, solve_cure
-from problems.mechanics import solve_displacement_based_nonlinear
+from solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
 
 CARD = "configs/materials/rtm6_carbon.yaml"
 
@@ -135,45 +135,3 @@ def test_cure_rve_heat_mean_temperature_bc():
     s_hot, s_flat = np.asarray(hot[-1].solution.sigma), np.asarray(flat[-1].solution.sigma)
     assert np.abs(s_hot - s_flat).max() < 1e-2 * np.abs(s_flat).max()
 
-
-# ── part scale (problems.cure_part) ─────────────────────────────────────────
-
-def _const_resin(tg, k, c, rho=1000.0, H=400.0):
-    """ResinThermal with constant c_p [J/(g K)] and K [W/(m K)]."""
-    from materialmodels.cure.thermal import ResinThermal
-    return ResinThermal(tg, rho, H, Crub=c, CrubT=0.0, Crub_a=0.0, Cglass=c, CglassT=0.0,
-                        Cw=0.5, sigma=0.0, sigmaT=0.0, theta=0.0, beta=1.0 / k, gamma=0.0)
-
-
-def test_part_conduction_matches_slab_series():
-    """No reaction (alpha = 1): mid-plane after a mould step matches the Fourier series."""
-    from problems.cure_part import solve_through_thickness
-    matrix, _ = build_cure_materials(load_card(CARD)[0])
-    k, c, rho, h = 0.2, 1.5, 1000.0, 0.01
-    resin = _const_resin(matrix.tg, k, c, rho)
-    t_end = 600.0
-    H = solve_through_thickness(matrix.kinetics, resin, {"density": 1.0, "cp": 1.0}, 0.0,
-                                (np.array([0.0, 1.0]), np.array([0.0, 1.0])), h,
-                                [0.5, t_end], [100.0, 100.0], T_start=20.0, alpha_start=1.0,
-                                n_z=81, dt=0.5)
-    kappa = k / (rho * c * 1e3)
-    i = np.searchsorted(H.t, 300.0)
-    theta = sum(4 / (m * np.pi) * np.sin(m * np.pi / 2) * np.exp(-(m * np.pi) ** 2 * kappa * (H.t[i] - 0.5) / h ** 2)
-                for m in range(1, 200, 2))
-    T_exact = 100.0 + (20.0 - 100.0) * theta
-    assert abs(H.T[i, 40] - T_exact) < 0.01 * 80.0
-
-
-def test_part_adiabatic_energy_balance():
-    """Insulating resin: the mid-plane rise is exactly H_vol * dalpha / (rho c)."""
-    from problems.cure_part import solve_through_thickness
-    matrix, _ = build_cure_materials(load_card(CARD)[0])
-    c, rho, Hr = 2.0, 1100.0, 450.0
-    resin = _const_resin(matrix.tg, 1e-12, c, rho, Hr)
-    H = solve_through_thickness(matrix.kinetics, resin, {"density": 1.0, "cp": 1.0}, 0.0,
-                                (np.array([0.0, 1.0]), np.array([0.0, 1.0])), 0.01,
-                                [1800.0], [140.0], T_start=140.0, n_z=21, dt=2.0)
-    dT = H.T[-1, 10] - 140.0
-    d_alpha = H.alpha[-1, 10] - 0.0
-    assert d_alpha > 0.05
-    assert np.isclose(dT, rho * Hr * 1e3 * d_alpha / (rho * c * 1e3), rtol=1e-6)

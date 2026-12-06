@@ -9,7 +9,7 @@ Fifteen checks
    Mises cylinder, so stress, tangent AND updated state must reproduce
    J2Plasticity's to machine precision over random strains and random
    prior states. The strongest available correctness check, same argument
-   as test_problems_mechanics_nonlinear's [1]: it compares against an
+   as test_solvers_displacement_nonlinear's [1]: it compares against an
    independently-verified model rather than trusting the new code alone.
 2. Uniaxial yield asymmetry: the surface implies sigma_t = sigma_y0/(1+a_f)
    in tension and sigma_c = sigma_y0/(1-a_f) in compression -- the property
@@ -106,7 +106,7 @@ from materialmodels.inelastic.hardening import build_hardening
 from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
 from materialmodels.inelastic.plasticity_j2 import J2Plasticity
 from operators.green import build_freq_grid
-from problems.mechanics import solve_displacement_based_nonlinear
+from solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
 
 E, NU, SY, H = 3.76e3, 0.39, 50.0, 1.0e3
 rng = np.random.default_rng(0)

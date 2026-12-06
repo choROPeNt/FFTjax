@@ -54,7 +54,7 @@ class IncrementalWriter:
     checkpoint    : write all of them plus each increment's ``dt``, what a
                     restart needs (utils.io.reader.read_phasefield_fracture_checkpoint)
 
-    As a problems.incremental observer it writes each increment's
+    As a problems.utils.incremental observer it writes each increment's
     ``solution.fields(grid_shape, grid_length)`` at ``time=result.t``.
     """
 

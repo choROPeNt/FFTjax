@@ -1,7 +1,7 @@
 """
 Standalone test for utils/monitor.py -- the one place every solve layer
 reports progress and timing through -- and for its wiring into
-problems/incremental.py.
+problems/utils/incremental.py.
 
 No solve happens here: solve_fn is a stub, output goes to a StringIO, so the
 test costs milliseconds. What it guards is the output contract the drivers
@@ -19,13 +19,13 @@ Seven checks
    detail() lines follow the closing line; note(kind=...) reaches the
    enclosing stage of that kind from inside a nested one.
 4. The dated "Started:" banner and the Timing summary (counts per kind).
-5. Through problems.incremental: solve_automatic shows a cutback at the
+5. Through problems.utils.incremental: solve_automatic shows a cutback at the
    default level, one "solve" child per attempt in the increment's
    breakdown (solve=2x...), and each attempt's own start/end lines only at
    level "solve".
 6. An unknown level is rejected rather than silently printing nothing.
 7. Every problem's step report (report_increment, called by
-   problems.incremental): statuses and scalar macroscopic() entries on the
+   problems.utils.incremental): statuses and scalar macroscopic() entries on the
    step line, arrays as aligned lines under it, statuses at level "solve"
    on each attempt, and the "Solver :" totals line before "Timing :".
 
@@ -39,11 +39,13 @@ import re
 import sys
 sys.path.insert(0, "src")
 
+import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+
 from typing import NamedTuple
 
 import numpy as np
 
-from problems.incremental import solve_automatic, solve_path
+from problems.utils.incremental import solve_automatic, solve_path
 from solvers.types import SolveStatus
 from utils.monitor import Monitor, get_monitor
 

@@ -18,10 +18,35 @@ def _autocorrelation(a, b=None) -> np.ndarray:
     return np.asarray(corr)
 
 
-def two_point_correlation(phase, n, i: int = 1, j: int | None = None) -> np.ndarray:
-    """S2_ij(r) on the grid of offsets (shape n); S2_ii(0) = phi_i, mean over r = phi_i phi_j."""
+def _correlation_open(a, b=None) -> np.ndarray:
+    """
+    Non-periodic <a(x) b(x + r)> over the pairs inside the image, zero-padded FFT divided by
+    the overlap count; offsets as in the periodic case (shape of a, fftfreq order).
+    """
+    shape = a.shape
+    pad = tuple(2 * m for m in shape)
+    ones = np.ones(shape)
+
+    def corr(u, v):
+        fu = jnp.fft.rfftn(jnp.asarray(u, float), s=pad)
+        fv = fu if v is None else jnp.fft.rfftn(jnp.asarray(v, float), s=pad)
+        return jnp.fft.irfftn(jnp.conj(fu) * fv, s=pad)
+
+    idx = np.ix_(*[np.fft.fftfreq(m, d=1.0 / m).astype(int) % (2 * m) for m in shape])
+    total = np.asarray(corr(a, b))[idx]
+    count = np.asarray(corr(ones, None))[idx]
+    return total / np.maximum(np.rint(count), 1.0)
+
+
+def two_point_correlation(phase, n, i: int = 1, j: int | None = None,
+                          periodic: bool = True) -> np.ndarray:
+    """
+    S2_ij(r) on the grid of offsets (shape n); S2_ii(0) = phi_i, periodic mean over r = phi_i phi_j.
+    ``periodic=False`` for images (micrographs): only pairs inside the image count.
+    """
     g = _grid(phase, n)
-    return _autocorrelation(g == i, None if j is None or j == i else g == j)
+    b = None if j is None or j == i else g == j
+    return _autocorrelation(g == i, b) if periodic else _correlation_open(g == i, b)
 
 
 def cluster_labels(mask: np.ndarray) -> tuple[np.ndarray, int]:

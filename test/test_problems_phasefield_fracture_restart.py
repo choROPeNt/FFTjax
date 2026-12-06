@@ -59,7 +59,7 @@ import numpy as np
 from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
 from post.fields import field_to_grid, to_voigt
 from problems.phasefield_fracture import solve_phasefield_fracture_incremental
-from problems.incremental import solve_automatic
+from problems.utils.incremental import solve_automatic
 from problems.utils.loadcases import free_surface_control
 from utils.io.reader import read_phasefield_fracture_checkpoint, read_increment
 from utils.io.xdmf_writer import IncrementalWriter

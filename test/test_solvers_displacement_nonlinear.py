@@ -1,9 +1,7 @@
 """
 Standalone test for solve_displacement_based_nonlinear
-(problems/mechanics.py) -- the Newton-outer/CG-inner driver for a nonlinear
-per-voxel constitutive law. Lives in problems/, not solvers/, for the same
-reason problems.phasefield_fracture's staggered loop does -- see problems/mechanics.py's
-module docstring.
+(solvers/elliptic/vector/displacement_based_nonlinear.py) -- the
+Newton-outer/CG-inner solve for a nonlinear per-voxel constitutive law.
 
 Three checks
 ------------
@@ -77,7 +75,7 @@ Three checks
 
 Usage
 -----
-    python -m pytest test/test_problems_mechanics_nonlinear.py
+    python -m pytest test/test_solvers_displacement_nonlinear.py
 """
 
 import os
@@ -95,7 +93,7 @@ from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.assembly import assemble_C_field
 from materialmodels.inelastic.plasticity_j2 import J2Plasticity
 from operators.green import build_freq_grid, nyquist_safe_xi
-from problems.mechanics import build_newton_kernels, solve_displacement_based_nonlinear
+from solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
 from problems.utils.loadcases import free_surface_control
 from solvers.elliptic.vector.displacement_based import solve_displacement_based
 from solvers.elliptic.vector.mixed_bc import _active_pairs, macro_block_preconditioner
@@ -507,4 +505,4 @@ assert d11[0] < 1e-10 * float(jnp.max(jnp.abs(sigma_ref))) and d11[1] < 1e-14 an
 assert float(jnp.max(jnp.abs(eps11 - eps11t))) == 0.0, "the returned strain must not depend on the option"
 print("[11] PASSED")
 
-print("\ntest_problems_mechanics_nonlinear: all checks passed")
+print("\ntest_solvers_displacement_nonlinear: all checks passed")

@@ -1,7 +1,7 @@
 """
 Per-increment solver stats, one row per accepted increment, written as a
 structured .npy or a flat CSV depending on the file extension (same rows).
-``StatsTable`` collects them as a problems.incremental observer.
+``StatsTable`` collects them as a problems.utils.incremental observer.
 """
 
 import csv
@@ -113,7 +113,7 @@ def load_table(path: str | Path) -> np.ndarray:
 
 class StatsTable:
     """
-    Observer (problems.incremental) collecting one row per increment: step,
+    Observer (problems.utils.incremental) collecting one row per increment: step,
     t, dt, converged, wall_time, then ``{name}_converged/_iterations/_residual``
     per entry of the solution's ``statuses()``, its ``macroscopic()`` and
     ``extra(result)``, in that column order. Column types come from the first row.
