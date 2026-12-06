@@ -59,7 +59,7 @@ def ifft_(v):
 
 for green_op in (GreenOperatorBasic(n, L, lam0, mu0), GreenOperatorWillot(n, L, lam0, mu0, dx)):
     gamma0 = Gamma0Operator(n, green_op)
-    expected = ifft_(ddot42(green_op.G, fft_(x)))
+    expected = ifft_(ddot42(green_op.dense(), fft_(x)))
     assert jnp.allclose(gamma0(x), expected), \
         f"Gamma0Operator parity failed for {type(green_op).__name__}"
 
@@ -83,7 +83,7 @@ green_op = GreenOperatorBasic(n, L, lam0, mu0)
 gamma0 = Gamma0Operator(n, green_op)
 
 Cv = jnp.einsum("ijklm,klm->ijm", C_field, v)
-expected_A_op = ifft_(jnp.einsum("ijklm,klm->ijm", green_op.G, fft_(Cv)))
+expected_A_op = ifft_(jnp.einsum("ijklm,klm->ijm", green_op.dense(), fft_(Cv)))
 
 actual = gamma0(Cv)
 assert jnp.allclose(actual, expected_A_op), \

@@ -8,14 +8,10 @@ operator's ansatz (see notes/FOURIER_GALERKIN.md).
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
-from functools import partial
-
+import jax
 import jax.numpy as jnp
 
-from operators.base import LinearOperator
-from operators.fft_distributed import choose_device_count, shard_voxel_tensor
-from operators.general_functions import ddot42
-from operators.green import build_freq_grid, build_willot_freq
+from operators.green import FrequencyOperator, _sym_contractions, build_willot_freq, unit_frequencies
 
 
 def build_galerkin_projection_operator(
@@ -24,7 +20,8 @@ def build_galerkin_projection_operator(
     dx:      tuple[float, ...] | None = None,
 ) -> jnp.ndarray:
     """
-    Symmetric projector onto compatible (curl-free) fields; depends only on n = xi/|xi|:
+    Dense symmetric projector (81 floats per voxel; reference for
+    GalerkinProjector's closed form) onto compatible (curl-free) fields; depends only on n = xi/|xi|:
 
         G_ijkl = 1/2 (d_ik n_j n_l + d_il n_j n_k + d_jk n_i n_l + d_jl n_i n_k) - n_i n_j n_k n_l
 
@@ -61,40 +58,32 @@ def build_galerkin_projection_operator(
     return jnp.where(safe[None, None, None, None, :], G, 0.0)
 
 
-class GalerkinProjector(LinearOperator):
-    """Compatibility projector (no reference medium). Self-adjoint."""
+@jax.tree_util.register_pytree_node_class
+class GalerkinProjector(FrequencyOperator):
+    """
+    Compatibility projector (no reference medium); closed form of
+    ``build_galerkin_projection_operator``:
 
-    def __init__(
-        self, n: tuple[int, ...], L: tuple[float, ...], scheme: str = 'rotated',
-        n_devices: int | None = None,
-    ):
+        G : x = 1/2 (s (x) n + n (x) s) - (n.x.n) n (x) n,   s = x.n + x^T.n
+    """
+
+    def __init__(self, n: tuple[int, ...], L: tuple[float, ...], scheme: str = 'rotated'):
         self.n, self.L, self.scheme = n, L, scheme
-        self.n_devices = n_devices
-        self.G = self._build_G()
-
-    def _build_G(self) -> jnp.ndarray:
-        xi_flat = build_freq_grid(self.n, self.L)
-        dx = tuple(Li / ni for Li, ni in zip(self.L, self.n)) if self.scheme == 'rotated' else None
-        resolved_n_devices = choose_device_count(self.n, self.n_devices)
-        if resolved_n_devices > 1:
-            build_local = partial(build_galerkin_projection_operator, scheme=self.scheme, dx=dx)
-            return shard_voxel_tensor(build_local, xi_flat, resolved_n_devices)
-        return build_galerkin_projection_operator(xi_flat, scheme=self.scheme, dx=dx)
+        self.n_hat = unit_frequencies(n, L, scheme)
 
     def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
         """x, result: (3, 3, Nv) Fourier-space field."""
-        return ddot42(self.G, x)
-
-    @property
-    def T(self) -> LinearOperator:
-        return self
+        n_hat = self.n_hat
+        s = _sym_contractions(n_hat, x)
+        nxn = jnp.sum(n_hat[:, None] * x * n_hat[None, :], axis=(0, 1))
+        return (0.5 * (s[:, None] * n_hat[None, :] + n_hat[:, None] * s[None, :])
+                - nxn * n_hat[:, None] * n_hat[None, :])
 
 
 def build_galerkin_projector(
     n: tuple[int, ...],
     L: tuple[float, ...],
     scheme: str = 'rotated',
-    n_devices: int | None = None,
 ) -> GalerkinProjector:
     """
     GalerkinProjector for a grid; the materials-free counterpart of
@@ -104,8 +93,7 @@ def build_galerkin_projector(
     ----------
     n, L      : grid shape and domain size
     scheme    : 'standard' or 'rotated'
-    n_devices : device cap for building ``G`` sharded (None = all)
     """
     if scheme not in ('standard', 'rotated'):
         raise ValueError(f"unknown scheme {scheme!r}, expected 'standard' or 'rotated'")
-    return GalerkinProjector(n, L, scheme=scheme, n_devices=n_devices)
+    return GalerkinProjector(n, L, scheme=scheme)

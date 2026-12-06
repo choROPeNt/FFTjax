@@ -2,16 +2,14 @@
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
-from functools import partial
-
 import jax
 import jax.numpy as jnp
+from jax.sharding import PartitionSpec as P
 from jax.typing import ArrayLike
 
 from materialmodels.tensors import isotropic_equivalent_lame
 from operators.base import LinearOperator
-from operators.fft_distributed import choose_device_count, shard_voxel_tensor
-from operators.general_functions import ddot42
+from operators.fft_distributed import shard_x_slabs, x_slab_spec
 
 
 def build_freq_grid(
@@ -86,7 +84,8 @@ def build_green_operator(
     dx:      tuple[float, ...] | None = None,
 ) -> jnp.ndarray:
     """
-    Green's operator ``G_ijkl`` for an isotropic reference medium (DBFFT convention):
+    Dense Green's operator ``G_ijkl`` (81 floats per voxel; reference for
+    GreenOperatorBasic's closed form) for an isotropic reference medium (DBFFT convention):
 
         K_ik     = (d_ik - c n_i n_k) / mu0,   c = (lam0 + mu0) / (lam0 + 2 mu0)
         G_ijkl   = 1/4 (K_ik n_j n_l + 3 symmetric terms)
@@ -132,63 +131,129 @@ def build_green_operator(
     return jnp.where(safe[None, None, None, None, :], Gamma, 0.0)
 
 
-# Jitted: an eager shard_map of a fresh partial recompiles on every build.
-@partial(jax.jit, static_argnames=("scheme", "dx", "n_devices"))
-def _green_sharded(xi_flat, lam0, mu0, scheme, dx, n_devices):
-    """``build_green_operator`` as x-slabs across ``n_devices``."""
-    build_local = partial(build_green_operator, lam0=lam0, mu0=mu0, scheme=scheme, dx=dx)
-    return shard_voxel_tensor(build_local, xi_flat, n_devices)
+def unit_frequencies(
+    n:      tuple[int, ...],
+    L:      tuple[float, ...],
+    scheme: str = 'standard',
+) -> jnp.ndarray:
+    """
+    Unit wave vectors ``n_hat = xi / |xi|`` (Willot-modified for 'rotated'),
+    zero at xi = 0: all the Green/Galerkin operators need per voxel.
+
+    Returns
+    -------
+    n_hat : (3, Nv)
+    """
+    xi = build_freq_grid(n, L)
+    if scheme == 'rotated':
+        xi = build_willot_freq(xi, tuple(Li / ni for Li, ni in zip(L, n)))
+    elif scheme != 'standard':
+        raise ValueError(f"unknown scheme {scheme!r}, expected 'standard' or 'rotated'")
+    xi_sq = jnp.sum(xi ** 2, axis=0)
+    safe = xi_sq > 0
+    return jnp.where(safe, xi / jnp.sqrt(jnp.where(safe, xi_sq, 1.0)), 0.0)
 
 
-class GreenOperatorBasic(LinearOperator):
-    """Green's operator, standard (Moulinec-Suquet) scheme. Self-adjoint."""
+def _sym_contractions(n_hat: jnp.ndarray, x: jnp.ndarray) -> jnp.ndarray:
+    """``x.n + x^T.n``, (3, Nv); elementwise, so XLA fuses it without a layout copy."""
+    return jnp.sum(x * n_hat[None, :, :], axis=1) + jnp.sum(x * n_hat[:, None, :], axis=0)
 
-    def __init__(
-        self, n: tuple[int, ...], L: tuple[float, ...], lam0: ArrayLike, mu0: ArrayLike,
-        n_devices: int | None = None,
-    ):
-        self.n, self.L, self.lam0, self.mu0 = n, L, lam0, mu0
-        self.n_devices = n_devices
-        self.G = self._build_G()
 
-    def _build_G(self) -> jnp.ndarray:
-        xi_flat = build_freq_grid(self.n, self.L)
-        resolved_n_devices = choose_device_count(self.n, self.n_devices)
-        if resolved_n_devices > 1:
-            return _green_sharded(xi_flat, self.lam0, self.mu0, 'standard', None, resolved_n_devices)
-        return build_green_operator(xi_flat, self.lam0, self.mu0, scheme='standard')
+class FrequencyOperator(LinearOperator):
+    """
+    Fourier-space operator ``x -> G(n_hat) : x`` on (3, 3, Nv) fields,
+    evaluated in closed form from ``n_hat`` (3 floats per voxel) instead of a
+    stored (3, 3, 3, 3, Nv) tensor. Zero at DC. Self-adjoint.
 
-    def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
-        """x, result: (3, 3, Nv) Fourier-space field."""
-        return ddot42(self.G, x)
+    A JAX pytree (leaves ``_LEAVES``, static ``_STATIC``), so it passes through
+    ``jit`` and ``shard_map``; see ``shard`` / ``partition_spec``.
+    """
+
+    _LEAVES: tuple[str, ...] = ("n_hat",)
+    _STATIC: tuple[str, ...] = ("n", "L", "scheme")
+
+    n_hat: jnp.ndarray
 
     @property
     def T(self) -> LinearOperator:
         return self
 
+    def with_n_hat(self, n_hat: jnp.ndarray) -> "FrequencyOperator":
+        """Same operator on other wave vectors, e.g. one device's slab."""
+        children, aux = self.tree_flatten()
+        return self.tree_unflatten(aux, (n_hat,) + tuple(children[1:]))
 
+    def shard(self, n_devices: int) -> "FrequencyOperator":
+        """``n_hat`` placed as x-slabs; scalar parameters replicated."""
+        return self.with_n_hat(shard_x_slabs(self.n_hat, n_devices))
+
+    def partition_spec(self) -> "FrequencyOperator":
+        """Same pytree with a PartitionSpec per leaf, for ``shard_map`` in_specs."""
+        children, aux = self.tree_flatten()
+        return self.tree_unflatten(aux, (x_slab_spec(2),) + (P(),) * (len(children) - 1))
+
+    def dense(self) -> jnp.ndarray:
+        """(3, 3, 3, 3, Nv) tensor by applying to the unit basis; tests only."""
+        Nv = self.n_hat.shape[-1]
+        E = jnp.eye(9, dtype=self.n_hat.dtype).reshape(9, 3, 3)
+        cols = jnp.stack([self(jnp.broadcast_to(e[..., None], (3, 3, Nv))) for e in E])
+        return jnp.moveaxis(cols.reshape(3, 3, 3, 3, Nv), (0, 1), (2, 3))
+
+    def tree_flatten(self):
+        return (tuple(getattr(self, k) for k in self._LEAVES),
+                tuple(getattr(self, k) for k in self._STATIC))
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        obj = object.__new__(cls)
+        for k, v in zip(cls._LEAVES, children):
+            setattr(obj, k, v)
+        for k, v in zip(cls._STATIC, aux):
+            setattr(obj, k, v)
+        return obj
+
+
+@jax.tree_util.register_pytree_node_class
+class GreenOperatorBasic(FrequencyOperator):
+    """
+    Green's operator of an isotropic reference medium, standard
+    (Moulinec-Suquet) scheme; closed form of ``build_green_operator``:
+
+        G : x = 1/4 (K s (x) n + n (x) K s),   s = x.n + x^T.n,
+        K = (I - c n (x) n) / mu0,   c = (lam0 + mu0) / (lam0 + 2 mu0)
+    """
+
+    _LEAVES = ("n_hat", "lam0", "mu0")
+    _STATIC = ("n", "L", "scheme")
+    _SCHEME = 'standard'
+
+    def __init__(self, n: tuple[int, ...], L: tuple[float, ...], lam0: ArrayLike, mu0: ArrayLike):
+        self.n, self.L, self.scheme = n, L, self._SCHEME
+        self.lam0, self.mu0 = jnp.asarray(lam0), jnp.asarray(mu0)
+        self.n_hat = unit_frequencies(n, L, self.scheme)
+
+    def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
+        """x, result: (3, 3, Nv) Fourier-space field."""
+        n_hat = self.n_hat
+        s = _sym_contractions(n_hat, x)
+        c = (self.lam0 + self.mu0) / (self.lam0 + 2.0 * self.mu0)
+        Ks = (s - c * n_hat * jnp.sum(n_hat * s, axis=0)) / self.mu0
+        return 0.25 * (Ks[:, None] * n_hat[None, :] + n_hat[:, None] * Ks[None, :])
+
+
+@jax.tree_util.register_pytree_node_class
 class GreenOperatorWillot(GreenOperatorBasic):
-    """Green's operator, Willot (2015) rotated scheme; needs voxel spacing ``dx``."""
+    """Green's operator, Willot (2015) rotated scheme; ``dx`` must equal L / n."""
+
+    _SCHEME = 'rotated'
 
     def __init__(
-        self,
-        n: tuple[int, ...],
-        L: tuple[float, ...],
-        lam0: ArrayLike,
-        mu0: ArrayLike,
+        self, n: tuple[int, ...], L: tuple[float, ...], lam0: ArrayLike, mu0: ArrayLike,
         dx: tuple[float, ...],
-        n_devices: int | None = None,
     ):
-        self.dx = dx
-        super().__init__(n, L, lam0, mu0, n_devices=n_devices)
-
-    def _build_G(self) -> jnp.ndarray:
-        xi_flat = build_freq_grid(self.n, self.L)
-        resolved_n_devices = choose_device_count(self.n, self.n_devices)
-        if resolved_n_devices > 1:
-            dx = tuple(float(h) for h in self.dx)
-            return _green_sharded(xi_flat, self.lam0, self.mu0, 'rotated', dx, resolved_n_devices)
-        return build_green_operator(xi_flat, self.lam0, self.mu0, scheme='rotated', dx=self.dx)
+        if not all(abs(h - Li / ni) <= 1e-12 * abs(h) for h, Li, ni in zip(dx, L, n)):
+            raise ValueError(f"dx={dx} must equal L / n = {tuple(Li / ni for Li, ni in zip(L, n))}")
+        super().__init__(n, L, lam0, mu0)
 
 
 def build_reference_green_operator(
@@ -196,7 +261,6 @@ def build_reference_green_operator(
     L: tuple[float, ...],
     materials: list,
     scheme: str = 'rotated',
-    n_devices: int | None = None,
 ) -> GreenOperatorBasic:
     """
     Green's operator for the isotropic reference medium of ``materials``.
@@ -210,7 +274,6 @@ def build_reference_green_operator(
     n, L      : grid shape and domain size
     materials : each exposing ``elastic_stiffness_tensor()``
     scheme    : 'standard' (GreenOperatorBasic) or 'rotated' (GreenOperatorWillot)
-    n_devices : device cap for building ``G`` sharded (None = all)
 
     Returns
     -------
@@ -224,9 +287,9 @@ def build_reference_green_operator(
     lam0, mu0 = isotropic_equivalent_lame(C_mean)
 
     if scheme == 'standard':
-        return GreenOperatorBasic(n, L, lam0, mu0, n_devices=n_devices)
+        return GreenOperatorBasic(n, L, lam0, mu0)
     elif scheme == 'rotated':
         dx = tuple(Li / ni for Li, ni in zip(L, n))
-        return GreenOperatorWillot(n, L, lam0, mu0, dx, n_devices=n_devices)
+        return GreenOperatorWillot(n, L, lam0, mu0, dx)
     else:
         raise ValueError(f"unknown scheme {scheme!r}, expected 'standard' or 'rotated'")

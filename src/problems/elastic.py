@@ -106,9 +106,9 @@ def build_elastic_solver(
 ) -> EllipticSolver:
     """The ``EllipticSolver`` of a formulation; parameters as ``solve_elastic``."""
     if formulation == "lippmann_schwinger":
-        op = build_reference_green_operator(n, L, materials, scheme=scheme, n_devices=n_devices)
+        op = build_reference_green_operator(n, L, materials, scheme=scheme)
     elif formulation == "fourier_galerkin":
-        op = build_galerkin_projector(n, L, scheme=scheme, n_devices=n_devices)
+        op = build_galerkin_projector(n, L, scheme=scheme)
     else:
         op = None
     xi_flat = build_freq_grid(n, L) if formulation == "displacement" else None

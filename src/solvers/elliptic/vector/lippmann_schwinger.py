@@ -16,12 +16,11 @@ from jax.sharding import PartitionSpec as P
 from operators.fft_distributed import (
     choose_device_count, pfft3d_flat, pifft3d_flat, shard_x_slabs, x_slab_shard_map, x_slab_spec,
 )
-from operators.general_functions import ddot42
-from operators.green import GreenOperatorBasic
+from operators.green import FrequencyOperator, GreenOperatorBasic
 from operators.projection import Gamma0Operator
 from solvers.elliptic.base import EllipticSolver
 from solvers.elliptic.vector.mixed_bc import (
-    _HasG, _ZERO_CONTROL, _active_pairs, sm2sv, solve_mixed_bc_dc_identity, sv2sm,
+    _ZERO_CONTROL, _active_pairs, sm2sv, solve_mixed_bc_dc_identity, sv2sm,
 )
 from solvers.krylov.cg import cg_solve, cg_solve_pmap
 from solvers.types import EllipticSolution, SolveStatus
@@ -101,17 +100,17 @@ def _solve_lippmann_schwinger_sharded(
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """``n_devices > 1`` body of solve_lippmann_schwinger: one ``shard_map``, fields kept sharded."""
     sg = jnp.zeros((3, 3, prod(n))) if stress_goal is None else stress_goal
-    return _ls_sharded_jit(C_field, green_op.G, jnp.asarray(eps_bar), sg,
+    return _ls_sharded_jit(C_field, green_op, jnp.asarray(eps_bar), sg,
                            tuple(int(v) for v in n), float(toler_lin), int(maxiter), n_devices)
 
 
 # Jitted at module level: an eager shard_map of a fresh closure is retraced and
 # recompiled on every call (~4 s at 100^2 on CPU, more than the solve itself).
 @partial(jax.jit, static_argnames=("n", "toler_lin", "maxiter", "n_devices"))
-def _ls_sharded_jit(C_field, G, eps_bar, sg, n, toler_lin, maxiter, n_devices):
+def _ls_sharded_jit(C_field, green_op, eps_bar, sg, n, toler_lin, maxiter, n_devices):
     n_local = (n[0] // n_devices, n[1], n[2])
 
-    def solve_local(C_local, G_local, sg_local, eps_bar):
+    def solve_local(C_local, op_local, sg_local, eps_bar):
         Nv_local = prod(n_local)
 
         def fft_(x):
@@ -121,7 +120,7 @@ def _ls_sharded_jit(C_field, G, eps_bar, sg, n, toler_lin, maxiter, n_devices):
             return pifft3d_flat(x, n_local, "i")
 
         def gamma0_local(x_local):
-            return ifft_(ddot42(G_local, fft_(x_local)))
+            return ifft_(op_local(fft_(x_local)))
 
         def A_op(v_flat):
             v = v_flat.reshape(3, 3, Nv_local)
@@ -142,16 +141,16 @@ def _ls_sharded_jit(C_field, G, eps_bar, sg, n, toler_lin, maxiter, n_devices):
 
     return x_slab_shard_map(
         solve_local, n_devices,
-        in_specs=(C_field.partition_spec(), x_slab_spec(5), x_slab_spec(3), P()),
+        in_specs=(C_field.partition_spec(), green_op.partition_spec(), x_slab_spec(3), P()),
         out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P()),
-    )(C_field.shard(n_devices), shard_x_slabs(G, n_devices),
+    )(C_field.shard(n_devices), green_op.shard(n_devices),
       shard_x_slabs(sg, n_devices), eps_bar)
 
 
 def solve_lippmann_schwinger_dc(
     n:                 Tuple[int, ...],
     C_field:           StiffnessField | jnp.ndarray,
-    green_op:          _HasG,
+    green_op:          FrequencyOperator,
     eps_bar:           jnp.ndarray,
     control:           Tuple[Tuple[int, ...], ...] | None = None,
     macro_stress_goal: jnp.ndarray | None = None,

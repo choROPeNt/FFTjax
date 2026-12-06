@@ -113,13 +113,13 @@ xi_flat = build_freq_grid(n, L)
 
 G_std_expected = build_green_operator(xi_flat, lam0, mu0, scheme='standard')
 G_std_class = GreenOperatorBasic(n, L, lam0, mu0)
-assert jnp.allclose(G_std_class.G, G_std_expected)
+assert jnp.allclose(G_std_class.dense(), G_std_expected)
 assert jnp.allclose(G_std_class(eps), ddot42(G_std_expected, eps)), \
     "GreenOperatorBasic.__call__ must match ddot42(build_green_operator(...), x)"
 
 G_rot_expected = build_green_operator(xi_flat, lam0, mu0, scheme='rotated', dx=dx)
 G_rot_class = GreenOperatorWillot(n, L, lam0, mu0, dx)
-assert jnp.allclose(G_rot_class.G, G_rot_expected)
+assert jnp.allclose(G_rot_class.dense(), G_rot_expected)
 assert jnp.allclose(G_rot_class(eps), ddot42(G_rot_expected, eps)), \
     "GreenOperatorWillot.__call__ must match ddot42(build_green_operator(..., scheme='rotated'), x)"
 

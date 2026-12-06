@@ -11,10 +11,11 @@ Six checks
 5. Fixed-point / annihilation: a compatible field sym(n_hat outer v) is left
    unchanged by the projection; an n_hat-orthogonal (incompatible) field is
    projected to zero.
-6. solvers.elliptic.vector.mixed_bc.patch_dc_identity: control=all-zero is a
+6. solvers.elliptic.vector.mixed_bc.apply_dc_identity: control=all-zero is a
    strict no-op; a nonzero control leaves every non-DC voxel untouched and
-   sets the DC voxel to a control-masked symmetric identity (verified by
-   contraction against an arbitrary symmetric tensor, not just by shape).
+   sets the DC voxel to control * sym(x); the patched operator stays self-adjoint.
+7. GalerkinProjector / GreenOperatorBasic / GreenOperatorWillot (closed form
+   from n_hat) match the dense tensors on complex, non-symmetric fields.
 
 These are the exact properties verified with plain numpy before this
 operator was implemented (see notes/FOURIER_GALERKIN.md) -- this ports that
@@ -36,12 +37,16 @@ sys.path.insert(0, "src")
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 
+import numpy as np
+
 from materialmodels.tensors import is_major_symmetric, is_minor_symmetric
-from operators.galerkin import build_galerkin_projection_operator
-from operators.green import build_freq_grid
-from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL, patch_dc_identity
+from operators.galerkin import GalerkinProjector, build_galerkin_projection_operator
+from operators.general_functions import ddot42
+from operators.green import GreenOperatorBasic, GreenOperatorWillot, build_freq_grid, build_green_operator
+from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL, apply_dc_identity
 
 n = (6, 5, 4)
+rng = np.random.default_rng(0)
 L = (1.0, 1.0, 1.0)
 xi_flat = build_freq_grid(n, L)
 G = build_galerkin_projection_operator(xi_flat, scheme='standard')
@@ -105,36 +110,47 @@ assert max_fixed_err < 1e-8, f"compatible field must be a fixed point: err={max_
 assert max_annih_err < 1e-8, f"incompatible field must be annihilated: err={max_annih_err:.3e}"
 print("[5] PASSED")
 
-# ── 6. patch_dc_identity (mixed-BC DC-bin patch) ─────────────────────────────
+# ── 6. apply_dc_identity (mixed-BC DC-bin patch) ─────────────────────────────
 
-assert len(dc_idx) == 1  # locks in check 3's own dc_idx == [0] invariant, see
-                          # solvers.elliptic.vector.mixed_bc.patch_dc_identity's
-                          # docstring for why index 0 specifically
+assert len(dc_idx) == 1 and dc_idx[0] == 0   # the DC bin is flat index 0
 
-G0 = patch_dc_identity(G, _ZERO_CONTROL)
-assert jnp.array_equal(G0, G), "control=all-zero must be a strict no-op"
+op_g = GalerkinProjector(n, L, scheme='standard')
+xr = jnp.asarray(rng.normal(size=(3, 3, G.shape[-1])) + 1j * rng.normal(size=(3, 3, G.shape[-1])))
+out = op_g(xr)
+assert jnp.array_equal(apply_dc_identity(out, xr, _ZERO_CONTROL), out), "control=all-zero must be a strict no-op"
 
 control = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
-Gc = patch_dc_identity(G, control)
-assert jnp.array_equal(Gc[..., 1:], G[..., 1:]), "non-DC voxels must be untouched"
-
-Gdc = Gc[..., dc_idx[0]]
-assert is_major_symmetric(Gdc), "patched DC slice must stay major-symmetric"
-assert is_minor_symmetric(Gdc), "patched DC slice must stay minor-symmetric"
-
-T = jnp.array([[1.0, 0.5, 0.2], [0.5, 2.0, 0.1], [0.2, 0.1, 3.0]])
-out = jnp.einsum("ijkl,kl->ij", Gdc, T)
-for i in range(3):
-    for j in range(3):
-        expected = float(T[i, j]) if control[i][j] else 0.0
-        assert abs(float(out[i, j]) - expected) < 1e-10, f"({i},{j}): got {out[i,j]}, expected {expected}"
+patched = apply_dc_identity(out, xr, control)
+assert jnp.array_equal(patched[..., 1:], out[..., 1:]), "non-DC voxels must be untouched"
+x0_sym = 0.5 * (xr[:, :, 0] + xr[:, :, 0].T)
+assert jnp.allclose(patched[:, :, 0], jnp.asarray(control) * x0_sym), "DC bin must be control * sym(x)"
 
 control_all = ((1, 1, 1), (1, 1, 1), (1, 1, 1))
-Gc_all = patch_dc_identity(G, control_all)
-d = jnp.eye(3)
-isym = 0.5 * (jnp.einsum('ik,jl->ijkl', d, d) + jnp.einsum('il,jk->ijkl', d, d))
-assert jnp.allclose(Gc_all[..., dc_idx[0]], isym), "all-ones control must give the full symmetric identity"
+assert jnp.allclose(apply_dc_identity(out, xr, control_all)[:, :, 0], x0_sym), "all-ones control: full sym identity"
 
-print("[6] patch_dc_identity: PASSED (no-op at zero control, identity/zero split, symmetry preserved)")
+yr = jnp.asarray(rng.normal(size=xr.shape) + 1j * rng.normal(size=xr.shape))
+lhs = jnp.sum(apply_dc_identity(op_g(xr), xr, control) * jnp.conj(yr))
+rhs = jnp.sum(xr * jnp.conj(apply_dc_identity(op_g(yr), yr, control)))
+assert abs(lhs - rhs) < 1e-10 * abs(lhs), "patched operator must stay self-adjoint"
+
+print("[6] apply_dc_identity: PASSED (no-op at zero control, control*sym(x) at DC, self-adjoint)")
+
+# ── 7. closed-form operators == dense tensors ───────────────────────────────
+
+L7 = (1.0, 2.0, 0.7)
+n7 = (8, 6, 5)                                     # odd and even dims
+xi7 = build_freq_grid(n7, L7)
+dx7 = tuple(Li / ni for Li, ni in zip(L7, n7))
+x7 = jnp.asarray(rng.normal(size=(3, 3, xi7.shape[1])) + 1j * rng.normal(size=(3, 3, xi7.shape[1])))
+for scheme in ('standard', 'rotated'):
+    Gd = build_galerkin_projection_operator(xi7, scheme=scheme, dx=dx7)
+    op7 = GalerkinProjector(n7, L7, scheme=scheme)
+    assert float(jnp.max(jnp.abs(op7(x7) - ddot42(Gd, x7)))) < 1e-12, f"galerkin {scheme}"
+    assert jnp.allclose(op7.dense(), Gd, atol=1e-14), f"galerkin {scheme} dense()"
+for cls, scheme in ((GreenOperatorBasic, 'standard'), (GreenOperatorWillot, 'rotated')):
+    Gd = build_green_operator(xi7, 3.1, 1.7, scheme=scheme, dx=dx7)
+    op7 = cls(n7, L7, 3.1, 1.7) if scheme == 'standard' else cls(n7, L7, 3.1, 1.7, dx7)
+    assert float(jnp.max(jnp.abs(op7(x7) - ddot42(Gd, x7)))) < 1e-12, f"green {scheme}"
+print("[7] closed form == dense tensor (Galerkin + Green, both schemes, complex non-symmetric x): PASSED")
 
 print("\ntest_operators_green_galerkin: all checks passed")

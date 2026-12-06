@@ -8,14 +8,15 @@ import jax.numpy as jnp
 
 from materialmodels.stiffness import StiffnessField
 from solvers.elliptic.base import EllipticSolver
-from solvers.elliptic.vector.mixed_bc import _HasG, _ZERO_CONTROL, solve_mixed_bc_dc_identity
+from operators.galerkin import GalerkinProjector
+from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL, solve_mixed_bc_dc_identity
 from solvers.types import EllipticSolution, SolveStatus
 
 
 def solve_fourier_galerkin(
     n:                 Tuple[int, ...],
     C_field:           StiffnessField | jnp.ndarray,
-    galerkin_op:       _HasG,
+    galerkin_op:       GalerkinProjector,
     eps_bar:           jnp.ndarray,
     control:           Tuple[Tuple[int, ...], ...] | None = None,
     macro_stress_goal: jnp.ndarray | None = None,
@@ -59,7 +60,7 @@ class FourierGalerkinSolver(EllipticSolver):
     def __init__(
         self,
         n:           Tuple[int, ...],
-        galerkin_op: _HasG,
+        galerkin_op: GalerkinProjector,
         control:     Tuple[Tuple[int, ...], ...] | None = None,
         toler_lin:   float = 1e-4,
         maxiter:     int = 1000,

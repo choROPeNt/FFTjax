@@ -7,7 +7,7 @@ derivation in notes/controll.md).
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from math import prod
-from typing import Protocol, Tuple, runtime_checkable
+from typing import Tuple
 
 import jax
 import jax.numpy as jnp
@@ -15,9 +15,9 @@ from jax.sharding import PartitionSpec as P
 
 from operators.base import LinearOperator
 from operators.fft_distributed import (
-    choose_device_count, pfft3d_flat, pifft3d_flat, shard_x_slabs, x_slab_shard_map, x_slab_spec,
+    choose_device_count, pfft3d_flat, pifft3d_flat, x_slab_shard_map, x_slab_spec,
 )
-from operators.general_functions import ddot42
+from operators.green import FrequencyOperator
 from operators.projection import Gamma0Operator
 from materialmodels.stiffness import StiffnessField, as_stiffness
 from solvers.krylov.cg import cg_solve, cg_solve_pmap
@@ -26,11 +26,6 @@ from solvers.types import SolveStatus
 _ZERO_CONTROL = ((0, 0, 0), (0, 0, 0), (0, 0, 0))
 
 
-@runtime_checkable
-class _HasG(Protocol):
-    """Operator with a cached, DC-zero ``.G`` (3, 3, 3, 3, Nv): GreenOperatorBasic/
-    Willot or GalerkinProjector. A Protocol because LinearOperator itself has no ``.G``."""
-    G: jnp.ndarray
 
 
 def _active_pairs(control: Tuple[Tuple[int, ...], ...]) -> Tuple[Tuple[int, int], ...]:
@@ -104,42 +99,40 @@ def _isotropic_stiffness(lam, mu) -> jnp.ndarray:
                     + jnp.einsum('il,jk->ijkl', d, d)))
 
 
-def patch_dc_identity(G: jnp.ndarray, control: Tuple[Tuple[int, ...], ...]) -> jnp.ndarray:
+def apply_dc_identity(
+    out: jnp.ndarray,
+    x: jnp.ndarray,
+    control: Tuple[Tuple[int, ...], ...],
+    on_dc: bool | jnp.ndarray = True,
+) -> jnp.ndarray:
     """
-    Set the DC bin (flat index 0) of ``G`` to the control-masked symmetric identity:
-
-        G*_ijkl(DC) = control[i][j] * 0.5 (d_ik d_jl + d_il d_jk)
-
-    Stress-controlled components pass the projector unprojected and become
-    solved-for macroscopic unknowns; all-zero ``control`` is a no-op. Major
-    symmetry is kept.
-
-    ``G`` must already be zero at DC; this is not checked.
+    DC bin (flat index 0) of ``out = G : x`` replaced by the control-masked
+    symmetric identity, ``control_ij * sym(x)_ij``: stress-controlled
+    components pass unprojected and become solved-for macroscopic unknowns.
+    All-zero ``control`` is a no-op (``G`` is zero at DC). ``on_dc`` masks it to
+    the device holding the DC bin in the sharded path.
 
     Parameters
     ----------
-    G       : (3, 3, 3, 3, Nv)
+    out, x  : (3, 3, Nv) Fourier-space fields
     control : (3, 3) 0/1 mask, 1 = stress-controlled
-
-    Returns
-    -------
-    G_patched : (3, 3, 3, 3, Nv)
     """
-    control_arr = jnp.asarray(control, dtype=G.dtype)
-    d = jnp.eye(3, dtype=G.dtype)
-    isym = 0.5 * (jnp.einsum('ik,jl->ijkl', d, d) + jnp.einsum('il,jk->ijkl', d, d))
-    dc_patch = control_arr[:, :, None, None] * isym
-    return G.at[:, :, :, :, 0].set(dc_patch)
+    if not _active_pairs(control):
+        return out
+    control_arr = jnp.asarray(control, dtype=out.real.dtype)
+    x0 = x[:, :, 0]
+    patch = control_arr * 0.5 * (x0 + x0.T)
+    return out.at[:, :, 0].set(jnp.where(on_dc, patch, out[:, :, 0]))
 
 
-class _PatchedOperator(LinearOperator):
-    """LinearOperator ``ddot42(G, x)`` around a DC-patched ``G``; self-adjoint."""
+class _DCPatchedOperator(LinearOperator):
+    """``x -> apply_dc_identity(op(x), x, control)``; self-adjoint like ``op``."""
 
-    def __init__(self, G: jnp.ndarray):
-        self.G = G
+    def __init__(self, op: FrequencyOperator, control: Tuple[Tuple[int, ...], ...]):
+        self.op, self.control = op, control
 
     def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
-        return ddot42(self.G, x)
+        return apply_dc_identity(self.op(x), x, self.control)
 
     @property
     def T(self) -> LinearOperator:
@@ -149,7 +142,7 @@ class _PatchedOperator(LinearOperator):
 def solve_mixed_bc_dc_identity(
     n:                Tuple[int, ...],
     C_field:          StiffnessField | jnp.ndarray,
-    elastic_op:       _HasG,
+    elastic_op:       FrequencyOperator,
     control:          Tuple[Tuple[int, ...], ...],
     eps_bar:          jnp.ndarray,
     macro_stress_goal: jnp.ndarray,
@@ -170,7 +163,7 @@ def solve_mixed_bc_dc_identity(
     ----------
     n                 : grid shape (nx, ny, nz)
     C_field           : StiffnessField or (3, 3, 3, 3, Nv) stiffness or tangent
-    elastic_op        : operator with a DC-zero ``.G`` (see _HasG)
+    elastic_op        : GreenOperatorBasic/Willot or GalerkinProjector
     control           : (3, 3) 0/1 mask, 1 = stress-controlled
     eps_bar           : (3, 3) macroscopic strain; stress-controlled entries ignored
     macro_stress_goal : (3, 3) target stress; only stress-controlled entries used
@@ -194,7 +187,7 @@ def solve_mixed_bc_dc_identity(
     Nv = prod(n)
     control_arr = jnp.asarray(control, dtype=eps_bar.dtype)
 
-    patched_op = _PatchedOperator(patch_dc_identity(elastic_op.G, control))
+    patched_op = _DCPatchedOperator(elastic_op, control)
     gamma0 = Gamma0Operator(n, patched_op, n_devices=1)
 
     def A_op(v_flat):
@@ -221,7 +214,7 @@ def solve_mixed_bc_dc_identity(
 def _solve_mixed_bc_dc_identity_sharded(
     n:                 Tuple[int, ...],
     C_field:           StiffnessField | jnp.ndarray,
-    elastic_op:        _HasG,
+    elastic_op:        FrequencyOperator,
     control:           Tuple[Tuple[int, ...], ...],
     eps_bar:           jnp.ndarray,
     macro_stress_goal: jnp.ndarray,
@@ -233,20 +226,19 @@ def _solve_mixed_bc_dc_identity_sharded(
     ``n_devices > 1`` body of solve_mixed_bc_dc_identity: the whole CG under one
     ``jax.shard_map``, fields kept sharded.
 
-    The DC patch is baked into ``G`` before sharding, so unlike the
-    displacement solver no device-0 masking is needed; the mean strain is a
-    cross-device psum.
+    The DC bin is local index 0 on device 0, so the DC patch is masked to that
+    device; the mean strain is a cross-device psum.
     """
     Nv = prod(n)
     n_local = (n[0] // n_devices, n[1], n[2])
     control_arr = jnp.asarray(control, dtype=eps_bar.dtype)
 
-    patched_G = patch_dc_identity(elastic_op.G, control)
     C_sharded = C_field.shard(n_devices)
-    G_sharded = shard_x_slabs(patched_G, n_devices)
+    op_sharded = elastic_op.shard(n_devices)
 
-    def solve_local(C_local, G_local):
+    def solve_local(C_local, op_local):
         Nv_local = prod(n_local)
+        on_dc = jax.lax.axis_index("i") == 0
 
         def fft_(x):
             return pfft3d_flat(x, n_local, "i")
@@ -255,7 +247,8 @@ def _solve_mixed_bc_dc_identity_sharded(
             return pifft3d_flat(x, n_local, "i")
 
         def gamma0_local(x_local):
-            return ifft_(ddot42(G_local, fft_(x_local)))
+            x_hat = fft_(x_local)
+            return ifft_(apply_dc_identity(op_local(x_hat), x_hat, control, on_dc))
 
         def A_op(v_flat):
             v = v_flat.reshape(3, 3, Nv_local)
@@ -278,6 +271,6 @@ def _solve_mixed_bc_dc_identity_sharded(
 
     return x_slab_shard_map(
         solve_local, n_devices,
-        in_specs=(C_field.partition_spec(), x_slab_spec(5)),
+        in_specs=(C_field.partition_spec(), elastic_op.partition_spec()),
         out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P(), P()),
-    )(C_sharded, G_sharded)
+    )(C_sharded, op_sharded)
