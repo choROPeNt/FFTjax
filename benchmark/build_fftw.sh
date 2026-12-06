@@ -64,7 +64,7 @@ done
 
 PYFFTW_INCLUDE="$PREFIX/include" PYFFTW_LIB_DIR="$PREFIX/lib" CFLAGS="-I$PREFIX/include" \
 LDFLAGS="-L$PREFIX/lib -Wl,-rpath,$PREFIX/lib" \
-    "$PYTHON" -m pip install -q --no-cache-dir --force-reinstall --no-deps --no-binary pyfftw "pyfftw==0.15.1"
+    "$PYTHON" -m pip install -q --no-cache-dir --force-reinstall --no-deps --no-binary pyfftw "pyfftw==0.15.0"
 
 "$PYTHON" - <<'EOF'
 import time
