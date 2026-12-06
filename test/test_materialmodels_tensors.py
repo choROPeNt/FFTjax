@@ -4,9 +4,8 @@ materialmodels.elastic.transversely_isotropic.TransverseIsotropic.
 
 Five checks
 -----------
-1. Voigt round-trip: voigt_to_tensor4(tensor4_to_voigt(C4, eng), eng) == C4,
-   for both engineering conventions, on both an isotropic and a
-   transversely isotropic tensor.
+1. Voigt round-trip: voigt_to_tensor4(tensor4_to_voigt(C4)) == C4 on both an
+   isotropic and a transversely isotropic tensor; the Voigt matrix is symmetric.
 2. Symmetry checks: both tensors pass is_major_symmetric/is_minor_symmetric;
    a deliberately-broken tensor fails both.
 3. Isotropic degeneracy: TransverseIsotropic with E_L=E_T=E,
@@ -61,13 +60,12 @@ trans = TransverseIsotropic(E_L=140e3, E_T=10e3, G_LT=5e3, nu_LT=0.3, nu_TT=0.4)
 
 for C4, tag in [(np.asarray(iso.elastic_stiffness_tensor()), "isotropic"),
                 (np.asarray(trans.elastic_stiffness_tensor()), "transversely isotropic")]:
-    for engineering in (False, True):
-        C_voigt = tensor4_to_voigt(C4, engineering=engineering)
-        C4_back = voigt_to_tensor4(C_voigt, engineering=engineering)
-        err = np.max(np.abs(C4_back - C4))
-        assert err < 1e-8, f"{tag} round-trip (engineering={engineering}) failed: err={err:.3e}"
+    C_voigt = tensor4_to_voigt(C4)
+    err = np.max(np.abs(voigt_to_tensor4(C_voigt) - C4))
+    assert err < 1e-8, f"{tag} round-trip failed: err={err:.3e}"
+    assert np.allclose(C_voigt, C_voigt.T), f"{tag} Voigt matrix not symmetric"
 
-print("[1] Voigt round-trip: PASSED (both tensors, both conventions)")
+print("[1] Voigt round-trip: PASSED (both tensors)")
 
 # ── 2. symmetry checks ────────────────────────────────────────────────────────
 

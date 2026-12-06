@@ -19,6 +19,7 @@ from operators.fft_distributed import (
 )
 from operators.general_functions import ddot42
 from operators.projection import Gamma0Operator
+from materialmodels.stiffness import StiffnessField, as_stiffness
 from solvers.krylov.cg import cg_solve, cg_solve_pmap
 from solvers.types import SolveStatus
 
@@ -147,7 +148,7 @@ class _PatchedOperator(LinearOperator):
 
 def solve_mixed_bc_dc_identity(
     n:                Tuple[int, ...],
-    C_field:          jnp.ndarray,
+    C_field:          StiffnessField | jnp.ndarray,
     elastic_op:       _HasG,
     control:          Tuple[Tuple[int, ...], ...],
     eps_bar:          jnp.ndarray,
@@ -168,7 +169,7 @@ def solve_mixed_bc_dc_identity(
     Parameters
     ----------
     n                 : grid shape (nx, ny, nz)
-    C_field           : (3, 3, 3, 3, Nv) stiffness or tangent
+    C_field           : StiffnessField or (3, 3, 3, 3, Nv) stiffness or tangent
     elastic_op        : operator with a DC-zero ``.G`` (see _HasG)
     control           : (3, 3) 0/1 mask, 1 = stress-controlled
     eps_bar           : (3, 3) macroscopic strain; stress-controlled entries ignored
@@ -182,10 +183,11 @@ def solve_mixed_bc_dc_identity(
     eps_bar_out       : (3, 3) macroscopic strain, stress-controlled entries solved
     status            : SolveStatus of the CG solve
     """
+    C = as_stiffness(C_field)
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
         return _solve_mixed_bc_dc_identity_sharded(
-            n, C_field, elastic_op, control, eps_bar, macro_stress_goal,
+            n, C, elastic_op, control, eps_bar, macro_stress_goal,
             toler_lin, maxiter, resolved_n_devices,
         )
 
@@ -197,12 +199,12 @@ def solve_mixed_bc_dc_identity(
 
     def A_op(v_flat):
         v = v_flat.reshape(3, 3, Nv)
-        Cv = ddot42(C_field, v)
+        Cv = C.apply(v)
         return gamma0(Cv).reshape(-1)
 
     eps0 = jnp.ones((3, 3, Nv)) * (eps_bar * (1.0 - control_arr))[:, :, None]
     sg = jnp.ones((3, 3, Nv)) * macro_stress_goal[:, :, None]
-    sigma0 = ddot42(C_field, eps0)
+    sigma0 = C.apply(eps0)
     bb = -gamma0(sigma0 - sg).reshape(-1)
 
     x0 = jnp.zeros_like(bb)
@@ -210,7 +212,7 @@ def solve_mixed_bc_dc_identity(
 
     delta = delta_flat.reshape(3, 3, Nv)
     eps = eps0 + delta
-    sigma = ddot42(C_field, eps)
+    sigma = C.apply(eps)
     eps_bar_out = jnp.mean(eps, axis=-1)
 
     return eps, sigma, delta, eps_bar_out, status
@@ -218,7 +220,7 @@ def solve_mixed_bc_dc_identity(
 
 def _solve_mixed_bc_dc_identity_sharded(
     n:                 Tuple[int, ...],
-    C_field:           jnp.ndarray,
+    C_field:           StiffnessField | jnp.ndarray,
     elastic_op:        _HasG,
     control:           Tuple[Tuple[int, ...], ...],
     eps_bar:           jnp.ndarray,
@@ -240,11 +242,11 @@ def _solve_mixed_bc_dc_identity_sharded(
     control_arr = jnp.asarray(control, dtype=eps_bar.dtype)
 
     patched_G = patch_dc_identity(elastic_op.G, control)
-    C_sharded = shard_x_slabs(C_field, n_devices)
+    C_sharded = C_field.shard(n_devices)
     G_sharded = shard_x_slabs(patched_G, n_devices)
 
     def solve_local(C_local, G_local):
-        Nv_local = C_local.shape[-1]
+        Nv_local = prod(n_local)
 
         def fft_(x):
             return pfft3d_flat(x, n_local, "i")
@@ -257,12 +259,12 @@ def _solve_mixed_bc_dc_identity_sharded(
 
         def A_op(v_flat):
             v = v_flat.reshape(3, 3, Nv_local)
-            Cv = ddot42(C_local, v)
+            Cv = C_local.apply(v)
             return gamma0_local(Cv).reshape(-1)
 
         eps0_local = jnp.ones((3, 3, Nv_local)) * (eps_bar * (1.0 - control_arr))[:, :, None]
         sg_local = jnp.ones((3, 3, Nv_local)) * macro_stress_goal[:, :, None]
-        sigma0_local = ddot42(C_local, eps0_local)
+        sigma0_local = C_local.apply(eps0_local)
         bb = -gamma0_local(sigma0_local - sg_local).reshape(-1)
 
         x0 = jnp.zeros_like(bb)
@@ -270,12 +272,12 @@ def _solve_mixed_bc_dc_identity_sharded(
 
         delta_local = delta_flat.reshape(3, 3, Nv_local)
         eps_local = eps0_local + delta_local
-        sigma_local = ddot42(C_local, eps_local)
+        sigma_local = C_local.apply(eps_local)
         eps_bar_out_local = jax.lax.psum(jnp.sum(eps_local, axis=-1), "i") / Nv
         return eps_local, sigma_local, delta_local, eps_bar_out_local, status
 
     return x_slab_shard_map(
         solve_local, n_devices,
-        in_specs=(x_slab_spec(5), x_slab_spec(5)),
+        in_specs=(C_field.partition_spec(), x_slab_spec(5)),
         out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P(), P()),
     )(C_sharded, G_sharded)

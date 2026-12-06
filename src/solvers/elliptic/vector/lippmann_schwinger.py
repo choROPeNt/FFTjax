@@ -9,6 +9,7 @@ from math import prod
 import jax
 import jax.numpy as jnp
 
+from materialmodels.stiffness import StiffnessField, as_stiffness
 from operators.base import LinearOperator
 from jax.sharding import PartitionSpec as P
 
@@ -28,7 +29,7 @@ from solvers.types import EllipticSolution, SolveStatus
 
 def solve_lippmann_schwinger(
     n:           Tuple[int, ...],
-    C_field:     jnp.ndarray,
+    C_field:     StiffnessField | jnp.ndarray,
     green_op:    LinearOperator,
     eps_bar:     jnp.ndarray,
     stress_goal: jnp.ndarray | None = None,
@@ -46,7 +47,7 @@ def solve_lippmann_schwinger(
     Parameters
     ----------
     n           : grid shape (nx, ny, nz)
-    C_field     : (3, 3, 3, 3, Nv) stiffness or tangent
+    C_field     : StiffnessField or (3, 3, 3, 3, Nv) stiffness or tangent
     green_op    : GreenOperatorBasic or GreenOperatorWillot for this grid
     eps_bar     : (3, 3) macroscopic strain
     stress_goal : (3, 3, Nv) target stress field (None = 0)
@@ -59,22 +60,23 @@ def solve_lippmann_schwinger(
     status            : SolveStatus of the CG solve
     """
     Nv = prod(n)
+    C = as_stiffness(C_field)
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
         return _solve_lippmann_schwinger_sharded(
-            n, C_field, green_op, eps_bar, stress_goal, toler_lin, maxiter, resolved_n_devices,
+            n, C, green_op, eps_bar, stress_goal, toler_lin, maxiter, resolved_n_devices,
         )
 
     gamma0 = Gamma0Operator(n, green_op, n_devices=1)
 
     def A_op(v_flat):
         v = v_flat.reshape(3, 3, Nv)
-        Cv = ddot42(C_field, v)
+        Cv = C.apply(v)
         return gamma0(Cv).reshape(-1)
 
     sg     = jnp.zeros((3, 3, Nv)) if stress_goal is None else stress_goal
     eps0   = jnp.ones((3, 3, Nv)) * eps_bar[:, :, None]
-    sigma0 = ddot42(C_field, eps0)
+    sigma0 = C.apply(eps0)
     bb     = -gamma0(sigma0 - sg).reshape(-1)
 
     x0 = jnp.zeros_like(bb)
@@ -82,14 +84,14 @@ def solve_lippmann_schwinger(
 
     delta = delta_flat.reshape(3, 3, Nv)
     eps   = eps0 + delta
-    sigma = ddot42(C_field, eps)
+    sigma = C.apply(eps)
 
     return eps, sigma, delta, status
 
 
 def _solve_lippmann_schwinger_sharded(
     n:           Tuple[int, ...],
-    C_field:     jnp.ndarray,
+    C_field:     StiffnessField | jnp.ndarray,
     green_op:    LinearOperator,
     eps_bar:     jnp.ndarray,
     stress_goal: jnp.ndarray | None,
@@ -110,7 +112,7 @@ def _ls_sharded_jit(C_field, G, eps_bar, sg, n, toler_lin, maxiter, n_devices):
     n_local = (n[0] // n_devices, n[1], n[2])
 
     def solve_local(C_local, G_local, sg_local, eps_bar):
-        Nv_local = C_local.shape[-1]
+        Nv_local = prod(n_local)
 
         def fft_(x):
             return pfft3d_flat(x, n_local, "i")
@@ -123,11 +125,11 @@ def _ls_sharded_jit(C_field, G, eps_bar, sg, n, toler_lin, maxiter, n_devices):
 
         def A_op(v_flat):
             v = v_flat.reshape(3, 3, Nv_local)
-            Cv = ddot42(C_local, v)
+            Cv = C_local.apply(v)
             return gamma0_local(Cv).reshape(-1)
 
         eps0_local = jnp.ones((3, 3, Nv_local)) * eps_bar[:, :, None]
-        sigma0_local = ddot42(C_local, eps0_local)
+        sigma0_local = C_local.apply(eps0_local)
         bb = -gamma0_local(sigma0_local - sg_local).reshape(-1)
 
         x0 = jnp.zeros_like(bb)
@@ -135,20 +137,20 @@ def _ls_sharded_jit(C_field, G, eps_bar, sg, n, toler_lin, maxiter, n_devices):
 
         delta_local = delta_flat.reshape(3, 3, Nv_local)
         eps_local = eps0_local + delta_local
-        sigma_local = ddot42(C_local, eps_local)
+        sigma_local = C_local.apply(eps_local)
         return eps_local, sigma_local, delta_local, status
 
     return x_slab_shard_map(
         solve_local, n_devices,
-        in_specs=(x_slab_spec(5), x_slab_spec(5), x_slab_spec(3), P()),
+        in_specs=(C_field.partition_spec(), x_slab_spec(5), x_slab_spec(3), P()),
         out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P()),
-    )(shard_x_slabs(C_field, n_devices), shard_x_slabs(G, n_devices),
+    )(C_field.shard(n_devices), shard_x_slabs(G, n_devices),
       shard_x_slabs(sg, n_devices), eps_bar)
 
 
 def solve_lippmann_schwinger_dc(
     n:                 Tuple[int, ...],
-    C_field:           jnp.ndarray,
+    C_field:           StiffnessField | jnp.ndarray,
     green_op:          _HasG,
     eps_bar:           jnp.ndarray,
     control:           Tuple[Tuple[int, ...], ...] | None = None,
@@ -172,7 +174,7 @@ def solve_lippmann_schwinger_dc(
 
 def solve_lippmann_schwinger_mixed_bc(
     n:                 Tuple[int, ...],
-    C_field:           jnp.ndarray,
+    C_field:           StiffnessField | jnp.ndarray,
     green_op:          GreenOperatorBasic,
     control:           Tuple[Tuple[int, ...], ...],
     eps_bar_guess:     jnp.ndarray,
@@ -223,7 +225,7 @@ def solve_lippmann_schwinger_mixed_bc(
 
     # The anisotropic voxel mean, not green_op's isotropized reference medium:
     # with that, this undamped step diverged (eps_bar ~1e21) on a carbon/epoxy RVE.
-    C0_ref = jnp.mean(C_field, axis=-1) if C0 is None else C0
+    C0_ref = as_stiffness(C_field).mean() if C0 is None else C0
     basis = jnp.eye(len(pairs), dtype=eps_bar_guess.dtype)
     M = jnp.stack(
         [sm2sv(jnp.einsum("ijkl,kl->ij", C0_ref, sv2sm(basis[k], pairs)), pairs)

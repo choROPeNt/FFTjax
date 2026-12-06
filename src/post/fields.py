@@ -14,33 +14,20 @@ from operators.green import build_freq_grid
 _VOIGT_IJ = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
 
 
-def to_voigt(tensor: np.ndarray, mandel: bool = False) -> np.ndarray:
-    """
-    Symmetric (..., 3, 3) -> Voigt (..., 6), order 11, 22, 33, 12, 13, 23.
-
-    ``mandel=True`` scales shears by sqrt(2) (norm-preserving); keep False for stress.
-    """
+def to_voigt(tensor: np.ndarray) -> np.ndarray:
+    """Symmetric (..., 3, 3) -> Voigt (..., 6), order 11, 22, 33, 12, 13, 23; tensor shear, no factor."""
     tensor = np.asarray(tensor)
     if tensor.shape[-2:] != (3, 3):
         raise ValueError(f"Expected (..., 3, 3), got {tensor.shape}")
 
-    voigt = np.stack([tensor[..., i, j] for i, j in _VOIGT_IJ], axis=-1)
-
-    if mandel:
-        voigt[..., 3:] *= np.sqrt(2.0)
-
-    return voigt
+    return np.stack([tensor[..., i, j] for i, j in _VOIGT_IJ], axis=-1)
 
 
-def from_voigt(voigt: np.ndarray, mandel: bool = False) -> np.ndarray:
+def from_voigt(voigt: np.ndarray) -> np.ndarray:
     """Voigt (..., 6), order 11, 22, 33, 12, 13, 23 -> symmetric (..., 3, 3); inverse of to_voigt."""
     voigt = np.asarray(voigt, dtype=float)
     if voigt.shape[-1] != 6:
         raise ValueError(f"Expected (..., 6), got {voigt.shape}")
-
-    if mandel:
-        voigt = voigt.copy()
-        voigt[..., 3:] /= np.sqrt(2.0)
 
     out = np.zeros(voigt.shape[:-1] + (3, 3), dtype=voigt.dtype)
     for k, (i, j) in enumerate(_VOIGT_IJ):

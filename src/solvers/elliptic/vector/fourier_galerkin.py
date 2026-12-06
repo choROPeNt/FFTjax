@@ -6,6 +6,7 @@ from typing import Tuple
 
 import jax.numpy as jnp
 
+from materialmodels.stiffness import StiffnessField
 from solvers.elliptic.base import EllipticSolver
 from solvers.elliptic.vector.mixed_bc import _HasG, _ZERO_CONTROL, solve_mixed_bc_dc_identity
 from solvers.types import EllipticSolution, SolveStatus
@@ -13,7 +14,7 @@ from solvers.types import EllipticSolution, SolveStatus
 
 def solve_fourier_galerkin(
     n:                 Tuple[int, ...],
-    C_field:           jnp.ndarray,
+    C_field:           StiffnessField | jnp.ndarray,
     galerkin_op:       _HasG,
     eps_bar:           jnp.ndarray,
     control:           Tuple[Tuple[int, ...], ...] | None = None,
@@ -30,7 +31,7 @@ def solve_fourier_galerkin(
     Parameters
     ----------
     n                 : grid shape (nx, ny, nz)
-    C_field           : (3, 3, 3, 3, Nv) stiffness or tangent
+    C_field           : StiffnessField or (3, 3, 3, 3, Nv) stiffness or tangent
     galerkin_op       : GalerkinProjector for this grid
     eps_bar           : (3, 3) macroscopic strain; stress-controlled entries ignored
     control           : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)

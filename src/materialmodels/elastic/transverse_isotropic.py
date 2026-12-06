@@ -8,7 +8,6 @@ from materialmodels.tensors import (
     rotate_tensor4_field,
     rotation_field_from_directions,
     rotation_from_direction,
-    tensor4_to_voigt,
     voigt_to_tensor4,
 )
 
@@ -104,7 +103,7 @@ class TransverseIsotropic(ConstitutiveModel):
     def _stiffness_tensor_reference(self) -> jnp.ndarray:
         """(3, 3, 3, 3) stiffness in the reference frame (fiber along Z)."""
         C_eng = jnp.linalg.inv(self._compliance_engineering())
-        return jnp.array(voigt_to_tensor4(C_eng, engineering=True))
+        return jnp.array(voigt_to_tensor4(C_eng))
 
     def elastic_stiffness_tensor(self) -> jnp.ndarray:
         """Stiffness rotated into ``fiber_dir``: (3, 3, 3, 3), or (3, 3, 3, 3, Nv) for a per-voxel field."""
@@ -139,14 +138,6 @@ class TransverseIsotropic(ConstitutiveModel):
             C_ref = self._stiffness_tensor_reference()
         R_field = rotation_field_from_directions(orientations)
         return rotate_tensor4_field(R_field, C_ref)
-
-    def stiffness_voigt(self, engineering: bool = False) -> jnp.ndarray:
-        """(6, 6) Voigt form of ``elastic_stiffness_tensor()``; ``engineering`` as LinearElasticIsotropic."""
-        return jnp.array(tensor4_to_voigt(self.elastic_stiffness_tensor(), engineering=engineering))  # type: ignore[arg-type]
-
-    def stress_voigt(self, eps_voigt: jnp.ndarray, engineering: bool = False) -> jnp.ndarray:
-        """Voigt stress from Voigt strain, (..., 6) -> (..., 6)."""
-        return eps_voigt @ self.stiffness_voigt(engineering=engineering).T
 
     def __repr__(self) -> str:
         tag = f" ({self.name})" if self.name else ""

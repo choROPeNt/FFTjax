@@ -109,7 +109,7 @@ xi_flat = build_freq_grid(n, L)
 
 matrix_el = LinearElasticIsotropic(E=3.76e3, nu=0.39, name="epoxy")
 fiber_el  = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="glass")
-C_field   = assemble_C_field([matrix_el, fiber_el], phase)
+C_field   = assemble_C_field([matrix_el, fiber_el], phase).dense()  # raw tangent for the local update
 
 eps_bar = jnp.array([[0.0, 1.0e-3, 0.0], [1.0e-3, 0.0, 0.0], [0.0, 0.0, 0.0]])
 control = ((0, 0, 0), (0, 0, 0), (0, 0, 0))
@@ -338,7 +338,7 @@ print("[6] PASSED")
 n_lay = (8, 8, 8)
 ix, iy, _ = np.meshgrid(*[np.arange(n_lay[0])] * 3, indexing="ij")
 phase_lay = jnp.array((((ix + iy) % 4) < 2).astype(int).ravel())
-C_lay = assemble_C_field([matrix_el, fiber_el], phase_lay)
+C_lay = assemble_C_field([matrix_el, fiber_el], phase_lay).dense()
 xi_lay = build_freq_grid(n_lay, (1.0, 1.0, 1.0))
 
 

@@ -34,7 +34,7 @@ CARD = "configs/materials/rtm6_carbon.yaml"
 
 def _eigen_solve(n, L, phase, materials, theta):
     Nv = int(np.prod(n))
-    C = assemble_C_field(materials, jnp.asarray(phase))
+    C = assemble_C_field(materials, jnp.asarray(phase)).dense()  # raw tensor for _incremental_elastic
     deps = jnp.asarray(theta)[phase][None, None, :] * jnp.eye(3)[:, :, None]
     zeros = jnp.zeros((3, 3, Nv))
     eps, sigma, _, ok, _ = solve_displacement_based_nonlinear(

@@ -16,6 +16,7 @@ import jax.numpy as jnp
 from jax import jit, lax
 from jax.sharding import PartitionSpec as P
 
+from materialmodels.stiffness import StiffnessField, as_stiffness
 from operators.fft_distributed import (
     AXIS, choose_device_count, pfft3d_flat, pifft3d_flat, shard_x_slabs, x_slab_shard_map, x_slab_spec,
 )
@@ -30,7 +31,7 @@ from solvers.types import EllipticSolution, SolveStatus
 
 def solve_displacement_based(
     n:           Tuple,
-    C_field:     jnp.ndarray,
+    C_field:     StiffnessField | jnp.ndarray,
     xi_flat:     jnp.ndarray,
     eps_bar:     jnp.ndarray,
     control:     Tuple[Tuple[int, ...], ...],
@@ -46,7 +47,7 @@ def solve_displacement_based(
     Parameters
     ----------
     n           : grid shape (static)
-    C_field     : (3, 3, 3, 3, Nv) tangent stiffness
+    C_field     : StiffnessField or (3, 3, 3, 3, Nv) tangent stiffness
     xi_flat     : (3, Nv) frequencies (operators.green.build_freq_grid)
     eps_bar     : (3, 3) macroscopic strain; stress-controlled entries ignored
     control     : (3, 3) static 0/1 mask, 1 = stress-controlled
@@ -63,14 +64,15 @@ def solve_displacement_based(
     eps_bar_out       : (3, 3) macroscopic strain, stress-controlled entries solved
     status            : SolveStatus of the CG solve
     """
+    C = as_stiffness(C_field)
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
         return _solve_displacement_based_sharded(
-            n, shard_x_slabs(C_field, resolved_n_devices), shard_x_slabs(xi_flat, resolved_n_devices),
+            n, C.shard(resolved_n_devices), shard_x_slabs(xi_flat, resolved_n_devices),
             eps_bar, control, stress_goal, toler_lin, maxiter, C0, resolved_n_devices,
         )
     return _solve_displacement_based_local(
-        n, C_field, xi_flat, eps_bar, control, stress_goal, toler_lin, maxiter, C0,
+        n, C, xi_flat, eps_bar, control, stress_goal, toler_lin, maxiter, C0,
     )
 
 
@@ -112,14 +114,14 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
     def A_op(x_flat):
         du, sv        = unpack(x_flat)
         eps_trial     = strain_from_u(du, sv2sm(sv))
-        sigma_trial   = jnp.einsum("ijklm,klm->ijm", C_field, eps_trial)
+        sigma_trial   = C_field.apply(eps_trial)
         sigma_hat     = fft_(sigma_trial)
         div_flat      = ifft_(jnp.einsum("ijm,jm->im", sigma_hat, iq))
         extra_out     = -sm2sv(jnp.real(sigma_hat[:, :, 0]))
         return pack(div_flat, extra_out)
 
     eps0      = jnp.ones((3, 3, Nv)) * (eps_bar * (1.0 - control_arr))[:, :, None]
-    sigma0    = jnp.einsum("ijklm,klm->ijm", C_field, eps0)
+    sigma0    = C_field.apply(eps0)
     sigma0_hat = fft_(sigma0)
     bb_div    = -ifft_(jnp.einsum("ijm,jm->im", sigma0_hat, iq))
     bb_extra  = sm2sv(jnp.real(sigma0_hat[:, :, 0])) - Nv * sm2sv(stress_goal)
@@ -127,7 +129,7 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
 
     # K0 = xi.C0.xi is singular where all (Nyquist-zeroed) xi vanish; the
     # operator is blind there too (a translation gauge), so any regular value works.
-    C0_ref  = jnp.mean(C_field, axis=-1) if C0 is None else C0
+    C0_ref  = C_field.mean() if C0 is None else C0
     K0_hat  = jnp.einsum("jm,ijkl,lm->ikm", iq.imag, C0_ref, iq.imag)
     null_pt = jnp.all(iq.imag == 0.0, axis=0)
     K0_hat  = jnp.where(null_pt[None, None, :], jnp.eye(3)[:, :, None], K0_hat)
@@ -158,7 +160,7 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
 
     delta = strain_from_u(du_sol, deps_bar_free)
     eps   = eps0 + delta
-    sigma = jnp.einsum("ijklm,klm->ijm", C_field, eps)
+    sigma = C_field.apply(eps)
     eps_bar_out = eps_bar * (1.0 - control_arr) + deps_bar_free
 
     return eps, sigma, delta, eps_bar_out, status
@@ -183,10 +185,10 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
     sm2sv = partial(_sm2sv, pairs=pairs)
 
     xi_safe = nyquist_safe_xi(xi_flat, n)
-    C0_ref = jnp.mean(C_field, axis=-1) if C0 is None else C0
+    C0_ref = C_field.mean() if C0 is None else C0
 
     def solve_local(C_local, xi_local, C0_ref):
-        Nv_local = C_local.shape[-1]
+        Nv_local = prod(n_local)
         on_dc = lax.axis_index(AXIS) == 0
         iq = 1j * xi_local
 
@@ -212,14 +214,14 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
         def A_op(x_flat):
             du, sv      = unpack(x_flat)
             eps_trial   = strain_from_u(du, sv2sm(sv))
-            sigma_trial = jnp.einsum("ijklm,klm->ijm", C_local, eps_trial)
+            sigma_trial = C_local.apply(eps_trial)
             sigma_hat   = fft_(sigma_trial)
             div_flat    = ifft_(jnp.einsum("ijm,jm->im", sigma_hat, iq))
             extra_out   = jnp.where(on_dc, -sm2sv(jnp.real(sigma_hat[:, :, 0])), 0.0)
             return pack(div_flat, extra_out)
 
         eps0       = jnp.ones((3, 3, Nv_local)) * (eps_bar * (1.0 - control_arr))[:, :, None]
-        sigma0_hat = fft_(jnp.einsum("ijklm,klm->ijm", C_local, eps0))
+        sigma0_hat = fft_(C_local.apply(eps0))
         bb_div     = -ifft_(jnp.einsum("ijm,jm->im", sigma0_hat, iq))
         bb_extra   = jnp.where(
             on_dc, sm2sv(jnp.real(sigma0_hat[:, :, 0])) - Nv * sm2sv(stress_goal), 0.0)
@@ -246,13 +248,13 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
         deps_bar_free = sv2sm(lax.psum(sv_sol, AXIS))
         delta = strain_from_u(du_sol, deps_bar_free)
         eps   = eps0 + delta
-        sigma = jnp.einsum("ijklm,klm->ijm", C_local, eps)
+        sigma = C_local.apply(eps)
         eps_bar_out = eps_bar * (1.0 - control_arr) + deps_bar_free
         return eps, sigma, delta, eps_bar_out, status
 
     return x_slab_shard_map(
         solve_local, n_devices,
-        in_specs=(x_slab_spec(5), x_slab_spec(2), P()),
+        in_specs=(C_field.partition_spec(), x_slab_spec(2), P()),
         out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P(), P()),
     )(C_field, xi_safe, C0_ref)
 

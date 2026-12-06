@@ -78,7 +78,7 @@ def _build_case():
     fiber = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="fiber")
     materials = [matrix, fiber]
 
-    C_field = assemble_C_field(materials, phase)
+    C_field = assemble_C_field(materials, phase).dense()
     green_op = build_reference_green_operator(N, L, materials, scheme="rotated")
 
     eps_bar = jnp.array([[1.0e-3, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])

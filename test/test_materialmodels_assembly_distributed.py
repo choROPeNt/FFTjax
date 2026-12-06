@@ -84,7 +84,7 @@ def test_n_devices_1_matches_direct(build_case):
     expected = assemble_C_field(materials, phase)  # original, undecorated call
     got = assemble_C_field(materials, phase, n=N, n_devices=1)
 
-    np.testing.assert_allclose(np.asarray(got), np.asarray(expected), atol=1e-12, rtol=1e-12)
+    np.testing.assert_allclose(np.asarray(got.dense()), np.asarray(expected.dense()), atol=1e-12, rtol=1e-12)
 
 
 @pytest.mark.parametrize("build_case", [_build_case_fast_path, _build_case_mixed_path],
@@ -103,7 +103,7 @@ def test_distributed_matches_single_device(build_case):
     expected = assemble_C_field(materials, phase, n=N, n_devices=1)
     got = assemble_C_field(materials, phase, n=N)  # auto-detect -> N_DEVICES
 
-    np.testing.assert_allclose(np.asarray(got), np.asarray(expected), atol=1e-8, rtol=1e-8)
+    np.testing.assert_allclose(np.asarray(got.dense()), np.asarray(expected.dense()), atol=1e-8, rtol=1e-8)
 
 
 if __name__ == "__main__":

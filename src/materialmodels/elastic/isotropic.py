@@ -6,7 +6,6 @@ gamma_12), as in post.fields.to_voigt.
 """
 
 import jax.numpy as jnp
-import numpy as np
 
 from materialmodels.base import ConstitutiveModel
 
@@ -42,27 +41,6 @@ class LinearElasticIsotropic(ConstitutiveModel):
         return (self.lam * jnp.einsum('ij,kl->ijkl', d, d)
                 + self.mu * (jnp.einsum('ik,jl->ijkl', d, d)
                              + jnp.einsum('il,jk->ijkl', d, d)))
-
-    def stiffness_voigt(self, engineering: bool = False) -> jnp.ndarray:
-        """
-        (6, 6) Voigt stiffness.
-
-        engineering=False: tensor shear (shear block 2 mu, matches to_voigt);
-        True: engineering shear (Abaqus, block mu).
-        """
-        lam, mu = self.lam, self.mu
-        shear_factor = mu if engineering else 2.0 * mu
-        C = np.zeros((6, 6))
-        C[:3, :3] = lam
-        C[0, 0] += 2 * mu;  C[1, 1] += 2 * mu;  C[2, 2] += 2 * mu
-        C[3, 3] = shear_factor
-        C[4, 4] = shear_factor
-        C[5, 5] = shear_factor
-        return jnp.array(C)
-
-    def stress_voigt(self, eps_voigt: jnp.ndarray, engineering: bool = False) -> jnp.ndarray:
-        """Voigt stress from Voigt strain, (..., 6) -> (..., 6)."""
-        return eps_voigt @ self.stiffness_voigt(engineering=engineering).T
 
     def stress_field(self, eps: jnp.ndarray) -> jnp.ndarray:
         """Stress from a (3, 3, Nv) strain field."""
