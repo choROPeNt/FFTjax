@@ -103,15 +103,18 @@ from utils.io.xdmf_writer       import IncrementalWriter
 
 OUT_DIR = "output/benchmark/benchmark_3"
 
-MATRIX = dict(E=3.354e3, nu=0.38, name="epoxy matrix")
-YARN   = dict(E_L=176.905e3, E_T=10.814e3, G_LT=6.9e3, nu_LT=0.245, G_TT=4.245e3,
-              name="carbon fiber yarn fvc75")
+# Float-only, so ** unpacking type-checks; names apart.
+MATRIX = dict(E=3.354e3, nu=0.38)
+YARN   = dict(E_L=176.905e3, E_T=10.814e3, G_LT=6.9e3, nu_LT=0.245, G_TT=4.245e3)
+MATRIX_NAME, YARN_NAME = "epoxy matrix", "carbon fiber yarn fvc75"
 
 
 def build_materials(orientations: jnp.ndarray) -> list:
     """[matrix, yarn], the yarn along ``orientations`` (3, Nv). Phase 0 = matrix,
     phase 1 = yarn, read_vtu's convention: the order must not change."""
-    return [LinearElasticIsotropic(**MATRIX), TransverseIsotropic(**YARN, fiber_dir=orientations)]
+    return [LinearElasticIsotropic(**MATRIX, name=MATRIX_NAME),
+            TransverseIsotropic(**YARN, fiber_dir=orientations, name=YARN_NAME)]
+
 
 EPS_BAR = jnp.array([
     [1.0e-3, 0.0, 0.0],
@@ -471,7 +474,8 @@ def main():
         "backend": jax.default_backend(),
         "device": str(jax.devices()[0]),
         "data_dir": args.data_dir,
-        "materials": {"matrix": MATRIX, "yarn": {**YARN, "fiber_dir": "per-voxel, from each .vtu"}},
+        "materials": {"matrix": {**MATRIX, "name": MATRIX_NAME},
+                      "yarn": {**YARN, "name": YARN_NAME, "fiber_dir": "per-voxel, from each .vtu"}},
         "eps_bar": EPS_BAR.tolist(),
         "solver": {"toler_lin": TOLER_LIN, "maxiter": MAXITER, "configs": SOLVER_CONFIGS},
         "results": results,
