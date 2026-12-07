@@ -6,6 +6,7 @@ derivation in notes/controll.md).
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
+from functools import partial
 from math import prod
 from typing import Tuple
 
@@ -180,8 +181,10 @@ def solve_mixed_bc_dc_identity(
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
         return _solve_mixed_bc_dc_identity_sharded(
-            n, C, elastic_op, control, eps_bar, macro_stress_goal,
-            toler_lin, maxiter, resolved_n_devices,
+            tuple(int(v) for v in n), C, elastic_op,
+            tuple(tuple(int(c) for c in row) for row in control),
+            jnp.asarray(eps_bar), jnp.asarray(macro_stress_goal),
+            float(toler_lin), int(maxiter), resolved_n_devices,
         )
 
     Nv = prod(n)
@@ -211,6 +214,9 @@ def solve_mixed_bc_dc_identity(
     return eps, sigma, delta, eps_bar_out, status
 
 
+# Jitted like _ls_sharded_jit: an eager shard_map runs op by op (~25x slower,
+# 9 s vs 0.4 s per Galerkin solve at 250^2 on 2 CPU devices).
+@partial(jax.jit, static_argnames=("n", "control", "toler_lin", "maxiter", "n_devices"))
 def _solve_mixed_bc_dc_identity_sharded(
     n:                 Tuple[int, ...],
     C_field:           StiffnessField | jnp.ndarray,
