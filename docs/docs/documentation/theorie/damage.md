@@ -17,21 +17,43 @@ where $d\in[0,1]$ is the phase-field damage variable, $g(d) = (1-k)(1-d)^2 + k$ 
 AT2 degradation function with a small residual stiffness $k\sim10^{-6}$ (`k_res`, per-material) for
 numerical conditioning, $G_c$ is the critical energy release rate (may be homogeneous or spatially
 heterogeneous), and $\ell$ is the length scale. Only the tensile part $\psi_e^+$ of the strain
-energy drives damage growth (Amor et al. 2009 volumetric-deviatoric split,
-`materialmodels/phasefield/splits.py`):
+energy drives damage growth. Two splits are available (`materialmodels/phasefield/splits.py`,
+chosen per material by `PhaseFieldIsotropic(..., split="amor" | "miehe")`, default `"amor"`):
+
+**Amor et al. (2009), volumetric-deviatoric:**
 
 $$
 \psi^+ = \tfrac12 K\langle\mathrm{tr}\,\varepsilon\rangle_+^2 + \mu\,\varepsilon_{\text{dev}}\!:\!\varepsilon_{\text{dev}},
 \qquad \psi^- = \tfrac12 K\langle\mathrm{tr}\,\varepsilon\rangle_-^2, \qquad K=\lambda+\tfrac23\mu
 $$
 
-All deviatoric energy is assigned to $\psi^+$ — a crack shouldn't heal or grow under compression,
-so only the volumetric part distinguishes tension from compression; $\psi^++\psi^-$ reproduces the
-ordinary elastic energy exactly.
+All deviatoric energy is assigned to $\psi^+$, so only the volumetric part distinguishes tension
+from compression — shear degrades even under compression.
+
+**Miehe, Welschinger & Hofacker (2010), spectral:** with the principal strains $\varepsilon_i$,
+
+$$
+\psi^\pm = \tfrac12 \lambda\langle\mathrm{tr}\,\varepsilon\rangle_\pm^2 + \mu\sum_i\langle\varepsilon_i\rangle_\pm^2 ,
+$$
+
+so tension and compression are told apart per principal direction. Autodiff through an
+eigendecomposition is NaN wherever two principal strains coincide (zero, uniaxial and plane
+strains among them), so the spectral sums carry a custom derivative: $\partial_\varepsilon
+\sum_i f(\varepsilon_i) = \mathbf V\,\mathrm{diag}(f'(\varepsilon_i))\,\mathbf V^{\mathsf T}$ for
+the stress and the Daleckii–Krein divided differences (with $f''$ at coinciding eigenvalues) for
+the tangent. At $\langle x\rangle_\pm$'s kink both one-sided second derivatives are taken as
+half, so the tangent at $d=0$ is the elastic one for every strain, including $\mathrm{tr}\,
+\varepsilon=0$ (pure shear) — for both splits.
+
+Either way $\psi^++\psi^-$ is the ordinary elastic energy. The staggered loop's driving force
+takes each phase's own split (`materialmodels.assembly.assemble_pff_driving_force`); a material
+without one (plain `LinearElasticIsotropic`) uses Amor on its isotropized $(\lambda,\mu)$.
+`PhaseFieldDruckerPrager` stays Amor-only: its return mapping relies on Amor's operator
+commuting with the deviatoric return (see below).
 
 **Two ways to apply degradation.** `degrade_stiffness_field` (`materialmodels/phasefield/
 degradation.py`) applies $g(d)$ uniformly to an already-assembled stiffness field,
-$\mathbb{C}_{\text{eff}} = g(d)\mathbb{C}$ — simple, but this does *not* reproduce the Amor split
+$\mathbb{C}_{\text{eff}} = g(d)\mathbb{C}$ — simple, but this does *not* reproduce either split
 at the stress level, since the compressive volumetric branch gets degraded too.
 `PhaseFieldIsotropic` (`materialmodels/phasefield/isotropic.py`) instead derives stress and tangent
 by automatic differentiation of one energy density,
@@ -65,7 +87,7 @@ relative tolerance):
 1. **Elastic step** — the degraded tangent $\mathbb{C}_{\text{eff}}$ is evaluated at the
    *previous* staggered iteration's strain $\varepsilon_{\text{prev}}$, not the current (still
    unknown) one — a frozen-tangent scheme. A material with a nonlinear-in-$\varepsilon$ degraded
-   stress (`PhaseFieldIsotropic`'s Amor split) would otherwise need its own nonlinear Newton-CG
+   stress (`PhaseFieldIsotropic`'s energy split) would otherwise need its own nonlinear Newton-CG
    sub-solve at every staggered iteration; freezing the tangent keeps the mechanical step a plain
    linear CG solve (Lippmann-Schwinger, Fourier-Galerkin, or displacement-based — the same three
    formulations from [Mechanical Solvers](mechanical), including mixed strain/stress BC), and the

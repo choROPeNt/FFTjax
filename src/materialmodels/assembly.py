@@ -7,7 +7,7 @@ import jax.numpy as jnp
 
 from materialmodels.base import ConstitutiveModel, TransportModel
 from materialmodels.phasefield.degradation import degradation_at2
-from materialmodels.phasefield.splits import amor_split
+from materialmodels.phasefield.driving_force import strain_energy_split
 from materialmodels.stiffness import MandelStiffness, PhaseStiffness
 from materialmodels.tensors import check_spin_invariant, isotropic_equivalent_lame, tensor4_to_mandel
 
@@ -225,6 +225,35 @@ def assemble_pff_local_update(materials: Sequence[ConstitutiveModel], phase: jnp
     return jax.jit(local_update)
 
 
+def _psi_pos_field(m: ConstitutiveModel, eps_field: jnp.ndarray) -> jnp.ndarray:
+    """
+    psi_pos (Nv,) of one material on every voxel: its own ``psi_split``, else
+    the Amor split of its isotropized (lam, mu) -- exact for an isotropic
+    material, an approximation for an anisotropic one.
+    """
+    if hasattr(m, "psi_split"):
+        return jax.vmap(m.psi_split)(eps_field.transpose(2, 0, 1))[0]
+    lam, mu = isotropic_equivalent_lame(m.elastic_stiffness_tensor())
+    return strain_energy_split(eps_field, lam, mu, "amor")[0]
+
+
+def assemble_pff_driving_force(materials: Sequence[ConstitutiveModel], phase: jnp.ndarray):
+    """
+    ``driving_force(eps_field) -> psi_pos`` (3, 3, Nv) -> (Nv,), each phase by
+    its own split (``_psi_pos_field``); the stateless counterpart of
+    ``assemble_inelastic_pff_local_update``'s driving force.
+    """
+    Nv = phase.shape[0]
+
+    def driving_force(eps_field):
+        psi_pos = jnp.zeros(Nv)
+        for i, m in enumerate(materials):
+            psi_pos = jnp.where(phase == i, _psi_pos_field(m, eps_field), psi_pos)
+        return psi_pos
+
+    return jax.jit(driving_force)
+
+
 def assemble_inelastic_pff_local_update(
     materials: Sequence[ConstitutiveModel], phase: jnp.ndarray,
 ):
@@ -288,13 +317,7 @@ def assemble_inelastic_pff_local_update(
             else:
                 # No plastic strain in this phase, so elastic strain IS the
                 # total strain and psi_pos alone drives the crack.
-                if hasattr(m, "psi_split"):
-                    psi_pos_i, _ = jax.vmap(m.psi_split)(eps_field.transpose(2, 0, 1))
-                else:
-                    # Isotropized (lam, mu) for the Amor split, as driving_force.lame_field.
-                    lam_i, mu_i = isotropic_equivalent_lame(m.elastic_stiffness_tensor())
-                    psi_pos_i, _ = jax.vmap(amor_split, in_axes=(0, None, None))(
-                        eps_field.transpose(2, 0, 1), lam_i, mu_i)
+                psi_pos_i = _psi_pos_field(m, eps_field)
                 drive_i = psi_pos_i
             drive   = jnp.where(mask, drive_i, drive)
             psi_pos = jnp.where(mask, psi_pos_i, psi_pos)

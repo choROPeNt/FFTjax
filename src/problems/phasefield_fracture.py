@@ -19,9 +19,10 @@ import numpy as np
 
 from materialmodels.assembly import (assemble_C_field,
                                      assemble_inelastic_pff_local_update,
+                                     assemble_pff_driving_force,
                                      assemble_pff_local_update)
 from materialmodels.phasefield.degradation import Gc_field, k_res_field
-from materialmodels.phasefield.driving_force import lame_field, strain_energy_amor_split, update_history_hybrid
+from materialmodels.phasefield.driving_force import update_history_hybrid
 from operators.galerkin import build_galerkin_projector
 from operators.green import build_freq_grid, build_reference_green_operator
 from post.fields import field_to_grid, homogenize, macroscopic_response, mechanical_fields, to_voigt
@@ -166,8 +167,7 @@ class PhaseFieldFractureSetup(NamedTuple):
     C0:               jnp.ndarray | None  # newton: fixed elastic reference of the CG preconditioner
     newton_kernels:   object | None    # newton: solvers.elliptic.vector.displacement_based_nonlinear.NewtonKernels
     pff_local_update: Callable | None  # linear: (eps, d) -> (sigma, C_tan)
-    lam_vox:          jnp.ndarray
-    mu_vox:           jnp.ndarray
+    pff_driving_force: Callable | None  # linear: jitted eps -> psi_pos, each phase by its split
     xi_flat:          jnp.ndarray
     k_res_arr:        jnp.ndarray | float
     Gc:               jnp.ndarray | float
@@ -230,12 +230,12 @@ def prepare_phasefield_fracture(
         newton_kernels = build_newton_kernels(
             n, nl_local_update, control=control, maxiter_lin=maxiter_cg,
             linear_solver=linear_solver)
-        pff_local_update = None
+        pff_local_update = pff_driving_force = None
     else:
         nl_local_update = nl_driving_force = state0 = C0 = newton_kernels = None
         pff_local_update = assemble_pff_local_update(materials, phase)
+        pff_driving_force = assemble_pff_driving_force(materials, phase)
 
-    lam_vox, mu_vox = lame_field(materials, phase)
     xi_flat = build_freq_grid(n, L)
     k_res_arr = k_res_field(materials, phase) if k_res is None else k_res
 
@@ -261,7 +261,7 @@ def prepare_phasefield_fracture(
         mechanics=mechanics, nl_local_update=nl_local_update,
         nl_driving_force=nl_driving_force, state0=state0, C0=C0,
         newton_kernels=newton_kernels, pff_local_update=pff_local_update,
-        lam_vox=lam_vox, mu_vox=mu_vox, xi_flat=xi_flat, k_res_arr=k_res_arr,
+        pff_driving_force=pff_driving_force, xi_flat=xi_flat, k_res_arr=k_res_arr,
         Gc=Gc, Gc_heterogeneous=Gc_heterogeneous, elastic_op=elastic_op,
     )
 
@@ -399,7 +399,7 @@ def solve_phasefield_fracture(
 
     return _staggered_loop(
         n=n, l0=l0, formulation=formulation, control=control, stress_goal_arr=stress_goal_arr,
-        pff_local_update=setup.pff_local_update, lam_vox=setup.lam_vox, mu_vox=setup.mu_vox,
+        pff_local_update=setup.pff_local_update, pff_driving_force=setup.pff_driving_force,
         xi_flat=setup.xi_flat, k_res_arr=setup.k_res_arr,
         Gc=setup.Gc, elastic_op=setup.elastic_op,
         eps_bar=eps_bar, d_init=d_init, H_init=H_init,
@@ -420,7 +420,7 @@ def solve_phasefield_fracture(
 
 def _staggered_loop(
     n, l0, formulation, control, stress_goal_arr,
-    pff_local_update, lam_vox, mu_vox, xi_flat, k_res_arr, Gc, elastic_op,
+    pff_local_update, pff_driving_force, xi_flat, k_res_arr, Gc, elastic_op,
     eps_bar, d_init, H_init,
     toler_lin, maxiter_cg, toler_helm, maxiter_helm, eta, dt, d_thres,
     toler_st_abs, toler_st_rel, maxiter_st, early_exit: bool,
@@ -463,7 +463,7 @@ def _staggered_loop(
     d_st = d_init
     H_st = H_init
     eps_bar_cur = None
-    Nv = lam_vox.shape[0]
+    Nv = d_init.shape[0]
     control_arr = jnp.asarray(control, dtype=eps_bar.dtype)
 
     state_st = state_init
@@ -535,7 +535,7 @@ def _staggered_loop(
                 # From the materials: psi+ of the ELASTIC strain plus each phase's beta_p W_p.
                 drive, psi_pos = nl_driving_force(eps, state_st)
             else:
-                drive, _ = strain_energy_amor_split(eps, lam_vox, mu_vox)
+                drive = pff_driving_force(eps)
                 psi_pos = drive
             if irreversibility == "increment":
                 # History relative to the last accepted increment: a transient sweep cannot
@@ -711,7 +711,7 @@ def solve_phasefield_fracture_fixed(
     stress_goal_arr = jnp.zeros((3, 3)) if stress_goal is None else stress_goal
 
     pff_local_update = assemble_pff_local_update(materials, phase)
-    lam_vox, mu_vox = lame_field(materials, phase)
+    pff_driving_force = assemble_pff_driving_force(materials, phase)
     xi_flat = build_freq_grid(n, L)
     k_res_arr = k_res_field(materials, phase) if k_res is None else k_res
 
@@ -732,7 +732,7 @@ def solve_phasefield_fracture_fixed(
 
     return _staggered_loop(
         n=n, l0=l0, formulation=formulation, control=control, stress_goal_arr=stress_goal_arr,
-        pff_local_update=pff_local_update, lam_vox=lam_vox, mu_vox=mu_vox, xi_flat=xi_flat, k_res_arr=k_res_arr,
+        pff_local_update=pff_local_update, pff_driving_force=pff_driving_force, xi_flat=xi_flat, k_res_arr=k_res_arr,
         Gc=Gc, elastic_op=elastic_op,
         eps_bar=eps_bar, d_init=d_init, H_init=H_init,
         toler_lin=toler_lin, maxiter_cg=maxiter_cg,

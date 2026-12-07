@@ -5,7 +5,7 @@ directory -- TexGen exports of the same geometry family (e.g. different fabric w
 resolutions), each carrying its own per-voxel fiber orientation field (`YarnTangent` or
 `Orientation`, depending on TexGen export version) read via `utils.io.reader.SimulationReader`.
 The yarn phase is `TransverseIsotropic` with
-`fiber_dir="from_input"`, so the orientation field drives the material automatically -- no
+`fiber_dir` set to that orientation field, so it drives the material automatically -- no
 per-file material config needed.
 
 No `.vtu` data is bundled here (unlike `benchmark_2/assets/`) -- TexGen output is generated
@@ -69,5 +69,6 @@ per-run peak (via `resource`) rather than a cumulative process-wide one, and JAX
 arena starts clean for every run instead of getting fragmented by earlier, differently-shaped
 solves.
 
-Edit `MATERIALS_CFG`/`EPS_BAR` at the top of `elastic_solve.py` for your actual fiber/matrix
-constants and load case -- the defaults are illustrative E-glass/epoxy values.
+Edit `MATRIX`/`YARN`/`EPS_BAR` at the top of `elastic_solve.py` for your actual fiber/matrix
+constants and load case -- the defaults are illustrative carbon/epoxy values (yarn homogenized
+at fiber volume fraction 0.75).
