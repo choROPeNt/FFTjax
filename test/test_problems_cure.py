@@ -8,10 +8,6 @@ problems.cure / materialmodels.cure: kinetics, eigenstrain mechanics, end to end
 3. Homogeneous body under a uniform eigenstrain: stress-free, eps = eps*.
 4. RTM6 card on a one-fiber RVE, short cycle: stress-free until gelation,
    converged throughout, zero mean stress, fiber compressed after cool-down.
-
-Usage
------
-    python -m pytest test/test_problems_cure.py
 """
 
 import sys

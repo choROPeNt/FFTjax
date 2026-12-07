@@ -7,6 +7,7 @@ import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 from jax.typing import ArrayLike
 
+from materialmodels.stiffness import PhaseStiffness
 from materialmodels.tensors import isotropic_equivalent_lame
 from operators.base import LinearOperator
 from operators.fft_distributed import shard_x_slabs, x_slab_spec
@@ -280,8 +281,11 @@ def build_reference_green_operator(
     green_op : GreenOperatorBasic or GreenOperatorWillot
     """
     def _mean_stiffness(m) -> jnp.ndarray:
-        C = m.elastic_stiffness_tensor()
-        return jnp.mean(C, axis=-1) if C.ndim == 5 else C
+        d = getattr(m, "fiber_dir", None)
+        if d is not None and jnp.ndim(d) > 1:    # per-voxel: rotated on the fly, not densified
+            return PhaseStiffness.from_tensors(
+                [m.reference_stiffness_tensor()], jnp.zeros(d.shape[-1], jnp.int32), direction=d).mean()
+        return m.elastic_stiffness_tensor()
 
     C_mean = jnp.mean(jnp.stack([_mean_stiffness(m) for m in materials]), axis=0)
     lam0, mu0 = isotropic_equivalent_lame(C_mean)

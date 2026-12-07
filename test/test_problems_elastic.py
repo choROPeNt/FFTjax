@@ -1,44 +1,19 @@
 """
-Standalone test for solve_elastic (problems/elastic.py).
+problems.elastic.solve_elastic on the glass/epoxy RVE of
+notebooks/mechanics/lin-elastic_strain.ipynb, through the full wiring layer.
 
-Six checks
-----------
-1. End-to-end parity -- solve_elastic on the same glass-fiber/epoxy
-   composite RVE as notebooks/mechanics/lin-elastic_strain.ipynb and
-   test_elliptic_vector_lippmann_schwinger.py must reproduce the known
-   tau_xy (avg) = 7.625369 MPa result, going through the full wiring layer
-   (assemble_C_field, reference-medium averaging, GreenOperatorWillot,
-   solve_lippmann_schwinger) rather than each piece called by hand.
-2. scheme="standard" also runs and converges (just checks it doesn't error
-   and produces a finite, converged result -- no known reference value for
-   the non-rotated scheme on this RVE).
-3. formulation="displacement" also runs and converges on the same RVE, and
-   agrees with the lippmann_schwinger result to within the few-percent
-   discretization difference expected between the two schemes on a
-   sharp-interface microstructure (see test_displacement_nw_cg.py's
-   module docstring for why exact agreement isn't expected here).
-4. Unknown formulation/scheme raise clear errors rather than silently
-   doing the wrong thing. 4b: formulation="lippmann_schwinger" with
-   all-zero control tolerates a leftover macroscopic (3,3) stress_goal
-   instead of crashing -- regression test, see its own comment for the bug.
-5. formulation="fourier_galerkin" also runs, converges, and agrees with
-   both lippmann_schwinger and displacement to within the same
-   cross-formulation tolerance as check 3 -- see
-   test_operators_green_galerkin.py for the projector's own unit checks.
-6. formulation="fourier_galerkin" with a nonzero ``control`` (mixed
-   macroscopic strain/stress BC, see solvers.elliptic.vector.mixed_bc) no
-   longer raises, and agrees with formulation="displacement"'s mixed-BC
-   result on the same heterogeneous RVE within the same cross-formulation
-   tolerance as check 3/5.
-
-Usage
------
-    python -m pytest test/test_problems_elastic.py
+1. lippmann_schwinger, rotated scheme: tau_xy = 7.625369 MPa.
+2. Standard scheme converges to a finite result.
+3. displacement and fourier_galerkin converge and agree with it within 10%
+   (sharp interfaces: the formulations differ by a few percent).
+4. Unknown formulation/scheme raise; lippmann_schwinger with all-zero control
+   ignores a leftover (3, 3) stress_goal (it once reached the pure-strain
+   solve as a per-voxel field and crashed).
+5. fourier_galerkin mixed BC agrees with displacement mixed BC within 10%.
 """
 
 import os
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
-os.makedirs("output", exist_ok=True)
 
 import sys
 sys.path.insert(0, "src")
@@ -51,146 +26,85 @@ import pytest
 
 from generation.rve import make_square_composite_rve
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.elastic import solve_elastic
-from problems.elastic import ElasticIncrement
+from problems.elastic import ElasticIncrement, solve_elastic
 
-
-phase_np, n, L, phi_act = make_square_composite_rve(
-    phi=0.5, r_fiber=0.005, dx=0.0002, N_min=32, nz=10,
-)
+phase_np, n, L, _ = make_square_composite_rve(phi=0.5, r_fiber=0.005, dx=0.0002, N_min=32, nz=10)
 phase = jnp.array(phase_np.reshape(-1))
-
-matrix = LinearElasticIsotropic(E=3.0e3, nu=0.35, name="epoxy matrix")
-fiber = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="glass fiber")
-materials = [matrix, fiber]
-
-eps_bar = jnp.array([
-    [0.0, 1.0e-3, 0.0],
-    [1.0e-3, 0.0, 0.0],
-    [0.0, 0.0, 0.0],
-])
+materials = [
+    LinearElasticIsotropic(E=3.0e3, nu=0.35, name="epoxy matrix"),
+    LinearElasticIsotropic(E=70.0e3, nu=0.20, name="glass fiber"),
+]
+eps_bar = jnp.array([[0.0, 1.0e-3, 0.0], [1.0e-3, 0.0, 0.0], [0.0, 0.0, 0.0]])
 
 
-# ── 1. end-to-end parity with the known notebook result ─────────────────────
-
-sol = cast(ElasticIncrement, solve_elastic(
-    n, L, phase, materials, eps_bar,
-    formulation="lippmann_schwinger", scheme="rotated",
-    toler_lin=1e-6, maxiter=1000,
-)[0].solution)
-tau_xy = float(jnp.mean(sol.sigma[1, 0]))
-assert bool(sol.converged), "composite RVE solve must converge"
-assert abs(tau_xy - 7.625369073063829) < 1e-6, f"tau_xy mismatch: got {tau_xy}, expected ~7.625369"
-print(f"[1] rotated scheme: tau_xy = {tau_xy:.6f} MPa, converged={bool(sol.converged)}")
+def _solve(eps=eps_bar, **kw) -> ElasticIncrement:
+    kw.setdefault("toler_lin", 1e-6)
+    kw.setdefault("maxiter", 2000)
+    return cast(ElasticIncrement, solve_elastic(n, L, phase, materials, eps, **kw)[0].solution)
 
 
-# ── 2. standard scheme runs and converges ────────────────────────────────────
-
-sol_std = cast(ElasticIncrement, solve_elastic(
-    n, L, phase, materials, eps_bar,
-    formulation="lippmann_schwinger", scheme="standard",
-    toler_lin=1e-6, maxiter=2000,
-)[0].solution)
-assert bool(sol_std.converged), "standard-scheme solve must also converge"
-assert jnp.all(jnp.isfinite(sol_std.sigma)), "standard-scheme stress must be finite"
-print(f"[2] standard scheme: tau_xy = {float(jnp.mean(sol_std.sigma[1, 0])):.6f} MPa, "
-      f"converged={bool(sol_std.converged)}")
+def _tau_xy(sol):
+    return float(jnp.mean(sol.sigma[1, 0]))
 
 
-# ── 3. displacement-based formulation runs, converges, and roughly agrees ────
-
-sol_disp = cast(ElasticIncrement, solve_elastic(
-    n, L, phase, materials, eps_bar,
-    formulation="displacement",
-    toler_lin=1e-6, maxiter=2000,
-)[0].solution)
-tau_xy_disp = float(jnp.mean(sol_disp.sigma[1, 0]))
-rel_diff = abs(tau_xy_disp - tau_xy) / abs(tau_xy)
-assert bool(sol_disp.converged), "displacement-based solve must converge"
-assert sol_disp.eps_bar is not None  # always populated for formulation="displacement"
-assert jnp.allclose(sol_disp.eps_bar, eps_bar), "pure-strain BC: eps_bar must pass through unchanged"
-assert rel_diff < 0.10, f"displacement vs. lippmann_schwinger tau_xy differ by {rel_diff:.1%}, expected <10%"
-print(f"[3] displacement formulation: tau_xy = {tau_xy_disp:.6f} MPa, "
-      f"converged={bool(sol_disp.converged)}, rel. diff from LS = {rel_diff:.2%}")
+@pytest.fixture(scope="module")
+def sol_ls():
+    return _solve(formulation="lippmann_schwinger", scheme="rotated", maxiter=1000)
 
 
-# ── 4. unknown formulation/scheme raise clear errors ─────────────────────────
-
-with pytest.raises(ValueError):
-    solve_elastic(n, L, phase, materials, eps_bar, formulation="bogus")
-
-with pytest.raises(ValueError):
-    solve_elastic(n, L, phase, materials, eps_bar, scheme="bogus")
+@pytest.fixture(scope="module")
+def sol_disp():
+    return _solve(formulation="displacement")
 
 
-# ── 4b. lippmann_schwinger + all-zero control tolerates a leftover macroscopic
-#        (3,3) stress_goal instead of crashing ──────────────────────────────
-#
-# Regression test: with no stress-controlled entry, a (3, 3) stress_goal is
-# ignored (it once reached the pure-strain solve as a per-voxel field and crashed).
-sol_zero_control_leftover_goal = cast(ElasticIncrement, solve_elastic(
-    n, L, phase, materials, eps_bar,
-    formulation="lippmann_schwinger", scheme="rotated",
-    control=((0, 0, 0), (0, 0, 0), (0, 0, 0)), stress_goal=jnp.zeros((3, 3)),
-    toler_lin=1e-6, maxiter=1000,
-)[0].solution)
-assert bool(sol_zero_control_leftover_goal.converged)
-assert jnp.array_equal(sol_zero_control_leftover_goal.eps_bar, eps_bar)  # pure strain: the prescribed one
-assert jnp.allclose(sol_zero_control_leftover_goal.sigma, sol.sigma, atol=1e-8), \
-    "a leftover macroscopic stress_goal must not change the pure-strain LS result"
-print("[4b] lippmann_schwinger + all-zero control + leftover (3,3) stress_goal: PASSED")
+def test_lippmann_schwinger_reference_value(sol_ls):
+    assert bool(sol_ls.converged)
+    assert abs(_tau_xy(sol_ls) - 7.625369073063829) < 1e-6
 
 
-# ── 5. fourier_galerkin formulation runs, converges, and roughly agrees ──────
-
-sol_fg = cast(ElasticIncrement, solve_elastic(
-    n, L, phase, materials, eps_bar,
-    formulation="fourier_galerkin", scheme="rotated",
-    toler_lin=1e-6, maxiter=2000,
-)[0].solution)
-tau_xy_fg = float(jnp.mean(sol_fg.sigma[1, 0]))
-rel_diff_ls = abs(tau_xy_fg - tau_xy) / abs(tau_xy)
-rel_diff_disp = abs(tau_xy_fg - tau_xy_disp) / abs(tau_xy_disp)
-assert bool(sol_fg.converged), "fourier_galerkin solve must converge"
-assert sol_fg.eps_bar is not None  # always populated for formulation="fourier_galerkin"
-assert jnp.allclose(sol_fg.eps_bar, eps_bar), "pure-strain BC: eps_bar must pass through unchanged"
-assert rel_diff_ls < 0.10, f"fourier_galerkin vs. lippmann_schwinger tau_xy differ by {rel_diff_ls:.1%}, expected <10%"
-assert rel_diff_disp < 0.10, f"fourier_galerkin vs. displacement tau_xy differ by {rel_diff_disp:.1%}, expected <10%"
-print(f"[5] fourier_galerkin formulation: tau_xy = {tau_xy_fg:.6f} MPa, "
-      f"converged={bool(sol_fg.converged)}, rel. diff from LS = {rel_diff_ls:.2%}, "
-      f"from displacement = {rel_diff_disp:.2%}")
+def test_standard_scheme_converges():
+    sol = _solve(formulation="lippmann_schwinger", scheme="standard")
+    assert bool(sol.converged)
+    assert jnp.all(jnp.isfinite(sol.sigma))
 
 
-# ── 6. fourier_galerkin mixed-BC agrees with displacement's mixed-BC result ──
+def test_displacement_agrees(sol_ls, sol_disp):
+    assert bool(sol_disp.converged)
+    assert jnp.allclose(sol_disp.eps_bar, eps_bar), "pure-strain BC: eps_bar passes through"
+    assert abs(_tau_xy(sol_disp) - _tau_xy(sol_ls)) / abs(_tau_xy(sol_ls)) < 0.10
 
-control_mixed = ((1, 0, 0), (0, 1, 0), (0, 0, 1))  # normal components stress-controlled
-stress_goal_mixed = jnp.array([
-    [50.0, 0.0, 0.0],
-    [0.0,  0.0, 0.0],
-    [0.0,  0.0, 0.0],
-])
 
-sol_fg_mixed = cast(ElasticIncrement, solve_elastic(
-    n, L, phase, materials, jnp.zeros((3, 3)),
-    formulation="fourier_galerkin", scheme="rotated",
-    control=control_mixed, stress_goal=stress_goal_mixed,
-    toler_lin=1e-6, maxiter=2000,
-)[0].solution)
-sol_disp_mixed = cast(ElasticIncrement, solve_elastic(
-    n, L, phase, materials, jnp.zeros((3, 3)),
-    formulation="displacement",
-    control=control_mixed, stress_goal=stress_goal_mixed,
-    toler_lin=1e-6, maxiter=2000,
-)[0].solution)
-assert bool(sol_fg_mixed.converged), "fourier_galerkin mixed-BC solve must converge"
-eps_bar_diff = float(jnp.max(jnp.abs(sol_fg_mixed.eps_bar - sol_disp_mixed.eps_bar)))
-eps_bar_scale = float(jnp.max(jnp.abs(sol_disp_mixed.eps_bar))) + 1e-30
-assert eps_bar_diff / eps_bar_scale < 0.10, (
-    f"fourier_galerkin vs. displacement mixed-BC eps_bar differ by "
-    f"{eps_bar_diff / eps_bar_scale:.1%}, expected <10%"
-)
-print(f"[6] fourier_galerkin mixed BC: eps_bar =\n{jnp.asarray(sol_fg_mixed.eps_bar)}\n"
-      f"    displacement mixed BC: eps_bar =\n{jnp.asarray(sol_disp_mixed.eps_bar)}\n"
-      f"    rel. diff = {eps_bar_diff / eps_bar_scale:.2%}")
+def test_fourier_galerkin_agrees(sol_ls, sol_disp):
+    sol = _solve(formulation="fourier_galerkin", scheme="rotated")
+    assert bool(sol.converged)
+    assert jnp.allclose(sol.eps_bar, eps_bar), "pure-strain BC: eps_bar passes through"
+    for ref in (sol_ls, sol_disp):
+        assert abs(_tau_xy(sol) - _tau_xy(ref)) / abs(_tau_xy(ref)) < 0.10
 
-print("test_problems_elastic: all checks passed")
+
+def test_unknown_formulation_or_scheme_raises():
+    with pytest.raises(ValueError):
+        solve_elastic(n, L, phase, materials, eps_bar, formulation="bogus")
+    with pytest.raises(ValueError):
+        solve_elastic(n, L, phase, materials, eps_bar, scheme="bogus")
+
+
+def test_zero_control_ignores_leftover_stress_goal(sol_ls):
+    sol = _solve(formulation="lippmann_schwinger", scheme="rotated", maxiter=1000,
+                 control=((0, 0, 0), (0, 0, 0), (0, 0, 0)), stress_goal=jnp.zeros((3, 3)))
+    assert bool(sol.converged)
+    assert jnp.array_equal(sol.eps_bar, eps_bar)
+    assert jnp.allclose(sol.sigma, sol_ls.sigma, atol=1e-8)
+
+
+def test_fourier_galerkin_mixed_bc_agrees_with_displacement():
+    kw = dict(control=((1, 0, 0), (0, 1, 0), (0, 0, 1)), stress_goal=jnp.zeros((3, 3)).at[0, 0].set(50.0))
+    sol_fg = _solve(jnp.zeros((3, 3)), formulation="fourier_galerkin", scheme="rotated", **kw)
+    sol_disp = _solve(jnp.zeros((3, 3)), formulation="displacement", **kw)
+    assert bool(sol_fg.converged)
+    diff = float(jnp.max(jnp.abs(sol_fg.eps_bar - sol_disp.eps_bar)))
+    assert diff / float(jnp.max(jnp.abs(sol_disp.eps_bar))) < 0.10
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))

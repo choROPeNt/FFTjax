@@ -100,7 +100,7 @@ class TransverseIsotropic(ConstitutiveModel):
             [0.0,            0.0,            0.0,            0.0,             0.0,             1.0 / self.G_LT],
         ])
 
-    def _stiffness_tensor_reference(self) -> jnp.ndarray:
+    def reference_stiffness_tensor(self) -> jnp.ndarray:
         """(3, 3, 3, 3) stiffness in the reference frame (fiber along Z)."""
         C_eng = jnp.linalg.inv(self._compliance_engineering())
         return jnp.array(voigt_to_tensor4(C_eng))
@@ -110,34 +110,25 @@ class TransverseIsotropic(ConstitutiveModel):
         if self.fiber_dir.ndim > 1:
             return self.stiffness_field_oriented(self.fiber_dir)
         R = rotation_from_direction(self.fiber_dir)
-        return rotate_tensor4(R, self._stiffness_tensor_reference())
+        return rotate_tensor4(R, self.reference_stiffness_tensor())
 
     def stiffness_tensor_rotated(self, fiber_dir: jnp.ndarray) -> jnp.ndarray:
         """(3, 3, 3, 3) reference stiffness rotated so the fiber points along ``fiber_dir``."""
         R = rotation_from_direction(jnp.asarray(fiber_dir, float))
-        return rotate_tensor4(R, self._stiffness_tensor_reference())
+        return rotate_tensor4(R, self.reference_stiffness_tensor())
 
-    def stiffness_field_oriented(
-        self, orientations: jnp.ndarray, C_ref: jnp.ndarray | None = None,
-    ) -> jnp.ndarray:
+    def stiffness_field_oriented(self, orientations: jnp.ndarray) -> jnp.ndarray:
         """
-        Reference stiffness rotated per voxel.
+        Reference stiffness rotated per voxel, as a dense (3, 3, 3, 3, Nv) field
+        (81 floats per voxel). The solvers use the compressed
+        materialmodels.assembly.assemble_C_field instead.
 
         Parameters
         ----------
         orientations : (3, Nv) fiber direction per voxel
-        C_ref        : reference tensor; pass it precomputed when calling
-                       inside a jit/pmap trace, because building it uses numpy
-                       (e.g. ``stiffness_tensor_rotated([0, 0, 1])``)
-
-        Returns
-        -------
-        C_field : (3, 3, 3, 3, Nv)
         """
-        if C_ref is None:
-            C_ref = self._stiffness_tensor_reference()
         R_field = rotation_field_from_directions(orientations)
-        return rotate_tensor4_field(R_field, C_ref)
+        return rotate_tensor4_field(R_field, self.reference_stiffness_tensor())
 
     def __repr__(self) -> str:
         tag = f" ({self.name})" if self.name else ""

@@ -132,7 +132,7 @@ def _solve_elastic_step(
     """One solve at a fixed macroscopic strain; parameters as ``solve_elastic``."""
     solver = build_elastic_solver(formulation, n, L, materials, scheme, control,
                                   toler_lin, maxiter, n_devices)
-    C_field = assemble_C_field(materials, phase, n=n, n_devices=n_devices)
+    C_field = assemble_C_field(materials, phase)
     return ElasticIncrement(solver.solve(C_field, eps_bar, stress_goal))
 
 

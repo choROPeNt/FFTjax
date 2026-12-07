@@ -138,6 +138,22 @@ def rotate_tensor4(R: jnp.ndarray, C4: jnp.ndarray) -> jnp.ndarray:
     return jnp.einsum('ia,jb,kc,ld,abcd->ijkl', R, R, R, R, C4)
 
 
+def check_spin_invariant(C4: jnp.ndarray, what: str = "tensor", rtol: float = 1e-10) -> None:
+    """
+    Raise unless ``C4`` is unchanged by a rotation about z (transverse isotropy
+    about z). A direction alone (rotation_from_direction) leaves that spin
+    undefined, so only such tensors may be rotated per voxel by a direction.
+    """
+    t = 1.0                                           # generic angle, not a symmetry of any lattice
+    Rz = jnp.array([[jnp.cos(t), -jnp.sin(t), 0.0], [jnp.sin(t), jnp.cos(t), 0.0], [0.0, 0.0, 1.0]])
+    err = float(jnp.max(jnp.abs(rotate_tensor4(Rz, C4) - C4)))
+    if err > rtol * float(jnp.max(jnp.abs(C4))):
+        raise ValueError(
+            f"{what} is not transversely isotropic about its local z axis (spin changes it "
+            f"by {err:.3g}): a per-voxel fiber direction cannot orient it, the rotation "
+            "about the fiber would be arbitrary")
+
+
 def rotation_field_from_directions(d_field: jnp.ndarray) -> jnp.ndarray:
     """
     Per-voxel ``rotation_from_direction``: (3, Nv) -> (3, 3, Nv).

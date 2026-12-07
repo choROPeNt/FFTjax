@@ -128,3 +128,50 @@ def test_mandel_float32_and_fields():
     C6_field = tensor4_to_mandel(C_field)
     assert C6_field.shape == (6, 6, 7)
     np.testing.assert_allclose(mandel_to_tensor4(C6_field), C_field, rtol=1e-12, atol=1e-9)
+
+
+def test_phase_stiffness_direction_and_scale():
+    """Per-voxel rotation + scale == the dense rotated field (rotate_tensor4_field)."""
+    from materialmodels.tensors import rotate_tensor4_field, rotation_field_from_directions
+    rng = np.random.default_rng(3)
+    ti = _materials()[1]
+    C_ref = ti.reference_stiffness_tensor()
+    C_iso = _materials()[0].elastic_stiffness_tensor()
+    phase = jnp.asarray(rng.integers(0, 2, NV))
+    d = jnp.where(phase == 1, jnp.asarray(rng.normal(size=(3, NV))), 0.0)
+    s = jnp.asarray(rng.uniform(0.2, 1.0, NV))
+    C = PhaseStiffness.from_tensors([C_iso, C_ref], phase, scale=s, direction=d)
+    C_rot = rotate_tensor4_field(rotation_field_from_directions(d), C_ref)
+    C_dense = jnp.where(phase == 1, C_rot, C_iso[..., None]) * s
+    _, _, _, eps = _setup()
+    tol = 1e-12 * float(jnp.max(jnp.abs(C_dense)))
+    np.testing.assert_allclose(C.apply(eps), ddot42(C_dense, eps), atol=tol)
+    np.testing.assert_allclose(C.dense(), C_dense, atol=tol)
+    np.testing.assert_allclose(C.mean(), jnp.mean(C_dense, axis=-1), atol=tol)
+    apply = jax.jit(lambda C, e: C.apply(e))
+    np.testing.assert_allclose(apply(C, eps), ddot42(C_dense, eps), atol=tol)
+
+
+def test_oriented_phase_must_be_transversely_isotropic():
+    """A per-voxel direction fixes R only up to a spin about the fiber: an
+    orthotropic phase must be rejected, a TransverseIsotropic one accepted."""
+    import pytest
+    from materialmodels.assembly import assemble_C_field
+    from materialmodels.tensors import check_spin_invariant, voigt_to_tensor4
+
+    ti = _materials()[1]
+    check_spin_invariant(ti.reference_stiffness_tensor())        # no raise
+
+    S = np.diag([1 / 15e3, 1 / 9e3, 1 / 230e3, 1 / 4e3, 1 / 24e3, 1 / 20e3])  # E1 != E2
+    S[0, 1] = S[1, 0] = -0.3 / 15e3
+    S[0, 2] = S[2, 0] = -0.02 / 15e3
+    S[1, 2] = S[2, 1] = -0.03 / 9e3
+    C_ortho = jnp.asarray(voigt_to_tensor4(np.linalg.inv(S)))
+
+    class Orthotropic:
+        fiber_dir = jnp.ones((3, NV))
+        def reference_stiffness_tensor(self):
+            return C_ortho
+
+    with pytest.raises(ValueError, match="not transversely isotropic"):
+        assemble_C_field([_materials()[0], Orthotropic()], jnp.zeros(NV, jnp.int32))

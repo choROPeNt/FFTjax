@@ -23,8 +23,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from materialmodels.cure.thermoset import CuringThermoset, ThermoelasticFiber
-from materialmodels.stiffness import MandelStiffness, PhaseStiffness, as_stiffness
-from materialmodels.tensors import tensor4_to_mandel, transverse_isotropic_tensor2
+from materialmodels.stiffness import PhaseStiffness, as_stiffness
+from materialmodels.tensors import check_spin_invariant, tensor4_to_mandel, transverse_isotropic_tensor2
 from operators.green import build_freq_grid
 from post.fields import field_to_grid, macroscopic_response, mechanical_fields, to_voigt, von_mises
 from problems.utils.incremental import IncrementResult, Observer, solve_path
@@ -229,16 +229,16 @@ def solve_cure(
     is_fiber = fiber_mask[None, None, :]
     eye = jnp.eye(3)[:, :, None]
     cte_fiber = jnp.broadcast_to(fiber.expansion_tensor().reshape(3, 3, -1), (3, 3, Nv))
-    C_fiber = jnp.asarray(fiber.elastic_stiffness_tensor())
-    C_unit = matrix.unit_stiffness_tensor()
-    if C_fiber.ndim == 4:      # matrix C_unit * E(x), fiber constant: phase index + scale
-        C_stack = jnp.stack([tensor4_to_mandel(C_unit), tensor4_to_mandel(C_fiber)])
-        cure_stiffness = lambda E: PhaseStiffness(C_stack, fiber_mask.astype(jnp.int32),
-                                                  jnp.where(fiber_mask, 1.0, E))
-    else:                      # per-voxel fiber orientation
-        C6_fiber = tensor4_to_mandel(C_fiber)
-        C6_unit = tensor4_to_mandel(C_unit)[..., None]
-        cure_stiffness = lambda E: MandelStiffness(jnp.where(fiber_mask, C6_fiber, C6_unit * E))
+    # Matrix C_unit * E(x), fiber constant or rotated per voxel: phase index + scale (+ direction).
+    fiber_dir = fiber.elastic.fiber_dir
+    per_voxel = jnp.ndim(fiber_dir) > 1
+    C_fiber = fiber.elastic.reference_stiffness_tensor() if per_voxel else fiber.elastic_stiffness_tensor()
+    if per_voxel:
+        check_spin_invariant(C_fiber, "cure fiber reference stiffness")
+    C_stack = jnp.stack([tensor4_to_mandel(matrix.unit_stiffness_tensor()), tensor4_to_mandel(C_fiber)])
+    direction = jnp.where(fiber_mask, fiber_dir, 0.0) if per_voxel else None
+    cure_stiffness = lambda E: PhaseStiffness(C_stack, fiber_mask.astype(jnp.int32),
+                                              jnp.where(fiber_mask, 1.0, E), direction)
     xi_flat = build_freq_grid(n, L)
     kernels = build_newton_kernels(n, _incremental_elastic, control=control,
                                    maxiter_lin=maxiter_lin, n_devices=n_devices)

@@ -1,28 +1,11 @@
 """
-Standalone test for the LinearOperator ABC (operators/base.py) and its first
-concrete implementations, GreenOperatorBasic / GreenOperatorWillot
-(operators/green.py).
-
-Three checks
-------------
-1. Composition and adjoint on toy scalar operators — verifies ``__matmul__``
-   builds ``(A @ B)(x) == A(B(x))`` without evaluating either side eagerly,
-   and that ``.T`` on a composition reverses order: ``(A @ B).T == B.T @ A.T``.
-2. GreenOperatorBasic / GreenOperatorWillot parity — calling the class must
-   give bit-identical results to the existing functional path
-   (``build_green_operator`` + ``ddot42``) it wraps.
-3. Self-adjointness — ``<G(x), y> == <x, G(y)>`` for random x, y, confirming
-   the default ``.T -> self`` is a valid adjoint for the Green's operator
-   (major-symmetric: Γ_ijkl = Γ_klij).
-
-Usage
------
-    python -m pytest test/test_operators_base.py
+LinearOperator ABC (operators/base.py): composition, adjoint, and the default
+``.T -> self`` on the Green's operators. Their closed form against the dense
+tensors is checked in test_operators_green_galerkin.py.
 """
 
 import os
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
-os.makedirs("output", exist_ok=True)
 
 import sys
 sys.path.insert(0, "src")
@@ -30,18 +13,11 @@ sys.path.insert(0, "src")
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from operators.base import LinearOperator
-from operators.general_functions import ddot42
-from operators.green import (
-    GreenOperatorBasic,
-    GreenOperatorWillot,
-    build_freq_grid,
-    build_green_operator,
-)
+from operators.green import GreenOperatorBasic, GreenOperatorWillot
 
-
-# ── 1. composition and adjoint on toy operators ─────────────────────────────
 
 class _Scale(LinearOperator):
     """x -> a * x; adjoint is itself since a is real."""
@@ -71,20 +47,6 @@ class _Shift(LinearOperator):
         return _Shift(self.M.T)
 
 
-rng = np.random.default_rng(0)
-M = jnp.asarray(rng.normal(size=(4, 4)))
-x = jnp.asarray(rng.normal(size=(4,)))
-
-A = _Scale(2.0)
-B = _Shift(M)
-composed = A @ B
-
-assert jnp.allclose(composed(x), A(B(x))), "A @ B must equal A(B(x))"
-
-adjoint = composed.T
-assert jnp.allclose(adjoint(x), B.T(A.T(x))), "(A @ B).T must equal B.T @ A.T"
-
-
 class _NoAdjoint(LinearOperator):
     """Toy operator that forgets to override .T."""
 
@@ -92,46 +54,35 @@ class _NoAdjoint(LinearOperator):
         return x
 
 
-try:
-    _NoAdjoint().T
-    raise AssertionError("LinearOperator.T must raise NotImplementedError when not overridden")
-except NotImplementedError:
-    pass
+def test_composition_and_adjoint():
+    """(A @ B)(x) == A(B(x)) and (A @ B).T == B.T @ A.T."""
+    rng = np.random.default_rng(0)
+    M = jnp.asarray(rng.normal(size=(4, 4)))
+    x = jnp.asarray(rng.normal(size=(4,)))
+    A, B = _Scale(2.0), _Shift(M)
+    composed = A @ B
+    assert jnp.allclose(composed(x), A(B(x)))
+    assert jnp.allclose(composed.T(x), B.T(A.T(x)))
 
 
-# ── 2. GreenOperatorBasic / GreenOperatorWillot parity with the functional path ──
-
-n = (4, 4, 4)
-L = (1.0, 1.0, 1.0)
-dx = tuple(Li / ni for Li, ni in zip(L, n))
-lam0, mu0 = 60.0, 30.0
-Nv = int(np.prod(n))
-
-eps = jnp.asarray(rng.normal(size=(3, 3, Nv)))
-
-xi_flat = build_freq_grid(n, L)
-
-G_std_expected = build_green_operator(xi_flat, lam0, mu0, scheme='standard')
-G_std_class = GreenOperatorBasic(n, L, lam0, mu0)
-assert jnp.allclose(G_std_class.dense(), G_std_expected)
-assert jnp.allclose(G_std_class(eps), ddot42(G_std_expected, eps)), \
-    "GreenOperatorBasic.__call__ must match ddot42(build_green_operator(...), x)"
-
-G_rot_expected = build_green_operator(xi_flat, lam0, mu0, scheme='rotated', dx=dx)
-G_rot_class = GreenOperatorWillot(n, L, lam0, mu0, dx)
-assert jnp.allclose(G_rot_class.dense(), G_rot_expected)
-assert jnp.allclose(G_rot_class(eps), ddot42(G_rot_expected, eps)), \
-    "GreenOperatorWillot.__call__ must match ddot42(build_green_operator(..., scheme='rotated'), x)"
+def test_missing_adjoint_raises():
+    with pytest.raises(NotImplementedError):
+        _NoAdjoint().T
 
 
-# ── 3. self-adjointness of the Green's operator ─────────────────────────────
+@pytest.mark.parametrize("scheme", ["basic", "willot"])
+def test_green_operator_self_adjoint(scheme):
+    """<G x, y> == <x, G y>: the default .T -> self is valid (Γ_ijkl = Γ_klij)."""
+    n, L = (4, 4, 4), (1.0, 1.0, 1.0)
+    dx = tuple(Li / ni for Li, ni in zip(L, n))
+    op = GreenOperatorBasic(n, L, 60.0, 30.0) if scheme == "basic" else GreenOperatorWillot(n, L, 60.0, 30.0, dx)
+    rng = np.random.default_rng(0)
+    Nv = int(np.prod(n))
+    x = jnp.asarray(rng.normal(size=(3, 3, Nv)))
+    y = jnp.asarray(rng.normal(size=(3, 3, Nv)))
+    lhs, rhs = jnp.sum(op(x) * y), jnp.sum(x * op.T(y))
+    assert abs(lhs - rhs) / abs(lhs) < 1e-10
 
-y = jnp.asarray(rng.normal(size=(3, 3, Nv)))
 
-for op in (G_std_class, G_rot_class):
-    lhs = jnp.sum(op(eps) * y)
-    rhs = jnp.sum(eps * op.T(y))
-    rel = abs(lhs - rhs) / (abs(lhs) + 1e-30)
-    assert rel < 1e-10, f"{type(op).__name__} failed <Gx,y> == <x,Gy>: rel={rel}"
-
-print("test_operators_base: all checks passed")
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))

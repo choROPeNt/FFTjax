@@ -132,7 +132,7 @@ def bench_one(n, L, phase, formulation: str,
     def setup() -> tuple[EllipticSolver, jax.Array]:
         solver = build_elastic_solver(formulation, n, L, MATERIALS, toler_lin=args.toler_lin,
                                       maxiter=args.maxiter, n_devices=n_devices)
-        return solver, jax.block_until_ready(assemble_C_field(MATERIALS, phase, n=n, n_devices=n_devices))
+        return solver, jax.block_until_ready(assemble_C_field(MATERIALS, phase))
 
     def solve() -> EllipticSolution:
         sol = solver.solve(C_field, EPS_BAR)
