@@ -81,7 +81,7 @@ from utils.plotting import save_figure, use_style
 use_style()
 import numpy as np
 
-from materialmodels.elastic.isotropic       import LinearElasticIsotropic
+
 from materialmodels.phasefield.isotropic    import PhaseFieldIsotropic
 from post.fields                            import homogenize
 from utils.io.xdmf_writer                   import IncrementalWriter
