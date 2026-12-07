@@ -12,23 +12,28 @@ import jax.numpy as jnp
 
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.phasefield.degradation import degradation_at2
-from materialmodels.phasefield.splits import amor_split
+from materialmodels.phasefield.splits import get_split
 from materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
 
 
 class PhaseFieldIsotropic(LinearElasticIsotropic):
     """
-    LinearElasticIsotropic with Amor split and AT2 degradation; ``Gc`` is required.
+    LinearElasticIsotropic with an energy split and AT2 degradation; ``Gc`` is required.
 
-    The damage ``d`` is passed in by the caller on every call; no state is stored.
+    ``split``: ``"amor"`` (volumetric-deviatoric) or ``"miehe"`` (spectral), see
+    materialmodels.phasefield.splits. The damage ``d`` is passed in by the
+    caller on every call; no state is stored.
     """
 
-    def __init__(self, E: float, nu: float, Gc: float, name: str = "", k_res: float = 1e-6):
+    def __init__(self, E: float, nu: float, Gc: float, name: str = "", k_res: float = 1e-6,
+                 split: str = "amor"):
         super().__init__(E, nu, name=name, k_res=k_res, Gc=Gc)
+        self._split_fn = get_split(split)
+        self.split = split
 
     def psi_split(self, eps: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
-        """Undegraded ``(psi_pos, psi_neg)`` of one voxel (shared ``amor_split``)."""
-        return amor_split(eps, self.lam, self.mu)
+        """Undegraded ``(psi_pos, psi_neg)`` of one voxel."""
+        return self._split_fn(eps, self.lam, self.mu)
 
     def psi(self, eps: jnp.ndarray, d: jnp.ndarray) -> jnp.ndarray:
         """Degraded energy density of one voxel."""
@@ -94,4 +99,4 @@ class PhaseFieldIsotropic(LinearElasticIsotropic):
     def __repr__(self) -> str:
         tag = f" ({self.name})" if self.name else ""
         return (f"PhaseFieldIsotropic{tag}: E={self.E:.3g}, nu={self.nu:.3g}, "
-                f"Gc={self.Gc:.3g}, k_res={self.k_res:.3g}")
+                f"Gc={self.Gc:.3g}, k_res={self.k_res:.3g}, split={self.split}")

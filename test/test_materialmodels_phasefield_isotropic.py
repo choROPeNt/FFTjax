@@ -6,7 +6,7 @@ PhaseFieldIsotropic (materialmodels/phasefield/isotropic.py): autodiff Amor-spli
    d = 0 and d = 1, unlike degrade_stiffness_field's uniform degradation. The
    shear block may differ: Amor puts all deviatoric energy in psi_pos.
 3. Hydrostatic tension at d = 1 is degraded to ~k_res.
-4. psi_pos equals driving_force.strain_energy_amor_split.
+4. psi_pos equals driving_force.strain_energy_split, for both splits.
 5. The autodiff tangent matches central differences away from the tr(eps) = 0
    kink (<x>_+ has a discontinuous second derivative there).
 """
@@ -21,7 +21,7 @@ import pytest
 
 from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
 from materialmodels.phasefield.degradation import degrade_stiffness_field
-from materialmodels.phasefield.driving_force import strain_energy_amor_split
+from materialmodels.phasefield.driving_force import strain_energy_split
 
 mat = PhaseFieldIsotropic(E=3.0e3, nu=0.35, Gc=1.0e-3, k_res=1e-6, name="epoxy")
 C_elastic = mat.elastic_stiffness_tensor()
@@ -54,13 +54,15 @@ def test_tension_degraded():
     assert float(psi_pos) > 0.0
 
 
-def test_psi_pos_matches_amor_split():
+@pytest.mark.parametrize("split", ["amor", "miehe"])
+def test_psi_pos_matches_strain_energy_split(split):
+    m = PhaseFieldIsotropic(E=3.0e3, nu=0.35, Gc=1.0e-3, k_res=1e-6, split=split)
     rng = np.random.default_rng(0)
     for _ in range(20):
         eps = jnp.array(rng.normal(scale=1.0e-3, size=(3, 3)))
-        _, _, psi_pos = mat.stress_and_tangent(eps, jnp.array(0.3))
-        psi_ref, _ = strain_energy_amor_split((0.5 * (eps + eps.T))[:, :, None],
-                                              jnp.array([mat.lam]), jnp.array([mat.mu]))
+        _, _, psi_pos = m.stress_and_tangent(eps, jnp.array(0.3))
+        psi_ref, _ = strain_energy_split((0.5 * (eps + eps.T))[:, :, None],
+                                         jnp.array([m.lam]), jnp.array([m.mu]), split)
         assert float(jnp.abs(psi_pos - psi_ref[0])) < 1e-10
 
 

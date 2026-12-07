@@ -68,7 +68,8 @@ def build_material(cfg: dict, orientations=None, *, kind: type | None = None):
 
     fiber_dir_cfg = cfg.pop("fiber_dir", None)
     hardening_cfg = cfg.pop("hardening", None)
-    kwargs = {k: (v if k == "name" else float(v)) for k, v in cfg.items()}
+    # Strings (name, split) as given, numbers as float.
+    kwargs = {k: (v if isinstance(v, str) and k in ("name", "split") else float(v)) for k, v in cfg.items()}
 
     if hardening_cfg is not None:
         kwargs["hardening"] = build_hardening(hardening_cfg)
