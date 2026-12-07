@@ -220,7 +220,9 @@ def assemble_pff_local_update(materials: Sequence[ConstitutiveModel], phase: jnp
 
         return sigma, MandelStiffness(C_tan)
 
-    return local_update
+    # Called eagerly once per staggered sweep: op-by-op it took 155 ms at 256^2
+    # (5.5 ms jitted) and landed on one device when eps was sharded.
+    return jax.jit(local_update)
 
 
 def assemble_inelastic_pff_local_update(
