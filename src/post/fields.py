@@ -3,9 +3,11 @@ Post-processing of solver fields: solver layout (3, 3, Nv) in, grid layout
 (*n, ...) out, ready for utils.io.xdmf_writer. Voigt order 11, 22, 33, 12, 13, 23.
 """
 
+from functools import partial
 from typing import Mapping, Sequence
 
 import numpy as np
+import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
@@ -191,6 +193,18 @@ def compute_displacement(
     -------
     u : (*grid_n, 3), in the units of grid_L
     """
+    # Gathered to one device: on a sharded eps the FFTs replicate every
+    # complex intermediate per device (+5 GiB at 420x416x20 on 4 CPU devices).
+    dev = jax.devices()[0]
+    u = _displacement(jax.device_put(eps, dev), jax.device_put(jnp.asarray(eps_bar), dev),
+                      tuple(grid_n), tuple(grid_L))
+    ndim = len(grid_n)
+    return np.asarray(u).reshape(3, *grid_n).transpose(*range(1, ndim + 1), 0)
+
+
+@partial(jax.jit, static_argnums=(2, 3))
+def _displacement(eps: jnp.ndarray, eps_bar: jnp.ndarray, grid_n: tuple, grid_L: tuple) -> jnp.ndarray:
+    """(3, Nv) displacement; see ``compute_displacement``."""
     ndim     = len(grid_n)
     fft_axes = tuple(range(-ndim, 0))
     Nv       = int(np.prod(grid_n))
@@ -223,8 +237,7 @@ def compute_displacement(
     X       = jnp.stack([g.ravel() for g in jnp.meshgrid(*x_c, indexing='ij')])
     u_macro = jnp.einsum('ij,jm->im', eps_bar, X)
 
-    u_total = u_macro + u_fluct
-    return np.asarray(u_total).reshape(3, *grid_n).transpose(*range(1, ndim + 1), 0)
+    return u_macro + u_fluct
 
 
 def mechanical_fields(
