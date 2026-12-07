@@ -41,11 +41,11 @@ No sample .vtu ships with this repo -- TexGen output is generated
 externally, not committed. Point --data-dir at your own exports (see
 readme.md in this folder).
 
-The yarn phase is TransverseIsotropic with fiber_dir="from_input"
-(materialmodels.factory), which picks up each file's own orientation field
-automatically -- no per-file material config needed, only the geometry
-changes. MATERIALS_CFG's constants are illustrative (typical E-glass
-roving); edit them for your actual fiber/matrix.
+The yarn phase is TransverseIsotropic with fiber_dir set to each file's
+own per-voxel orientation field (build_materials) -- no per-file material
+config needed, only the geometry changes. MATRIX/YARN are illustrative
+carbon/epoxy values (yarn homogenized at fiber volume fraction 0.75); edit
+them for your actual fiber/matrix.
 
 Every (file, solver) pair runs in its own subprocess -- host_peak_rss_mb is
 therefore always a true per-run peak (via `resource`), never a cumulative
@@ -93,8 +93,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from materialmodels.assembly    import assemble_C_field
-from materialmodels.base        import ConstitutiveModel
-from materialmodels.factory     import build_material
+from materialmodels.elastic     import LinearElasticIsotropic, TransverseIsotropic
 from operators.fft_distributed  import choose_device_count
 from post.fields                import homogenize
 from problems.elastic           import solve_elastic
@@ -104,13 +103,15 @@ from utils.io.xdmf_writer       import IncrementalWriter
 
 OUT_DIR = "output/benchmark/benchmark_3"
 
-# Phase 0 = matrix, phase 1 = yarn -- matches read_vtu's own convention, so
-# this list's order must not change without checking that.
-MATERIALS_CFG = [
-    {"model": "isotropic_elastic", "E": 3.354e3, "nu": 0.38, "name": "epoxy matrix"},
-    {"model": "transverse_isotropic", "E_L": 176.905e3, "E_T": 10.814e3, "G_LT": 6.9e3,
-     "nu_LT": 0.245, "G_TT": 4.245e3, "fiber_dir": "from_input", "name": "carbon fiber yarn fvc75"},
-]
+MATRIX = dict(E=3.354e3, nu=0.38, name="epoxy matrix")
+YARN   = dict(E_L=176.905e3, E_T=10.814e3, G_LT=6.9e3, nu_LT=0.245, G_TT=4.245e3,
+              name="carbon fiber yarn fvc75")
+
+
+def build_materials(orientations: jnp.ndarray) -> list:
+    """[matrix, yarn], the yarn along ``orientations`` (3, Nv). Phase 0 = matrix,
+    phase 1 = yarn, read_vtu's convention: the order must not change."""
+    return [LinearElasticIsotropic(**MATRIX), TransverseIsotropic(**YARN, fiber_dir=orientations)]
 
 EPS_BAR = jnp.array([
     [1.0e-3, 0.0, 0.0],
@@ -230,7 +231,7 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
 
     phase = jnp.array(phase_np)
     orientations = jnp.array(orientations_np)
-    materials = [build_material(m, orientations=orientations, kind=ConstitutiveModel) for m in MATERIALS_CFG]
+    materials = build_materials(orientations)
 
     # Standalone call to snapshot the material model's own memory cost. The
     # dense (3,3,3,3,Nv) oriented field once OOMed here (18.5 GiB at
@@ -470,7 +471,7 @@ def main():
         "backend": jax.default_backend(),
         "device": str(jax.devices()[0]),
         "data_dir": args.data_dir,
-        "materials": MATERIALS_CFG,
+        "materials": {"matrix": MATRIX, "yarn": {**YARN, "fiber_dir": "per-voxel, from each .vtu"}},
         "eps_bar": EPS_BAR.tolist(),
         "solver": {"toler_lin": TOLER_LIN, "maxiter": MAXITER, "configs": SOLVER_CONFIGS},
         "results": results,
