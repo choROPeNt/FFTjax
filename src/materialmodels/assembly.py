@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import jax
 import jax.numpy as jnp
 
-from materialmodels.base import ConstitutiveModel, TransportModel
+from materialmodels.base import MechanicalModel, TransportModel
 from materialmodels.phasefield.degradation import degradation_at2
 from materialmodels.phasefield.driving_force import strain_energy_split
 from materialmodels.stiffness import MandelStiffness, PhaseStiffness
@@ -19,7 +19,7 @@ def _per_voxel_direction(m) -> jnp.ndarray | None:
 
 
 def assemble_C_field(
-    materials: Sequence[ConstitutiveModel],
+    materials: Sequence[MechanicalModel],
     phase: jnp.ndarray,
 ) -> PhaseStiffness:
     """
@@ -32,7 +32,7 @@ def assemble_C_field(
 
     Parameters
     ----------
-    materials : ConstitutiveModel per phase (0-based)
+    materials : MechanicalModel per phase (0-based)
     phase     : (Nv,) int phase index
 
     Returns
@@ -109,13 +109,13 @@ def assemble_capacity_field(materials: Sequence[TransportModel], phase: jnp.ndar
     return jnp.asarray([float(m.capacity) for m in materials])[phase]
 
 
-def describe_materials(materials: Sequence[ConstitutiveModel | TransportModel]) -> None:
+def describe_materials(materials: Sequence[MechanicalModel | TransportModel]) -> None:
     """Print each material with its phase index."""
     for i, m in enumerate(materials):
         print(f"phase {i}: {m}")
 
 
-def assemble_local_update(materials: Sequence[ConstitutiveModel], phase: jnp.ndarray):
+def assemble_local_update(materials: Sequence[MechanicalModel], phase: jnp.ndarray):
     """
     ``local_update(eps_field, state) -> (sigma, C_tan, new_state)`` for
     ``solve_displacement_based_nonlinear``.
@@ -175,7 +175,7 @@ def assemble_local_update(materials: Sequence[ConstitutiveModel], phase: jnp.nda
     return local_update, state0
 
 
-def assemble_pff_local_update(materials: Sequence[ConstitutiveModel], phase: jnp.ndarray):
+def assemble_pff_local_update(materials: Sequence[MechanicalModel], phase: jnp.ndarray):
     """
     ``local_update(eps_field, d_field) -> (sigma, C_tan)`` for the phase-field staggered loop.
 
@@ -225,7 +225,7 @@ def assemble_pff_local_update(materials: Sequence[ConstitutiveModel], phase: jnp
     return jax.jit(local_update)
 
 
-def _psi_pos_field(m: ConstitutiveModel, eps_field: jnp.ndarray) -> jnp.ndarray:
+def _psi_pos_field(m: MechanicalModel, eps_field: jnp.ndarray) -> jnp.ndarray:
     """
     psi_pos (Nv,) of one material on every voxel: its own ``psi_split``, else
     the Amor split of its isotropized (lam, mu) -- exact for an isotropic
@@ -237,7 +237,7 @@ def _psi_pos_field(m: ConstitutiveModel, eps_field: jnp.ndarray) -> jnp.ndarray:
     return strain_energy_split(eps_field, lam, mu, "amor")[0]
 
 
-def assemble_pff_driving_force(materials: Sequence[ConstitutiveModel], phase: jnp.ndarray):
+def assemble_pff_driving_force(materials: Sequence[MechanicalModel], phase: jnp.ndarray):
     """
     ``driving_force(eps_field) -> psi_pos`` (3, 3, Nv) -> (Nv,), each phase by
     its own split (``_psi_pos_field``); the stateless counterpart of
@@ -255,7 +255,7 @@ def assemble_pff_driving_force(materials: Sequence[ConstitutiveModel], phase: jn
 
 
 def assemble_inelastic_pff_local_update(
-    materials: Sequence[ConstitutiveModel], phase: jnp.ndarray,
+    materials: Sequence[MechanicalModel], phase: jnp.ndarray,
 ):
     """
     Callables for problems.phasefield_fracture when a phase is both plastic and damageable

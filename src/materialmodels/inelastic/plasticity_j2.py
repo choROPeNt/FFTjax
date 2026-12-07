@@ -9,14 +9,14 @@ the tangent comes from autodiff (notes/AUTODIFF_CONSTITUTIVE.md, Proposal A).
 import jax
 import jax.numpy as jnp
 
-from materialmodels.base import ConstitutiveModel
+from materialmodels.base import MechanicalModel
 from materialmodels.inelastic.hardening import IsotropicHardening, resolve_hardening
 from materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
 
 _EPS_TINY = 1e-12
 
 
-class J2Plasticity(ConstitutiveModel):
+class J2Plasticity(MechanicalModel):
     """
     Rate-independent J2 plasticity, radial return; the hardening law solves
     equation [*] of materialmodels.inelastic.hardening at (A, B) = (q_trial, 3 mu).

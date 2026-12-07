@@ -2,7 +2,7 @@
 
 from typing import TypeVar, overload
 
-from materialmodels.base import ConstitutiveModel, TransportModel
+from materialmodels.base import MechanicalModel, TransportModel
 from materialmodels.diffusion.fickian import DiffusivityIsotropic, DiffusivityTransverseIsotropic
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
@@ -28,13 +28,13 @@ _MODELS = {
 }
 
 
-M = TypeVar("M", ConstitutiveModel, TransportModel)
+M = TypeVar("M", MechanicalModel, TransportModel)
 
 
 @overload
 def build_material(cfg: dict, orientations=None, *, kind: type[M]) -> M: ...
 @overload
-def build_material(cfg: dict, orientations=None, *, kind: None = None) -> ConstitutiveModel | TransportModel: ...
+def build_material(cfg: dict, orientations=None, *, kind: None = None) -> MechanicalModel | TransportModel: ...
 
 
 def build_material(cfg: dict, orientations=None, *, kind: type | None = None):
@@ -58,7 +58,7 @@ def build_material(cfg: dict, orientations=None, *, kind: type | None = None):
     ----------
     cfg          : one ``materials:`` entry
     orientations : (3, Nv) fiber directions, used only for ``fiber_dir: from_input``
-    kind         : ConstitutiveModel or TransportModel: the family the caller needs;
+    kind         : MechanicalModel or TransportModel: the family the caller needs;
                    narrows the return type and raises TypeError on another family
     """
     cfg = dict(cfg)
@@ -100,6 +100,6 @@ def build_material(cfg: dict, orientations=None, *, kind: type | None = None):
     material = _MODELS[model](**kwargs)
     if kind is not None and not isinstance(material, kind):
         raise TypeError(f"material {kwargs.get('name', '')!r}: model {model!r} is a "
-                        f"{'ConstitutiveModel' if isinstance(material, ConstitutiveModel) else 'TransportModel'}, "
+                        f"{'MechanicalModel' if isinstance(material, MechanicalModel) else 'TransportModel'}, "
                         f"this problem needs a {kind.__name__}")
     return material

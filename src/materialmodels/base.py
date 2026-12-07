@@ -8,7 +8,7 @@ from typing import Protocol, runtime_checkable
 import jax.numpy as jnp
 
 
-class ConstitutiveModel(ABC):
+class MechanicalModel(ABC):
     """
     Stress-strain law as the FFT solver needs it: ``sigma = C : eps``.
 
@@ -24,11 +24,15 @@ class ConstitutiveModel(ABC):
         ...
 
 
+# Deprecated alias, kept for existing scripts and notebooks.
+ConstitutiveModel = MechanicalModel
+
+
 class TransportModel(ABC):
     """
     Linear rank-2 transport law ``flux = -K grad u`` as the scalar FFT solvers
     need it, with the storage ``capacity`` of the transient equation
-    ``capacity du/dt + div(flux) = source``. Rank 2, so not a ConstitutiveModel.
+    ``capacity du/dt + div(flux) = source``. Rank 2, so not a MechanicalModel.
     """
 
     capacity: float = 1.0

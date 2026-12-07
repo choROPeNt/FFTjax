@@ -89,7 +89,7 @@ stress on others (e.g. a free-lateral-surface uniaxial-stress test), selected vi
 
 ## Material models
 
-`materialmodels/elastic/` implements `ConstitutiveModel`'s `elastic_stiffness_tensor()`:
+`materialmodels/elastic/` implements `MechanicalModel`'s `elastic_stiffness_tensor()`:
 
 - **`LinearElasticIsotropic`** — the standard $(\lambda,\mu)$ isotropic tensor from $(E,\nu)$.
 - **`TransverseIsotropic`** — a fiber-reinforced material with 5 independent constants
