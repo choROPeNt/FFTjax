@@ -13,7 +13,7 @@ ParaView's Warp By Vector needs.
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import os
-from typing import Collection
+from typing import Collection, Mapping
 import jax
 import numpy as np
 import h5py
@@ -66,7 +66,7 @@ class IncrementalWriter:
         grid_shape: tuple[int, ...],
         grid_length: tuple[float, ...],
         origin: tuple[float, ...] | None = None,
-        static_fields: dict[str, np.ndarray | jax.Array] | None = None,
+        static_fields: Mapping[str, np.ndarray | jax.Array] | None = None,
         optional_fields: Collection[str] = (),
         checkpoint: bool = False,
     ):
@@ -96,10 +96,10 @@ class IncrementalWriter:
     def write_increment(
         self,
         increment: int,
-        fields: dict[str, np.ndarray | jax.Array],
+        fields: Mapping[str, np.ndarray | jax.Array],
         time: float | None = None,
         point_fields: set[str] | frozenset[str] | None = None,
-        attrs: dict[str, float] | None = None,
+        attrs: Mapping[str, float] | None = None,
     ) -> None:
         """
         Write one increment (and rewrite the XDMF, so it is always valid on disk).

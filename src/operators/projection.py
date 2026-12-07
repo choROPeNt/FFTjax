@@ -2,8 +2,8 @@
 Gamma0 operator for the Lippmann-Schwinger scheme: the Green tensor applied in
 Fourier space to a real-space field.
 
-G0 is already folded into the Green operator's ``G`` (via n_hat = xi/|xi|), so
-there is no separate gradient operator to compose.
+G0 is already folded into the Green operator (via n_hat = xi/|xi|), so there is
+no separate gradient operator to compose.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import jax.numpy as jnp
 
 from operators.base import LinearOperator
 from operators.fft_distributed import choose_device_count, gather_x_slabs, pfft3d_flat, pifft3d_flat, split_x_slabs
-from operators.general_functions import ddot42
 
 
 class Gamma0Operator(LinearOperator):
@@ -22,7 +21,7 @@ class Gamma0Operator(LinearOperator):
 
     Splits across ``jax.local_device_count()`` devices when more than one is
     available (``n_devices`` caps it); one device is the plain ``jnp.fft`` path.
-    The distributed path slices ``green_op.G`` once up front.
+    The distributed path needs a FrequencyOperator and slices its ``n_hat`` once up front.
     """
 
     def __init__(self, n: tuple[int, ...], green_op: LinearOperator, n_devices: int | None = None):
@@ -31,7 +30,7 @@ class Gamma0Operator(LinearOperator):
         self.n_devices = choose_device_count(n, n_devices)
         if self.n_devices > 1:
             self._n_local = (n[0] // self.n_devices, n[1], n[2])
-            self._G_sharded = split_x_slabs(green_op.G, self.n_devices)
+            self._n_hat_split = split_x_slabs(green_op.n_hat, self.n_devices)
 
     def _fft(self, x: jnp.ndarray) -> jnp.ndarray:
         s = x.shape
@@ -48,12 +47,12 @@ class Gamma0Operator(LinearOperator):
 
         x_sharded = split_x_slabs(x, self.n_devices)
 
-        def local(x_local, G_local):
+        def local(x_local, n_hat_local):
             xh = pfft3d_flat(x_local, self._n_local, "i")
-            gh = ddot42(G_local, xh)
+            gh = self.green_op.with_n_hat(n_hat_local)(xh)
             return pifft3d_flat(gh, self._n_local, "i")
 
-        out_sharded = jax.pmap(local, axis_name="i")(x_sharded, self._G_sharded)
+        out_sharded = jax.pmap(local, axis_name="i")(x_sharded, self._n_hat_split)
         return gather_x_slabs(out_sharded)
 
     @property

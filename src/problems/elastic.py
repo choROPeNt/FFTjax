@@ -106,9 +106,9 @@ def build_elastic_solver(
 ) -> EllipticSolver:
     """The ``EllipticSolver`` of a formulation; parameters as ``solve_elastic``."""
     if formulation == "lippmann_schwinger":
-        op = build_reference_green_operator(n, L, materials, scheme=scheme, n_devices=n_devices)
+        op = build_reference_green_operator(n, L, materials, scheme=scheme)
     elif formulation == "fourier_galerkin":
-        op = build_galerkin_projector(n, L, scheme=scheme, n_devices=n_devices)
+        op = build_galerkin_projector(n, L, scheme=scheme)
     else:
         op = None
     xi_flat = build_freq_grid(n, L) if formulation == "displacement" else None
@@ -132,7 +132,7 @@ def _solve_elastic_step(
     """One solve at a fixed macroscopic strain; parameters as ``solve_elastic``."""
     solver = build_elastic_solver(formulation, n, L, materials, scheme, control,
                                   toler_lin, maxiter, n_devices)
-    C_field = assemble_C_field(materials, phase, n=n, n_devices=n_devices)
+    C_field = assemble_C_field(materials, phase)
     return ElasticIncrement(solver.solve(C_field, eps_bar, stress_goal))
 
 

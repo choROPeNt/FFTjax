@@ -1,25 +1,19 @@
 """
-Correctness check for ``materialmodels.assembly.assemble_C_field``'s
-automatic domain decomposition -- builds the per-voxel stiffness field
-directly as x-slabs under ``jax.pmap`` instead of materializing the full
-``(3,3,3,3,Nv)`` tensor on one device first (see that function's own
-docstring: this is what OOMs first on a large grid, before any solve even
-starts -- benchmark/benchmark_3/elastic_solve.py's own investigation).
+``materialmodels.assembly.assemble_C_field`` returns a compressed
+PhaseStiffness (phase index, one Mandel matrix per phase, per-voxel fiber
+direction for a per-voxel-oriented TransverseIsotropic). Checked:
 
-Two cases, both checked: (1) every material a constant tensor (the fast
-gather-by-phase path), and (2) a per-voxel-oriented ``TransverseIsotropic``
-mixed in (duck-typed via its ``.fiber_dir``/``.stiffness_field_oriented``
-convention -- see ``_assemble_C_field_sharded``'s docstring), which is the
-actual case that matters here: that material's own rotation is itself a
-real memory/compute cost, not just the final per-phase gather, so a
-correctness check that only exercised constant-tensor materials would miss
-the whole point of sharding the assembly at all.
+1. ``.dense()`` equals the dense reference field (constant tensors gathered by
+   phase, the oriented phase from ``stiffness_field_oriented``), and ``apply``
+   equals ``ddot42`` with it.
+2. Sharded ``apply`` (``shard`` + ``partition_spec`` under ``shard_map``)
+   equals the single-device one -- what the solvers do with it.
 
+Both for all-constant materials and with a per-voxel-oriented phase mixed in.
 Same isolation caveat as the other ``dev_pmap`` tests: run standalone, not
 inside the full ``pytest test/`` sweep. Fake device count via ``DEVICES``
 (default 4):
 
-    DEVICES=2 python -m pytest test/test_materialmodels_assembly_distributed.py -v
     DEVICES=4 python -m pytest test/test_materialmodels_assembly_distributed.py -v
 """
 
@@ -42,14 +36,16 @@ import jax.numpy as jnp
 from materialmodels.assembly import assemble_C_field
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
+from operators.fft_distributed import shard_x_slabs, x_slab_shard_map, x_slab_spec
+from operators.general_functions import ddot42
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)
 Nv = int(np.prod(N))
 
 
-def _build_case_fast_path():
-    """Every material a constant (3,3,3,3) tensor -- the gather-by-phase path."""
+def _build_case_constant():
+    """Every material a constant (3,3,3,3) tensor."""
     rng = np.random.default_rng(0)
     phase = jnp.asarray(rng.integers(0, 2, size=Nv))
     matrix = LinearElasticIsotropic(E=3.0e3, nu=0.35, name="matrix")
@@ -57,41 +53,55 @@ def _build_case_fast_path():
     return [matrix, fiber], phase
 
 
-def _build_case_mixed_path():
-    """A per-voxel-oriented TransverseIsotropic fibre mixed with a constant
-    matrix -- exercises _LocalFieldMaterial's slice-before-rotate path, the
-    actual memory/compute cost this sharding exists for."""
+def _build_case_oriented():
+    """A per-voxel-oriented TransverseIsotropic fiber, a constant-direction one, and a matrix."""
     rng = np.random.default_rng(1)
-    phase = jnp.asarray(rng.integers(0, 2, size=Nv))
+    phase = jnp.asarray(rng.integers(0, 3, size=Nv))
     matrix = LinearElasticIsotropic(E=3.0e3, nu=0.35, name="matrix")
     orientations = jnp.asarray(rng.normal(size=(3, Nv)))  # not pre-normalized, by design
     fiber = TransverseIsotropic(
         E_L=234000.0, E_T=15000.0, G_LT=15000.0, nu_LT=0.20, G_TT=7000.0,
-        fiber_dir=orientations, name="fibre (per-voxel oriented)",
+        fiber_dir=orientations, name="fiber (per-voxel oriented)",
     )
-    return [matrix, fiber], phase
+    fiber_c = TransverseIsotropic(
+        E_L=72000.0, E_T=10000.0, G_LT=5000.0, nu_LT=0.25, nu_TT=0.35,
+        fiber_dir=jnp.array([1.0, 1.0, 0.0]), name="fiber (constant direction)",
+    )
+    return [matrix, fiber, fiber_c], phase
 
 
-@pytest.mark.parametrize("build_case", [_build_case_fast_path, _build_case_mixed_path],
-                          ids=["fast_path", "mixed_path"])
-def test_n_devices_1_matches_direct(build_case):
-    """n_devices=1 forces the single-device fallback branch, regardless of
-    how many real/fake devices this process actually sees -- proving the
-    (n, n_devices) dispatch itself is correct against the original n=None
-    call, without needing multiple devices at all."""
+def _dense_reference(materials, phase):
+    C = jnp.zeros((3, 3, 3, 3, Nv))
+    for i, m in enumerate(materials):
+        C_i = m.elastic_stiffness_tensor()
+        C_i = C_i if C_i.ndim == 5 else C_i[..., None]
+        C = jnp.where(phase == i, C_i, C)
+    return C
+
+
+CASES = [_build_case_constant, _build_case_oriented]
+IDS = ["constant", "oriented"]
+
+
+def _strain():
+    e = jnp.asarray(np.random.default_rng(2).normal(size=(3, 3, Nv)))
+    return 0.5 * (e + e.transpose(1, 0, 2))
+
+
+@pytest.mark.parametrize("build_case", CASES, ids=IDS)
+def test_matches_dense_reference(build_case):
     materials, phase = build_case()
+    C = assemble_C_field(materials, phase)
+    C_ref = _dense_reference(materials, phase)
+    scale = float(jnp.max(jnp.abs(C_ref)))
+    np.testing.assert_allclose(np.asarray(C.dense()), np.asarray(C_ref), atol=1e-12 * scale)
+    eps = _strain()
+    np.testing.assert_allclose(np.asarray(C.apply(eps)), np.asarray(ddot42(C_ref, eps)), atol=1e-12 * scale)
+    np.testing.assert_allclose(np.asarray(C.mean()), np.asarray(C_ref.mean(-1)), atol=1e-12 * scale)
 
-    expected = assemble_C_field(materials, phase)  # original, undecorated call
-    got = assemble_C_field(materials, phase, n=N, n_devices=1)
 
-    np.testing.assert_allclose(np.asarray(got), np.asarray(expected), atol=1e-12, rtol=1e-12)
-
-
-@pytest.mark.parametrize("build_case", [_build_case_fast_path, _build_case_mixed_path],
-                          ids=["fast_path", "mixed_path"])
-def test_distributed_matches_single_device(build_case):
-    """Real (or DEVICES-simulated) multi-device path, checked against
-    n_devices=1 as the oracle."""
+@pytest.mark.parametrize("build_case", CASES, ids=IDS)
+def test_sharded_apply_matches_single_device(build_case):
     if jax.local_device_count() < N_DEVICES:
         pytest.skip(
             f"need {N_DEVICES} local devices (got {jax.local_device_count()}) -- "
@@ -99,16 +109,18 @@ def test_distributed_matches_single_device(build_case):
             "this process; run this file on its own, not inside the full `pytest test/` sweep"
         )
     materials, phase = build_case()
-
-    expected = assemble_C_field(materials, phase, n=N, n_devices=1)
-    got = assemble_C_field(materials, phase, n=N)  # auto-detect -> N_DEVICES
-
-    np.testing.assert_allclose(np.asarray(got), np.asarray(expected), atol=1e-8, rtol=1e-8)
+    C = assemble_C_field(materials, phase)
+    eps = _strain()
+    out = x_slab_shard_map(
+        lambda C_local, e: C_local.apply(e), N_DEVICES,
+        in_specs=(C.partition_spec(), x_slab_spec(3)), out_specs=x_slab_spec(3),
+    )(C.shard(N_DEVICES), shard_x_slabs(eps, N_DEVICES))
+    np.testing.assert_allclose(np.asarray(out), np.asarray(C.apply(eps)), rtol=1e-12, atol=1e-9)
 
 
 if __name__ == "__main__":
-    for build_case in (_build_case_fast_path, _build_case_mixed_path):
-        test_n_devices_1_matches_direct(build_case)
+    for build_case in CASES:
+        test_matches_dense_reference(build_case)
         if jax.local_device_count() >= N_DEVICES:
-            test_distributed_matches_single_device(build_case)
+            test_sharded_apply_matches_single_device(build_case)
     print(f"ok -- backend={jax.default_backend()}  local_device_count={jax.local_device_count()}")

@@ -1,5 +1,5 @@
 """
-Standalone test for problems.inelastic.solve_inelastic, the load path of a
+problems.inelastic.solve_inelastic, the load path of a
 stateful microstructure (the Newton solve itself is tested in
 test_solvers_displacement_nonlinear.py).
 
@@ -8,10 +8,6 @@ test_solvers_displacement_nonlinear.py).
    plastic state is carried (alpha grows on loading, stays on a small unload), and
    back at zero macro strain the mean shear stress is reversed.
 3. A preload (nonzero stress target) makes t = 0 a real solve.
-
-Usage
------
-    python -m pytest test/test_problems_inelastic.py
 """
 
 import sys

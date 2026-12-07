@@ -30,6 +30,7 @@ import numpy as np
 
 from materialmodels.base import ConstitutiveModel
 from materialmodels.inelastic.hardening import _BestIterate, resolve_hardening
+from materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
 
 _EPS_TINY = 1e-12
 
@@ -614,18 +615,19 @@ class DruckerPrager(ConstitutiveModel):
         a_f = 0.13, a_g = 0.05); a strongly non-associated stall is this, not a
         return-mapping bug. Unreachable states are NaN in all outputs.
         """
-        def _fn(e):
-            sigma, new_state = self.stress(e, eps_p_prev, alpha_prev)
-            return sigma, (sigma, new_state)
+        sigma, C6, new_state = self.stress_and_tangent_mandel(eps, eps_p_prev, alpha_prev)
+        return sigma, mandel_to_tensor4(C6), new_state
 
-        C_tan, (sigma, new_state) = jax.jacfwd(_fn, has_aux=True)(eps)
+    def stress_and_tangent_mandel(self, eps, eps_p_prev, alpha_prev):
+        """``stress_and_tangent`` with the tangent as a (6, 6) Mandel matrix."""
+        sigma, C6, new_state = stress_and_mandel_tangent(
+            lambda e: self.stress(e, eps_p_prev, alpha_prev), eps)
         if self._can_be_unreachable():
             # _nan_out's where passes on a constant NaN's ZERO tangent, which would read
             # as a singular vertex tangent. NaN C_tan here, not via sigma * nan in
             # stress(): that NaNs the reverse-mode gradient of every reachable state.
-            C_tan = jnp.where(jnp.all(jnp.isfinite(sigma)), C_tan,
-                              jnp.asarray(jnp.nan, dtype=C_tan.dtype))
-        return sigma, C_tan, new_state
+            C6 = jnp.where(jnp.all(jnp.isfinite(sigma)), C6, jnp.asarray(jnp.nan, dtype=C6.dtype))
+        return sigma, C6, new_state
 
     def stress_and_tangent_field(
         self,
@@ -634,18 +636,18 @@ class DruckerPrager(ConstitutiveModel):
         alpha_field: jnp.ndarray,
     ) -> tuple[jnp.ndarray, jnp.ndarray, tuple[jnp.ndarray, jnp.ndarray]]:
         """
-        ``stress_and_tangent`` per voxel, J2Plasticity's signature: eps (3, 3, Nv),
-        eps_p (3, 3, Nv), alpha (Nv,) -> (sigma, C (3, 3, 3, 3, Nv), state).
+        ``stress_and_tangent_mandel`` per voxel, J2Plasticity's signature: eps
+        (3, 3, Nv), eps_p (3, 3, Nv), alpha (Nv,) -> (sigma, C6 (6, 6, Nv), state).
         """
         eps_vox   = eps_field.transpose(2, 0, 1)    # (Nv, 3, 3)
         eps_p_vox = eps_p_field.transpose(2, 0, 1)  # (Nv, 3, 3)
 
         sigma_vox, C_vox, (eps_p_new_vox, alpha_new) = jax.vmap(
-            self.stress_and_tangent
+            self.stress_and_tangent_mandel
         )(eps_vox, eps_p_vox, alpha_field)
 
         sigma_field  = sigma_vox.transpose(1, 2, 0)        # (3, 3, Nv)
-        C_field      = C_vox.transpose(1, 2, 3, 4, 0)      # (3, 3, 3, 3, Nv)
+        C_field      = C_vox.transpose(1, 2, 0)            # (6, 6, Nv)
         eps_p_field  = eps_p_new_vox.transpose(1, 2, 0)    # (3, 3, Nv)
         return sigma_field, C_field, (eps_p_field, alpha_new)
 

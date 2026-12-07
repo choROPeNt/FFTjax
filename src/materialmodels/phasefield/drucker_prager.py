@@ -61,6 +61,7 @@ from materialmodels.inelastic.hardening import OffsetHardening
 from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
 from materialmodels.phasefield.degradation import degradation_at2
 from materialmodels.phasefield.splits import amor_split
+from materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
 
 
 class PhaseFieldDruckerPrager(DruckerPrager):
@@ -224,28 +225,29 @@ class PhaseFieldDruckerPrager(DruckerPrager):
         staggered sub-solve's tangent) and updated state -> (sigma, C_tan,
         (eps_p, alpha, W_p)). Non-symmetric, see the module docstring.
         """
-        def _fn(e):
-            sigma, new_state = self.stress(e, d, eps_p_prev, alpha_prev, W_p_prev)
-            return sigma, (sigma, new_state)
+        sigma, C6, new_state = self.stress_and_tangent_mandel(eps, d, eps_p_prev, alpha_prev, W_p_prev)
+        return sigma, mandel_to_tensor4(C6), new_state
 
-        C_tan, (sigma, new_state) = jax.jacfwd(_fn, has_aux=True)(eps)
-        return sigma, C_tan, new_state
+    def stress_and_tangent_mandel(self, eps, d, eps_p_prev, alpha_prev, W_p_prev):
+        """``stress_and_tangent`` with the tangent as a (6, 6) Mandel matrix."""
+        return stress_and_mandel_tangent(
+            lambda e: self.stress(e, d, eps_p_prev, alpha_prev, W_p_prev), eps)
 
     def stress_and_tangent_field(self, eps_field, d_field, eps_p_field,
                                  alpha_field, W_p_field):
         """
-        ``stress_and_tangent`` per voxel: eps (3, 3, Nv), d, eps_p, alpha, W_p ->
-        (sigma (3, 3, Nv), C (3, 3, 3, 3, Nv), state). Five arguments on purpose:
+        ``stress_and_tangent_mandel`` per voxel: eps (3, 3, Nv), d, eps_p, alpha, W_p ->
+        (sigma (3, 3, Nv), C6 (6, 6, Nv), state). Five arguments on purpose:
         not call-compatible with DruckerPrager's, so assemble_local_update cannot
         drive it undegraded.
         """
         sigma_vox, C_vox, (eps_p_vox, alpha_new, W_p_new) = jax.vmap(
-            self.stress_and_tangent
+            self.stress_and_tangent_mandel
         )(eps_field.transpose(2, 0, 1), d_field,
           eps_p_field.transpose(2, 0, 1), alpha_field, W_p_field)
 
         return (sigma_vox.transpose(1, 2, 0),
-                C_vox.transpose(1, 2, 3, 4, 0),
+                C_vox.transpose(1, 2, 0),
                 (eps_p_vox.transpose(1, 2, 0), alpha_new, W_p_new))
 
     def __repr__(self) -> str:

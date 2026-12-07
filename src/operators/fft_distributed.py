@@ -88,27 +88,6 @@ def gather_x_slabs(field_sharded: jnp.ndarray) -> jnp.ndarray:
     return moved.reshape(*lead, -1)
 
 
-def shard_voxel_tensor(build_local, xi_flat: jnp.ndarray, n_devices: int) -> jnp.ndarray:
-    """
-    Build a per-voxel tensor directly as x-slabs, never materialized on one device.
-
-    Parameters
-    ----------
-    build_local : xi_local (3, Nv_local) -> (..., Nv_local), other arguments bound
-    xi_flat     : (3, Nv) frequencies
-    n_devices   : resolved device count (> 1)
-
-    Returns
-    -------
-    (..., Nv) global array, sharded as x-slabs
-    """
-    xi = shard_x_slabs(xi_flat, n_devices)
-    out_ndim = jax.eval_shape(build_local, xi_flat).ndim
-    return x_slab_shard_map(
-        build_local, n_devices, in_specs=x_slab_spec(xi.ndim), out_specs=x_slab_spec(out_ndim),
-    )(xi)
-
-
 def _transpose_x_to_y(x: jnp.ndarray, axis_name: str) -> jnp.ndarray:
     """(..., nx_local, ny, nz) -> (..., nx, ny_local, nz)."""
     split_axis, concat_axis = x.ndim - 2, x.ndim - 3

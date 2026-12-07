@@ -92,14 +92,15 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from materialmodels.assembly import assemble_C_field
-from materialmodels.factory import build_material
-from operators.fft_distributed import choose_device_count
-from post.fields import homogenize
-from problems.elastic import solve_elastic
-from problems.elastic import ElasticIncrement
-from utils.io.reader import SimulationReader
-from utils.io.xdmf_writer import IncrementalWriter
+from materialmodels.assembly    import assemble_C_field
+from materialmodels.base        import ConstitutiveModel
+from materialmodels.factory     import build_material
+from operators.fft_distributed  import choose_device_count
+from post.fields                import homogenize
+from problems.elastic           import solve_elastic
+from problems.elastic           import ElasticIncrement
+from utils.io.reader            import SimulationReader
+from utils.io.xdmf_writer       import IncrementalWriter
 
 OUT_DIR = "output/benchmark/benchmark_3"
 
@@ -229,25 +230,16 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
 
     phase = jnp.array(phase_np)
     orientations = jnp.array(orientations_np)
-    materials = [build_material(m, orientations=orientations) for m in MATERIALS_CFG]
+    materials = [build_material(m, orientations=orientations, kind=ConstitutiveModel) for m in MATERIALS_CFG]
 
-    # Explicit, standalone call purely to snapshot the material model's own
-    # memory cost in isolation -- assemble_C_field is what actually builds
-    # the (3,3,3,3,Nv) oriented stiffness field (this is where the OOM the
-    # benchmark_3 investigation first found happens, well before the CG
-    # solve itself -- an 18.5 GiB single allocation at 600x600x85, on every
-    # formulation equally, since every one of them called this the same
-    # unsharded way). n=n opts this into the same auto-sharded assembly
-    # solve_elastic's own internal call now uses (see assemble_C_field's
-    # docstring) -- without it, this standalone diagnostic call would OOM
-    # and abort the whole (file, solver) subprocess before ever reaching
-    # the solve below, masking that the actual fix works. solve_elastic
-    # below builds its own C_field again internally (no way to hand it a
-    # precomputed one through that API), so this genuinely costs an extra
-    # materials-assembly pass -- acceptable for a benchmark script, not
-    # something to do in production code.
+    # Standalone call to snapshot the material model's own memory cost. The
+    # dense (3,3,3,3,Nv) oriented field once OOMed here (18.5 GiB at
+    # 600x600x85); assemble_C_field now returns a PhaseStiffness with a
+    # per-voxel direction (~32 B/voxel), rotated on the fly in the solve.
+    # solve_elastic builds its own C_field again internally, so this costs an
+    # extra (cheap) assembly pass.
     mem_before_materials = mem_snapshot(path, label, n, "inputs on device")
-    jax.block_until_ready(assemble_C_field(materials, phase, n=n))
+    jax.block_until_ready(assemble_C_field(materials, phase))
     # the returned C_field is dropped right away (never bound), so it is not
     # resident during the solve below -- solve_elastic builds its own.
     mem_after_materials = mem_snapshot(path, label, n, "materials")

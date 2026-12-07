@@ -96,6 +96,7 @@ sys.path.insert(0, "src")
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 
+from materialmodels.base import ConstitutiveModel
 from materialmodels.factory import build_material
 from problems.elastic import solve_elastic
 from problems.utils.loadcases import LoadCase, resolve_cases, select_cases
@@ -184,7 +185,7 @@ def main():
     # from_input` (transverse_isotropic only) picks up this geometry's own
     # per-voxel orientation field -- ignored by every other config.
     orientations = jnp.array(orientations_np)
-    materials = [build_material(m, orientations=orientations) for m in mcfg["materials"]]
+    materials = [build_material(m, orientations=orientations, kind=ConstitutiveModel) for m in mcfg["materials"]]
     for i, m in enumerate(materials):
         print(f"  phase {i}: {m}")
 

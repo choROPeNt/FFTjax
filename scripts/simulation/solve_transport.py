@@ -64,7 +64,7 @@ sys.path.insert(0, "src")
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 
-from materialmodels.base import ConductivityModel, DiffusivityModel
+from materialmodels.base import ConductivityModel, DiffusivityModel, TransportModel
 from materialmodels.factory import build_material
 from problems.transport import (
     effective_transport_tensor, solve_transport, solve_transport_transient,
@@ -136,7 +136,7 @@ def main() -> int:
     print(f"Grid   : {n}   L = {tuple(f'{v:.4g}' for v in L)}   phi = {float(np.mean(phase_np > 0)):.3f}")
     print(f"Devices: {configure_devices(cfg, n)}")
 
-    materials = [build_material(m, orientations=jnp.array(orientations_np)) for m in pcfg["materials"]]
+    materials = [build_material(m, orientations=jnp.array(orientations_np), kind=TransportModel) for m in pcfg["materials"]]
     for i, m in enumerate(materials):
         print(f"  phase {i}: {m}")
         if not isinstance(m, base):

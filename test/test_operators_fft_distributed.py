@@ -1,17 +1,12 @@
 """
-Correctness check for ``operators.fft_distributed`` (dev_pmap branch
-prototype, not wired into any solver yet) against the existing single-device
-``jnp.fft.fftn``/``ifftn`` path used everywhere else in this project.
+``operators.fft_distributed`` (pfft3d / distributed_fft_flat) against the
+single-device ``jnp.fft.fftn``/``ifftn``.
 
-Deliberately kept OUT of the default ``pytest test/`` sweep: JAX's visible
-device count is fixed process-wide on the first ``import jax`` in a pytest
-session, so if another test file imports jax first, the
-``XLA_FLAGS``/``xla_force_host_platform_device_count`` set below never takes
-effect and this file would silently "pass" while only exercising 1 device
-(n_devices=1, no actual cross-device ``all_to_all``). Run this file on its
-own:
-
-    python -m pytest test/test_operators_fft_distributed.py -v
+JAX fixes the device count at the first ``import jax`` of the process. Run on
+its own, this file sets it from ``DEVICES``; inside the full ``pytest test/``
+sweep the count is whatever utils.precision set first (FFTJAX_CPU_DEVICES,
+auto: up to 8 CPU devices), and the multi-device tests skip, rather than pass
+on one device, when it is below ``DEVICES``.
 
 Fake device count is controlled by the ``DEVICES`` env var (default 4),
 read *before* ``XLA_FLAGS`` is set below -- since that in turn must happen

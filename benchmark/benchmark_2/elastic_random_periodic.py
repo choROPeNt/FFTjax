@@ -46,7 +46,7 @@ from generation.rve           import make_random_composite_rve
 from materialmodels.elastic   import LinearElasticIsotropic, TransverseIsotropic
 from problems.elastic         import solve_elastic
 from problems.utils.loadcases import free_surface_control
-from problems.elastic import ElasticIncrement
+from problems.elastic         import ElasticIncrement
 from utils.io.xdmf_writer     import IncrementalWriter
 
 jax.config.update("jax_enable_x64", True)

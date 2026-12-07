@@ -18,6 +18,7 @@ from jax import jit
 import jax.numpy as jnp
 from jax.scipy.sparse.linalg import gmres as _jax_gmres
 
+from materialmodels.stiffness import as_stiffness
 from operators.fft_distributed import distributed_fft_flat, distributed_ifft_flat
 from operators.green import nyquist_safe_xi
 from solvers.elliptic.vector.mixed_bc import (
@@ -162,10 +163,12 @@ def build_newton_kernels(
         (A_op, M) of one Newton correction on the packed unknown: A_op negative
         semidefinite, M positive definite (test_solvers_displacement_nonlinear checks).
         """
+        C_tan = as_stiffness(C_tan_k)
+
         def A_op(x_flat):
             du, sv      = unpack(x_flat)
             eps_trial   = strain_from_u(du, sv2sm(sv), iq)
-            sigma_trial = jnp.einsum("ijklm,klm->ijm", C_tan_k, eps_trial)
+            sigma_trial = C_tan.apply(eps_trial)
             sigma_hat   = fft_(sigma_trial)
             div_flat    = ifft_(jnp.einsum("ijm,jm->im", sigma_hat, iq))
             # Negated, as in solve_displacement_based: only the negated form makes
@@ -175,7 +178,7 @@ def build_newton_kernels(
             extra_out   = -sm2sv(jnp.real(sigma_hat[:, :, 0]))
             return pack(div_flat, extra_out)
 
-        C0_ref  = jnp.mean(C_tan_k, axis=-1) if C0 is None else C0
+        C0_ref  = C_tan.mean() if C0 is None else C0
         K0_hat  = jnp.einsum("jm,ijkl,lm->ikm", iq.imag, C0_ref, iq.imag)
         null_pt = jnp.all(iq.imag == 0.0, axis=0)
         K0_hat  = jnp.where(null_pt[None, None, :], jnp.eye(3)[:, :, None], K0_hat)
@@ -260,8 +263,9 @@ def solve_displacement_based_nonlinear(
     ``pack(du, sv)`` by CG.
 
     ``local_update(eps, state, *local_args) -> (sigma, C_tan, new_state)`` is a
-    per-voxel map resolved by the caller (materialmodels.assembly); ``state``
-    is opaque here.
+    per-voxel map resolved by the caller (materialmodels.assembly); ``C_tan`` a
+    StiffnessField (MandelStiffness for a tangent) or a (3, 3, 3, 3, Nv) array;
+    ``state`` is opaque here.
 
     Parameters
     ----------

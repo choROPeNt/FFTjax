@@ -226,7 +226,7 @@ def prepare_phasefield_fracture(
         nl_driving_force = jax.jit(drive)
         # Fixed elastic reference for the CG preconditioner -- see
         # _staggered_loop's docstring for why not the default.
-        C0 = jnp.mean(assemble_C_field(materials, phase), axis=-1)
+        C0 = assemble_C_field(materials, phase).mean()
         newton_kernels = build_newton_kernels(
             n, nl_local_update, control=control, maxiter_lin=maxiter_cg,
             linear_solver=linear_solver)

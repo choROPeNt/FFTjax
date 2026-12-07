@@ -11,6 +11,7 @@ import jax.numpy as jnp
 
 from materialmodels.base import ConstitutiveModel
 from materialmodels.inelastic.hardening import IsotropicHardening, resolve_hardening
+from materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
 
 _EPS_TINY = 1e-12
 
@@ -116,8 +117,7 @@ class J2Plasticity(ConstitutiveModel):
         alpha_prev: jnp.ndarray,
     ) -> tuple[jnp.ndarray, jnp.ndarray, tuple[jnp.ndarray, jnp.ndarray]]:
         """
-        Stress, consistent tangent (``jax.jacfwd`` of ``stress``) and updated
-        state of one voxel, in one autodiff pass.
+        ``stress_and_tangent_mandel`` with the tangent as a (3, 3, 3, 3) tensor.
 
         Returns
         -------
@@ -125,12 +125,12 @@ class J2Plasticity(ConstitutiveModel):
         C_tan          : (3, 3, 3, 3)
         (eps_p, alpha) : updated state
         """
-        def _fn(e):
-            sigma, new_state = self.stress(e, eps_p_prev, alpha_prev)
-            return sigma, (sigma, new_state)
+        sigma, C6, new_state = self.stress_and_tangent_mandel(eps, eps_p_prev, alpha_prev)
+        return sigma, mandel_to_tensor4(C6), new_state
 
-        C_tan, (sigma, new_state) = jax.jacfwd(_fn, has_aux=True)(eps)
-        return sigma, C_tan, new_state
+    def stress_and_tangent_mandel(self, eps, eps_p_prev, alpha_prev):
+        """One voxel's stress, (6, 6) Mandel consistent tangent (jacfwd) and updated state."""
+        return stress_and_mandel_tangent(lambda e: self.stress(e, eps_p_prev, alpha_prev), eps)
 
     def stress_and_tangent_field(
         self,
@@ -149,18 +149,18 @@ class J2Plasticity(ConstitutiveModel):
         Returns
         -------
         sigma_field                : (3, 3, Nv)
-        C_field                    : (3, 3, 3, 3, Nv)
+        C6_field                   : (6, 6, Nv) Mandel tangent
         (eps_p_field, alpha_field) : updated state
         """
         eps_vox   = eps_field.transpose(2, 0, 1)
         eps_p_vox = eps_p_field.transpose(2, 0, 1)
 
         sigma_vox, C_vox, (eps_p_new_vox, alpha_new) = jax.vmap(
-            self.stress_and_tangent
+            self.stress_and_tangent_mandel
         )(eps_vox, eps_p_vox, alpha_field)
 
         sigma_field  = sigma_vox.transpose(1, 2, 0)
-        C_field      = C_vox.transpose(1, 2, 3, 4, 0)
+        C_field      = C_vox.transpose(1, 2, 0)
         eps_p_field  = eps_p_new_vox.transpose(1, 2, 0)
         return sigma_field, C_field, (eps_p_field, alpha_new)
 
