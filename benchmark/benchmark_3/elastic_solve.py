@@ -236,16 +236,13 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
     orientations = jnp.array(orientations_np)
     materials = build_materials(orientations)
 
-    # Standalone call to snapshot the material model's own memory cost. The
-    # dense (3,3,3,3,Nv) oriented field once OOMed here (18.5 GiB at
-    # 600x600x85); assemble_C_field now returns a PhaseStiffness with a
-    # per-voxel direction (~32 B/voxel), rotated on the fly in the solve.
-    # solve_elastic builds its own C_field again internally, so this costs an
-    # extra (cheap) assembly pass.
+    # The material model's own memory: assemble_C_field gives a PhaseStiffness,
+    # one Mandel matrix per phase plus a phase index and fiber direction per
+    # voxel (32 B/voxel, rotated on the fly in the solve), not a dense
+    # (3,3,3,3,Nv) field (648 B/voxel, 18.5 GiB at 600x600x85). Dropped right
+    # away: solve_elastic assembles its own, so it is not resident in the solve.
     mem_before_materials = mem_snapshot(path, label, n, "inputs on device")
     jax.block_until_ready(assemble_C_field(materials, phase))
-    # the returned C_field is dropped right away (never bound), so it is not
-    # resident during the solve below -- solve_elastic builds its own.
     mem_after_materials = mem_snapshot(path, label, n, "materials")
 
     # First call: XLA trace + compile (lax.while_loop inside the CG solve
