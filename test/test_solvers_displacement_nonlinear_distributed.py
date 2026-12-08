@@ -1,24 +1,12 @@
 """
-Correctness check for ``solvers.elliptic.vector.displacement_based_nonlinear.solve_displacement_based_nonlinear``'s
-automatic domain decomposition -- the Newton-outer/CG-inner plasticity
-driver, not just a linear CG solve (see ``test_problems_elastic_distributed.py``
-for the linear formulations). Same ``operators.fft_distributed.distributed_fft_flat``
-primitive as ``solve_displacement_based``, wired into this driver's own
-``fft_``/``ifft_`` closures -- ``local_update`` itself (the per-voxel J2
-plasticity return mapping here) needs no changes, since it's already a plain
-per-voxel map with no cross-voxel reduction (see
-``materialmodels.inelastic.plasticity_j2.J2Plasticity.stress_and_tangent_field``).
+Domain decomposition of ``solve_displacement_based_nonlinear`` (Newton outer,
+CG inner, J2 plasticity past yield): the FFT kernels run under ``shard_map``,
+the per-voxel return mapping is partitioned by XLA along the sharded fields.
+Checked against ``n_devices=1``, pure strain and mixed BC (DC bin on device 0).
 
-Pushes the load well past yield so the plastic branch actually engages every
-Newton iteration -- a linear-only check wouldn't exercise ``local_update``
-being called with a genuinely evolving ``state`` across iterations.
-
-Same isolation caveat as the other ``dev_pmap`` tests: run standalone, not
-inside the full ``pytest test/`` sweep. Fake device count via ``DEVICES``
-(default 4):
+Needs DEVICES (default 4) local devices, set before the first ``import jax``:
 
     DEVICES=2 python -m pytest test/test_solvers_displacement_nonlinear_distributed.py -v
-    DEVICES=8 python -m pytest test/test_solvers_displacement_nonlinear_distributed.py -v
 """
 
 import os
@@ -90,12 +78,12 @@ def _build_case():
     return xi_flat, local_update, state_init
 
 
-def _solve(xi_flat, local_update, state_init, n_devices):
+def _solve(xi_flat, local_update, state_init, n_devices, control=None):
     eps, sigma, (_, alpha), converged, n_iter = solve_displacement_based_nonlinear(
         N, xi_flat, EPS_BAR, local_update, state_init,
         toler_lin=TOLER_LIN, maxiter_lin=MAXITER_LIN,
         toler_nr=TOLER_NR, maxiter_nr=MAXITER_NR,
-        n_devices=n_devices,
+        n_devices=n_devices, control=control,
     )
     return eps, sigma, alpha, converged, n_iter
 
@@ -123,30 +111,28 @@ def test_n_devices_1_matches_unset():
         np.testing.assert_allclose(np.asarray(alpha_f), np.asarray(alpha_d), atol=1e-10, rtol=1e-10)
 
 
-def test_distributed_solve_matches_single_device():
-    """Real (or DEVICES-simulated) multi-device path through the full
-    Newton/CG solve, checked against n_devices=1 as the oracle."""
+MIXED = ((0, 0, 0), (0, 1, 0), (0, 0, 1))   # yy, zz traction-free
+
+
+@pytest.mark.parametrize("control", [None, MIXED], ids=["strain", "mixed"])
+def test_distributed_solve_matches_single_device(control):
+    """Full Newton/CG solve split across N_DEVICES vs n_devices=1."""
     if jax.local_device_count() < N_DEVICES:
-        pytest.skip(
-            f"need {N_DEVICES} local devices (got {jax.local_device_count()}) -- "
-            "XLA_FLAGS device count must be set before the first `import jax` in "
-            "this process; run this file on its own, not inside the full `pytest test/` sweep"
-        )
+        pytest.skip(f"need {N_DEVICES} local devices (got {jax.local_device_count()})")
     xi_flat, local_update, state_init = _build_case()
-
-    eps_s, sigma_s, alpha_s, conv_s, n_iter_s = _solve(xi_flat, local_update, state_init, n_devices=1)
-    eps_d, sigma_d, alpha_d, conv_d, n_iter_d = _solve(xi_flat, local_update, state_init, n_devices=None)
-
+    eps_s, sigma_s, alpha_s, conv_s, n_iter_s = _solve(xi_flat, local_update, state_init, 1, control)
+    eps_d, sigma_d, alpha_d, conv_d, n_iter_d = _solve(xi_flat, local_update, state_init, N_DEVICES,
+                                                       control)
+    assert len(eps_d.sharding.device_set) == N_DEVICES, "solve did not run split"
     assert bool(conv_s) and bool(conv_d)
     assert int(jnp.sum(alpha_s > 1e-12)) > 0, "expected plastic yielding at this load level"
     assert n_iter_s == n_iter_d
     np.testing.assert_allclose(np.asarray(eps_d), np.asarray(eps_s), atol=1e-6, rtol=1e-6)
     np.testing.assert_allclose(np.asarray(sigma_d), np.asarray(sigma_s), atol=1e-6, rtol=1e-6)
     np.testing.assert_allclose(np.asarray(alpha_d), np.asarray(alpha_s), atol=1e-6, rtol=1e-6)
+    if control is not None:   # the solved macro strain: yy, zz contract
+        assert float(jnp.mean(eps_d[1, 1])) < 0.0 or float(jnp.mean(eps_d[2, 2])) != 0.0
 
 
 if __name__ == "__main__":
-    test_n_devices_1_matches_unset()
-    if jax.local_device_count() >= N_DEVICES:
-        test_distributed_solve_matches_single_device()
-    print(f"ok -- backend={jax.default_backend()}  local_device_count={jax.local_device_count()}")
+    raise SystemExit(pytest.main([__file__, "-q"]))

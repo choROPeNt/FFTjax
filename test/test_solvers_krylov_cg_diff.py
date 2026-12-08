@@ -82,7 +82,7 @@ def test_cg_solve_scan_gradients_on_lippmann_schwinger():
         C_f, lam_f, mu_f = isotropic(E_fiber, 0.20)
         C = PhaseStiffness.from_tensors([C_m, C_f], phase)
         lam0, mu0 = 0.5 * (lam_m + lam_f), 0.5 * (mu_m + mu_f)
-        gamma0 = Gamma0Operator(n, GreenOperatorWillot(n, L, lam0, mu0, dx), n_devices=1)
+        gamma0 = Gamma0Operator(n, GreenOperatorWillot(n, L, lam0, mu0, dx))
 
         def A_op(v):
             return gamma0(C.apply(v.reshape(3, 3, Nv))).reshape(-1)

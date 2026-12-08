@@ -191,7 +191,7 @@ def solve_mixed_bc_dc_identity(
     control_arr = jnp.asarray(control, dtype=eps_bar.dtype)
 
     patched_op = _DCPatchedOperator(elastic_op, control)
-    gamma0 = Gamma0Operator(n, patched_op, n_devices=1)
+    gamma0 = Gamma0Operator(n, patched_op)
 
     def A_op(v_flat):
         v = v_flat.reshape(3, 3, Nv)

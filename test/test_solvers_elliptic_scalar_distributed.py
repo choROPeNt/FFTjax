@@ -4,11 +4,9 @@ decomposition (``solvers/elliptic/scalar.py``): ``solve_damage_helmholtz_cg``
 with a scalar Gc and with a per-voxel Gc (needs a distributed
 gradient/divergence, not just a Laplacian), and
 ``solve_scalar_transport`` (its own DC-bin macroscopic-gradient trick,
-pure gradient-BC and mixed flux-BC). All three use
-``operators.fft_distributed.distributed_fft_flat``/``distributed_ifft_flat``
-as drop-in replacements for their own ``fft_``/``ifft_`` closures -- see
-``test_problems_elastic_distributed.py`` for the same primitive wired into
-the vector (elasticity) solvers.
+pure gradient-BC and mixed flux-BC), plus the transient transport step.
+All run one body under ``solvers.slabs.run_on_slabs`` (shard_map); see
+``test_problems_elastic_distributed.py`` for the vector (elasticity) solvers.
 
 Same isolation caveat as the other ``dev_pmap`` tests: run standalone, not
 inside the full ``pytest test/`` sweep. Fake device count via ``DEVICES``
@@ -40,11 +38,19 @@ from operators.green import build_freq_grid
 from solvers.elliptic.scalar import (
     solve_damage_helmholtz_cg, solve_scalar_transport,
 )
+from solvers.parabolic.scalar import gradient_and_flux, solve_backward_euler_step
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)
 L = (1.0, 1.0, 1.0)
 NV = int(np.prod(N))
+
+
+@pytest.fixture(autouse=True)
+def _split_tiny_grid(monkeypatch):
+    """Policy "all N devices": auto keeps this 512-voxel grid on one device
+    (utils.devices.MIN_VOXELS_PER_DEVICE), so n_devices=None would compare 1 with 1."""
+    monkeypatch.setattr("utils.devices._decompose", N_DEVICES)
 
 
 def _require_multi_device():
@@ -63,6 +69,8 @@ def _compare(fn, *args, tol_1=1e-10, tol_n=1e-6, **kwargs):
     real cross-device pmap arithmetic is exercised."""
     out_1 = fn(*args, n_devices=1, **kwargs)
     out_n = fn(*args, n_devices=None, **kwargs)
+    first = jax.tree_util.tree_leaves(out_n)[0]
+    assert len(first.sharding.device_set) == N_DEVICES, "n_devices=None did not split"
     tol = tol_1 if jax.local_device_count() == 1 else tol_n
     for a, b in zip(jax.tree_util.tree_leaves(out_1), jax.tree_util.tree_leaves(out_n)):
         np.testing.assert_allclose(np.asarray(b), np.asarray(a), atol=tol, rtol=tol)
@@ -165,11 +173,26 @@ def test_thermal_conduction_mixed_flux_bc_distributed_matches_single_device():
     assert bool(converged.converged)
 
 
+@pytest.mark.parametrize("fn", ["step", "gradient_and_flux"])
+def test_transient_transport_distributed_matches_single_device(fn):
+    """Backward-Euler step (CG, Nyquist-projected RHS, source) and the no-solve gradient/flux."""
+    _require_multi_device()
+    xi_flat = build_freq_grid(N, L)
+    rng = np.random.default_rng(5)
+    phase = jnp.asarray(rng.integers(0, 2, size=NV))
+    K_field = assemble_K_field([ThermalConductivityIsotropic(k=1.0, name="matrix"),
+                                ThermalConductivityIsotropic(k=20.0, name="fiber")], phase)
+    capacity = jnp.where(phase == 1, 2.0, 1.0)
+    grad_bar = jnp.array([1.0e-2, 0.0, 5.0e-3])
+    u_prev = jnp.asarray(rng.standard_normal(NV))
+    if fn == "step":
+        source = jnp.asarray(rng.random(NV))
+        out = _compare(solve_backward_euler_step, N, K_field, capacity, xi_flat, grad_bar, u_prev,
+                       0.1, source, toler_lin=1e-10, maxiter=500)
+        assert bool(out[-1].converged)
+    else:
+        _compare(gradient_and_flux, N, K_field, xi_flat, grad_bar, u_prev)
+
+
 if __name__ == "__main__":
-    test_helmholtz_homogeneous_distributed_matches_single_device()
-    test_helmholtz_heterogeneous_distributed_matches_single_device()
-    test_helmholtz_separate_floor_and_viscous_reference_distributed(False)
-    test_helmholtz_separate_floor_and_viscous_reference_distributed(True)
-    test_thermal_conduction_pure_gradient_bc_distributed_matches_single_device()
-    test_thermal_conduction_mixed_flux_bc_distributed_matches_single_device()
-    print(f"ok -- backend={jax.default_backend()}  local_device_count={jax.local_device_count()}")
+    raise SystemExit(pytest.main([__file__, "-q"]))

@@ -19,12 +19,12 @@ import jax.numpy as jnp
 from jax.scipy.sparse.linalg import gmres as _jax_gmres
 
 from materialmodels.stiffness import as_stiffness
-from operators.fft_distributed import distributed_fft_flat, distributed_ifft_flat
 from operators.green import nyquist_safe_xi
 from solvers.elliptic.vector.mixed_bc import (
     _ZERO_CONTROL, _active_pairs, macro_block_preconditioner, sv2sm as _sv2sm, sm2sv as _sm2sv,
 )
-from solvers.krylov.cg import cg_solve, cg_solve_best
+from solvers.krylov.cg import cg_solve_best
+from solvers.slabs import run_on_slabs, single_slab
 from solvers.types import SolveStatus
 from utils.monitor import format_status, get_monitor
 
@@ -95,90 +95,52 @@ def build_newton_kernels(
     n = config[0]
     Nv = prod(n)
     pairs = _active_pairs(control)
-
-    def fft_(x):
-        return distributed_fft_flat(x, n, n_devices=n_devices)
-
-    def ifft_(x):
-        return distributed_ifft_flat(x, n, n_devices=n_devices)
-
-    # ── mixed-BC bookkeeping, same convention as solve_displacement_based
-    #    (shared implementation, see solvers.elliptic.vector.mixed_bc) --
-    #    pairs=() (pure strain) makes every one of these a no-op.
     sv2sm = partial(_sv2sm, pairs=pairs)
     sm2sv = partial(_sm2sv, pairs=pairs)
+    # jax's gmres reduces its inner products locally: one device only.
+    devices = 1 if linear_solver == "gmres" else n_devices
 
-    def unpack(x_flat):
-        du = x_flat[: 3 * Nv].reshape(3, Nv)
-        sv = x_flat[3 * Nv:]
-        return du, sv
+    # The FFT pieces run on run_on_slabs (one shard_map when split); local_update
+    # stays outside it, in the jit, where XLA partitions the per-voxel map along
+    # the sharded fields (it closes over full-grid data such as phase). The DC
+    # bin, the macro strain unknowns and their readout live on slab.on_dc.
 
-    def pack(du, sv):
-        return jnp.concatenate([du.reshape(-1), sv])
-
-    def strain_from_correction(dU, iq):
+    def strain_from_u(du, deps_bar_free, iq, slab):
         """
-        Zero-mean strain of a displacement-like unknown: delta's update from a
-        Newton correction; the macro update (mixed BC) goes to eps_bar_free.
+        Symmetric gradient of a displacement-like unknown, deps_bar_free in the
+        DC bin (zero: the zero-mean update of a Newton correction).
         """
-        dU_hat   = fft_(dU)
-        grad_hat = jnp.einsum("im,jm->ijm", dU_hat, iq)
-        eps_hat  = 0.5 * (grad_hat + jnp.transpose(grad_hat, (1, 0, 2)))
-        eps_hat  = eps_hat.at[:, :, 0].set(0.0)
-        return ifft_(eps_hat)
-
-    def strain_from_u(du, deps_bar_free, iq):
-        """
-        As strain_from_correction with deps_bar_free in the DC bin, for the joint
-        linearized solve; equal to it when deps_bar_free = 0.
-        """
-        du_hat   = fft_(du)
+        du_hat   = slab.fft(du)
         grad_hat = jnp.einsum("im,jm->ijm", du_hat, iq)
         eps_hat  = 0.5 * (grad_hat + jnp.transpose(grad_hat, (1, 0, 2)))
-        eps_hat  = eps_hat.at[:, :, 0].set(Nv * deps_bar_free.astype(eps_hat.dtype))
-        return ifft_(eps_hat)
+        dc = jnp.where(slab.on_dc, Nv * deps_bar_free.astype(eps_hat.dtype), eps_hat[:, :, 0])
+        return slab.ifft(eps_hat.at[:, :, 0].set(dc))
 
-    # Jit the FFT-heavy pieces, not the loop (it needs Python control flow):
-    # nested pmap calls must be reached through tracers. An eager pmap here
-    # failed on 2 GPUs ("Sharding passed to jit does not match").
-    @jit
-    def zero_mean(eps_field):
-        eps_hat = fft_(eps_field)
-        eps_hat = eps_hat.at[:, :, 0].set(0.0)
-        return ifft_(eps_hat)
-
-    @jit
-    def residual(eps_k, state, local_args, iq, stress_goal):
-        sigma_k, C_tan_k, new_state = local_update(eps_k, state, *local_args)
-        sigma_hat      = fft_(sigma_k)
-        residual_div   = ifft_(jnp.einsum("ijm,jm->im", sigma_hat, iq))   # div(sigma), (3, Nv) -- want 0
-        sigma_sum      = jnp.real(sigma_hat[:, :, 0])                     # DC bin = sum over voxels
-        residual_extra = sm2sv(sigma_sum) - Nv * sm2sv(stress_goal)       # want 0
-        resid_norm = jnp.sqrt(jnp.sum(residual_div ** 2) + jnp.sum(residual_extra ** 2))
-        ref_norm   = jnp.linalg.norm(sigma_k) + 1e-30
-        return sigma_k, C_tan_k, new_state, residual_div, residual_extra, resid_norm, ref_norm
-
-    def linear_system(C_tan_k, iq, C0):
+    def linear_system_on(C_tan, iq, C0_ref, slab):
         """
         (A_op, M) of one Newton correction on the packed unknown: A_op negative
         semidefinite, M positive definite (test_solvers_displacement_nonlinear checks).
         """
-        C_tan = as_stiffness(C_tan_k)
+        Nv_local = iq.shape[-1]
+
+        def unpack(x_flat):
+            return x_flat[: 3 * Nv_local].reshape(3, Nv_local), x_flat[3 * Nv_local:]
+
+        def pack(du, sv):
+            return jnp.concatenate([du.reshape(-1), sv])
 
         def A_op(x_flat):
             du, sv      = unpack(x_flat)
-            eps_trial   = strain_from_u(du, sv2sm(sv), iq)
-            sigma_trial = C_tan.apply(eps_trial)
-            sigma_hat   = fft_(sigma_trial)
-            div_flat    = ifft_(jnp.einsum("ijm,jm->im", sigma_hat, iq))
+            sigma_trial = C_tan.apply(strain_from_u(du, sv2sm(sv), iq, slab))
+            sigma_hat   = slab.fft(sigma_trial)
+            div_flat    = slab.ifft(jnp.einsum("ijm,jm->im", sigma_hat, iq))
             # Negated, as in solve_displacement_based: only the negated form makes
             # the bordered operator symmetric (2e-1 relative asymmetry and an indefinite
             # symmetric part otherwise). The solution is the same; CG is not: unnegated,
             # check 6's ramp diverged at toler_lin 1e-8, negated it converges in 6.
-            extra_out   = -sm2sv(jnp.real(sigma_hat[:, :, 0]))
+            extra_out   = jnp.where(slab.on_dc, -sm2sv(jnp.real(sigma_hat[:, :, 0])), 0.0)
             return pack(div_flat, extra_out)
 
-        C0_ref  = C_tan.mean() if C0 is None else C0
         K0_hat  = jnp.einsum("jm,ijkl,lm->ikm", iq.imag, C0_ref, iq.imag)
         null_pt = jnp.all(iq.imag == 0.0, axis=0)
         K0_hat  = jnp.where(null_pt[None, None, :], jnp.eye(3)[:, :, None], K0_hat)
@@ -192,41 +154,82 @@ def build_newton_kernels(
 
         def M(x_flat):
             du, sv = unpack(x_flat)
-            r_hat  = fft_(du)
-            z_hat  = jnp.einsum("ikm,km->im", K0_inv, r_hat)
-            z_du   = ifft_(z_hat)
+            z_du   = slab.ifft(jnp.einsum("ikm,km->im", K0_inv, slab.fft(du)))
             z_sv   = jnp.linalg.solve(P_extra, sv) if pairs else sv
             return pack(z_du, z_sv)
 
+        return A_op, M, pack, unpack
+
+    def linear_system(C_tan_k, iq, C0):
+        """Single-device (A_op, M) of one correction, for inspection."""
+        C_tan = as_stiffness(C_tan_k)
+        C0_ref = C_tan.mean() if C0 is None else C0
+        A_op, M, _, _ = linear_system_on(C_tan, iq, C0_ref, single_slab(n))
         return A_op, M
 
     @jit
+    def zero_mean(eps_field):
+        def body(eps, slab):
+            eps_hat = slab.fft(eps)
+            return slab.ifft(eps_hat.at[:, :, 0].set(jnp.where(slab.on_dc, 0.0, eps_hat[:, :, 0])))
+        return run_on_slabs(body, n, n_devices, (eps_field,), in_ndims=(3,), out_ndims=3)
+
+    @jit
+    def residual(eps_k, state, local_args, iq, stress_goal):
+        sigma_k, C_tan_k, new_state = local_update(eps_k, state, *local_args)
+
+        def body(sigma, iq, slab):
+            sigma_hat = slab.fft(sigma)
+            div = slab.ifft(jnp.einsum("ijm,jm->im", sigma_hat, iq))   # div(sigma) -- want 0
+            # DC bin = sum over voxels, held by one device
+            sigma_sum = slab.psum(jnp.where(slab.on_dc, jnp.real(sigma_hat[:, :, 0]), 0.0))
+            return div, sigma_sum
+
+        residual_div, sigma_sum = run_on_slabs(body, n, n_devices, (sigma_k, iq),
+                                               in_ndims=(3, 2), out_ndims=(2, None))
+        residual_extra = sm2sv(sigma_sum) - Nv * sm2sv(stress_goal)       # want 0
+        resid_norm = jnp.sqrt(jnp.sum(residual_div ** 2) + jnp.sum(residual_extra ** 2))
+        ref_norm   = jnp.linalg.norm(sigma_k) + 1e-30
+        return sigma_k, C_tan_k, new_state, residual_div, residual_extra, resid_norm, ref_norm
+
+    @jit
     def correction(C_tan_k, residual_div, residual_extra, iq, C0, toler_lin):
-        # +residual_extra: A_op's extra row is negated, and its RHS with it.
-        bb = pack((-residual_div).reshape(-1), residual_extra)
-        A_op, M = linear_system(C_tan_k, iq, C0)
+        C_tan = as_stiffness(C_tan_k)
+        C0_ref = C_tan.mean() if C0 is None else C0
 
-        x0 = jnp.zeros_like(bb)
-        if linear_solver == "gmres":
-            # Left preconditioning folded in: JAX's gmres compares ||M r|| with
-            # tol ||b||, mixing units (on a 0.1 mm cell it returned x0 untouched).
-            restart = 50
-            x_flat, _ = _jax_gmres(lambda x: M(A_op(x)), M(bb), x0, tol=toler_lin,
-                                   restart=restart,
-                                   maxiter=max(1, -(-maxiter_lin // restart)),
-                                   solve_method="batched")
-            # gmres reports neither a usable flag nor its iteration count.
-            relres = jnp.linalg.norm(bb - A_op(x_flat)) / (jnp.linalg.norm(bb) + 1e-30)
-            status = SolveStatus(relres <= toler_lin, -1, relres)
-        else:
-            # cg_best: the best iterate when capped (a capped CG can return relres > 1).
-            solve = cg_solve_best if linear_solver == "cg_best" else cg_solve
-            x_flat, status = solve(A_op, bb, x0, toler_lin, maxiter_lin, M=M)
+        # Traced values enter shard_map as arguments, never by closure.
+        def body(C_tan, residual_div, iq, residual_extra, C0_ref, toler_lin, slab):
+            A_op, M, pack, unpack = linear_system_on(C_tan, iq, C0_ref, slab)
+            # +residual_extra: A_op's extra row is negated, and its RHS with it.
+            bb = pack(-residual_div, jnp.where(slab.on_dc, residual_extra, 0.0))
+            x0 = jnp.zeros_like(bb)
+            if linear_solver == "gmres":
+                # Left preconditioning folded in: JAX's gmres compares ||M r|| with
+                # tol ||b||, mixing units (on a 0.1 mm cell it returned x0 untouched).
+                restart = 50
+                x_flat, _ = _jax_gmres(lambda x: M(A_op(x)), M(bb), x0, tol=toler_lin,
+                                       restart=restart,
+                                       maxiter=max(1, -(-maxiter_lin // restart)),
+                                       solve_method="batched")
+                # gmres reports neither a usable flag nor its iteration count.
+                relres = jnp.linalg.norm(bb - A_op(x_flat)) / (jnp.linalg.norm(bb) + 1e-30)
+                status = SolveStatus(relres <= toler_lin, -1, relres)
+            elif linear_solver == "cg_best":
+                # The best iterate when capped (a capped CG can return relres > 1).
+                x_flat, status = cg_solve_best(A_op, bb, x0, toler_lin, maxiter_lin, M=M,
+                                               axis_name=slab.axis_name)
+            else:
+                x_flat, status = slab.cg(A_op, bb, x0, toler_lin, maxiter_lin, M=M)
 
-        # delta's update is du's symmetric gradient; sv is applied by the caller.
-        du_sol, sv_sol = unpack(x_flat)
-        delta_update = strain_from_correction(du_sol, iq)
-        return delta_update, sv_sol, status
+            # delta's update is du's symmetric gradient; sv is applied by the caller.
+            du_sol, sv_sol = unpack(x_flat)
+            delta_update = strain_from_u(du_sol, jnp.zeros((3, 3), du_sol.dtype), iq, slab)
+            return delta_update, slab.psum(sv_sol), status
+
+        return run_on_slabs(body, n, devices,
+                            (C_tan, residual_div, iq, residual_extra, C0_ref, toler_lin),
+                            in_ndims=(C_tan.partition_spec(), 2, 2, None, None, None),
+                            out_ndims=(3, None, None))
 
     return NewtonKernels(local_update, config, zero_mean, residual, correction, linear_system)
 
@@ -285,7 +288,7 @@ def solve_displacement_based_nonlinear(
     stress_goal  : (3, 3) target stress, stress-controlled entries (None = 0)
     eps_bar_free_init : (3, 3) guess of the solved macro strain (the mixed-BC
                    analogue of delta_init)
-    n_devices    : device cap for the FFTs (None = all)
+    n_devices    : device cap for domain decomposition (None = all); gmres runs on one
     line_search  : max step halvings of a backtracking search on the residual
                    (0 = full steps)
     return_residual : also return the relative residual as a sixth value
