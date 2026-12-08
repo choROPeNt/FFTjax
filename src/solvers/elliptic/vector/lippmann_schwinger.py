@@ -66,7 +66,7 @@ def solve_lippmann_schwinger(
             n, C, green_op, eps_bar, stress_goal, toler_lin, maxiter, resolved_n_devices,
         )
 
-    gamma0 = Gamma0Operator(n, green_op, n_devices=1)
+    gamma0 = Gamma0Operator(n, green_op)
 
     def A_op(v_flat):
         v = v_flat.reshape(3, 3, Nv)

@@ -13,13 +13,10 @@ from math import prod
 import jax
 import jax.numpy as jnp
 
-from operators.fft_distributed import (
-    choose_device_count, distributed_fft_flat, distributed_ifft_flat,
-    gather_x_slabs, pfft3d_flat, pifft3d_flat, split_x_slabs,
-)
 from operators.green import nyquist_safe_xi
 from solvers.elliptic.base import EllipticSolver
-from solvers.krylov.cg import cg_solve, cg_solve_pmap
+from solvers.krylov.cg import cg_solve
+from solvers.slabs import Slab, run_on_slabs, single_slab
 from solvers.types import EllipticSolution, SolveStatus
 
 
@@ -82,82 +79,25 @@ def solve_damage_helmholtz_cg(
         )
     floor = d_prev if d_floor is None else d_floor
     x0 = floor if x0 is None else x0
-    resolved_n_devices = choose_device_count(n, n_devices)
-    if resolved_n_devices > 1:
-        return _solve_damage_helmholtz_cg_sharded(
-            H_field, xi_flat, n, l0, Gc, d_prev, floor, x0, toler_cg, maxiter, eta, dt, k,
-            resolved_n_devices,
-        )
-
-    xi_sq = jnp.sum(xi_flat ** 2, axis=0)   # |ξ|²  (Nv,) -- even power, no Nyquist issue
+    xi_sq = jnp.sum(xi_flat ** 2, axis=0)   # |xi|^2 -- even power, no Nyquist issue
     eta_dt = eta / dt
-    driving = 2.0 * (1.0 - k) * H_field   # -g'(d)·ψ⁺, affine-in-d term folded into the mass coefficient below
+    driving = 2.0 * (1.0 - k) * H_field   # -g'(d) psi+, its affine-in-d part folded into the mass term
+    P_denom = Gc / l0 + eta_dt + jnp.mean(driving) + Gc * l0 * xi_sq
 
-    def fft_(v):
-        return distributed_fft_flat(v, n, n_devices=1)
+    def solve(driving, d_prev, floor, x0, P_denom, xi_sq, slab: Slab):
+        def A_op(v):
+            lap_v = slab.ifft(-xi_sq * slab.fft(v))
+            return (Gc / l0 + eta_dt + driving) * v - Gc * l0 * lap_v
 
-    def ifft_(v_hat):
-        return distributed_ifft_flat(v_hat, n, n_devices=1)
+        def P_op(v):
+            return slab.ifft(slab.fft(v) / P_denom)
 
-    def A_op(v_flat):
-        lap_v = ifft_(-xi_sq * fft_(v_flat))
-        mass_v = (Gc / l0 + eta_dt + driving) * v_flat
-        return mass_v - Gc * l0 * lap_v
+        bb = driving + eta_dt * d_prev
+        d_cg, status = slab.cg(A_op, bb, x0, toler_cg, maxiter, M=P_op)
+        return jnp.clip(jnp.maximum(floor, d_cg), 0.0, 1.0), status
 
-    driving_avg = jnp.mean(driving)
-    P_denom = Gc / l0 + eta_dt + driving_avg + Gc * l0 * xi_sq
-
-    def P_op(v_flat):
-        return ifft_(fft_(v_flat) / P_denom)
-
-    bb = driving + eta_dt * d_prev
-
-    d_cg, status = cg_solve(A_op, bb, x0, toler_cg, maxiter, M=P_op)
-
-    d = jnp.maximum(floor, d_cg)
-    return jnp.clip(d, 0.0, 1.0), status
-
-
-def _solve_damage_helmholtz_cg_sharded(H_field, xi_flat, n, l0, Gc, d_prev, d_floor, x0, toler_cg, maxiter, eta, dt, k, n_devices):
-    """``solve_damage_helmholtz_cg`` for ``n_devices > 1``: split once, one pmap'd ``cg_solve_pmap``, gather at the end."""
-    n_local = (n[0] // n_devices, n[1], n[2])
-    eta_dt = eta / dt
-    xi_sq = jnp.sum(xi_flat ** 2, axis=0)
-    driving = 2.0 * (1.0 - k) * H_field
-    driving_avg = jnp.mean(driving)
-    P_denom = Gc / l0 + eta_dt + driving_avg + Gc * l0 * xi_sq
-
-    driving_sharded = split_x_slabs(driving, n_devices)
-    xi_sq_sharded = split_x_slabs(xi_sq, n_devices)
-    d_prev_sharded = split_x_slabs(d_prev, n_devices)
-    d_floor_sharded = split_x_slabs(d_floor, n_devices)
-    x0_sharded = split_x_slabs(x0, n_devices)
-    P_denom_sharded = split_x_slabs(P_denom, n_devices)
-
-    def solve_local(driving_local, xi_sq_local, d_prev_local, d_floor_local, x0_local, P_denom_local):
-        def fft_(v):
-            return pfft3d_flat(v, n_local, "i")
-
-        def ifft_(v_hat):
-            return pifft3d_flat(v_hat, n_local, "i")
-
-        def A_op(v_flat):
-            lap_v = ifft_(-xi_sq_local * fft_(v_flat))
-            mass_v = (Gc / l0 + eta_dt + driving_local) * v_flat
-            return mass_v - Gc * l0 * lap_v
-
-        def P_op(v_flat):
-            return ifft_(fft_(v_flat) / P_denom_local)
-
-        bb = driving_local + eta_dt * d_prev_local
-        d_cg, status = cg_solve_pmap(A_op, bb, x0_local, toler_cg, maxiter, axis_name="i", M=P_op)
-        d_local = jnp.maximum(d_floor_local, d_cg)
-        return jnp.clip(d_local, 0.0, 1.0), status
-
-    d_sharded, status_sharded = jax.pmap(solve_local, axis_name="i")(
-        driving_sharded, xi_sq_sharded, d_prev_sharded, d_floor_sharded, x0_sharded, P_denom_sharded,
-    )
-    return gather_x_slabs(d_sharded), jax.tree_util.tree_map(lambda v: v[0], status_sharded)
+    return run_on_slabs(solve, n, n_devices, (driving, d_prev, floor, x0, P_denom, xi_sq),
+                        in_ndims=(1,) * 6, out_ndims=(1, None))
 
 
 @partial(jax.jit, static_argnames=("n", "maxiter", "n_devices"))
@@ -191,102 +131,31 @@ def _solve_damage_helmholtz_cg_het(
     """
     floor = d_prev if d_floor is None else d_floor
     x0 = floor if x0 is None else x0
-    resolved_n_devices = choose_device_count(n, n_devices)
-    if resolved_n_devices > 1:
-        return _solve_damage_helmholtz_cg_het_sharded(
-            H_field, xi_flat, n, l0, Gc, d_prev, floor, x0, toler_cg, maxiter, eta, dt, k,
-            resolved_n_devices,
-        )
-
-    iq = 1j * nyquist_safe_xi(xi_flat, n)   # (ndim, Nv) -- odd-power ξ, needs Nyquist zeroing
-    eta_dt = eta / dt
-    driving = 2.0 * (1.0 - k) * H_field
-
-    def fft_(v):
-        return distributed_fft_flat(v, n, n_devices=1)
-
-    def ifft_(v_hat):
-        return distributed_ifft_flat(v_hat, n, n_devices=1)
-
-    def fft_vec(v):
-        return distributed_fft_flat(v, n, n_devices=1)
-
-    def ifft_vec(v_hat):
-        return distributed_ifft_flat(v_hat, n, n_devices=1)
-
-    def div_Gc_grad(v_flat):
-        """div(Gc(x) * grad(v_flat)) via gradient -> real-space Gc multiply -> divergence."""
-        grad = ifft_vec(iq * fft_(v_flat)[None, :])   # (ndim, Nv) real
-        q_hat = fft_vec(Gc[None, :] * grad)             # Gc(x) applied in real space
-        return ifft_(jnp.sum(iq * q_hat, axis=0))
-
-    def A_op(v_flat):
-        mass_v = (Gc / l0 + eta_dt + driving) * v_flat
-        return mass_v - l0 * div_Gc_grad(v_flat)
-
-    Gc0 = jnp.mean(Gc)
-    xi_sq = jnp.sum(xi_flat ** 2, axis=0)
-    driving_avg = jnp.mean(driving)
-    P_denom = Gc0 / l0 + eta_dt + driving_avg + Gc0 * l0 * xi_sq
-
-    def P_op(v_flat):
-        return ifft_(fft_(v_flat) / P_denom)
-
-    bb = driving + eta_dt * d_prev
-
-    d_cg, status = cg_solve(A_op, bb, x0, toler_cg, maxiter, M=P_op)
-
-    d = jnp.maximum(floor, d_cg)
-    return jnp.clip(d, 0.0, 1.0), status
-
-
-def _solve_damage_helmholtz_cg_het_sharded(H_field, xi_flat, n, l0, Gc, d_prev, d_floor, x0, toler_cg, maxiter, eta, dt, k, n_devices):
-    """``_solve_damage_helmholtz_cg_het`` for ``n_devices > 1``: split once, one pmap'd ``cg_solve_pmap``."""
-    n_local = (n[0] // n_devices, n[1], n[2])
-    iq = 1j * nyquist_safe_xi(xi_flat, n)
+    iq = 1j * nyquist_safe_xi(xi_flat, n)   # (ndim, Nv) -- odd-power xi, needs Nyquist zeroing
     eta_dt = eta / dt
     driving = 2.0 * (1.0 - k) * H_field
     Gc0 = jnp.mean(Gc)
     xi_sq = jnp.sum(xi_flat ** 2, axis=0)
-    driving_avg = jnp.mean(driving)
-    P_denom = Gc0 / l0 + eta_dt + driving_avg + Gc0 * l0 * xi_sq
+    P_denom = Gc0 / l0 + eta_dt + jnp.mean(driving) + Gc0 * l0 * xi_sq
 
-    iq_sharded = split_x_slabs(iq, n_devices)
-    Gc_sharded = split_x_slabs(Gc, n_devices)
-    driving_sharded = split_x_slabs(driving, n_devices)
-    d_prev_sharded = split_x_slabs(d_prev, n_devices)
-    d_floor_sharded = split_x_slabs(d_floor, n_devices)
-    x0_sharded = split_x_slabs(x0, n_devices)
-    P_denom_sharded = split_x_slabs(P_denom, n_devices)
+    def solve(iq, Gc, driving, d_prev, floor, x0, P_denom, slab: Slab):
+        def div_Gc_grad(v):
+            """div(Gc(x) grad v): gradient, real-space Gc multiply, divergence."""
+            grad = slab.ifft(iq * slab.fft(v)[None, :])
+            return slab.ifft(jnp.sum(iq * slab.fft(Gc[None, :] * grad), axis=0))
 
-    def solve_local(iq_local, Gc_local, driving_local, d_prev_local, d_floor_local, x0_local, P_denom_local):
-        def fft_(v):
-            return pfft3d_flat(v, n_local, "i")
+        def A_op(v):
+            return (Gc / l0 + eta_dt + driving) * v - l0 * div_Gc_grad(v)
 
-        def ifft_(v_hat):
-            return pifft3d_flat(v_hat, n_local, "i")
+        def P_op(v):
+            return slab.ifft(slab.fft(v) / P_denom)
 
-        def div_Gc_grad(v_flat):
-            grad = ifft_(iq_local * fft_(v_flat)[None, :])   # (ndim, Nv_local) real
-            q_hat = fft_(Gc_local[None, :] * grad)
-            return ifft_(jnp.sum(iq_local * q_hat, axis=0))
+        bb = driving + eta_dt * d_prev
+        d_cg, status = slab.cg(A_op, bb, x0, toler_cg, maxiter, M=P_op)
+        return jnp.clip(jnp.maximum(floor, d_cg), 0.0, 1.0), status
 
-        def A_op(v_flat):
-            mass_v = (Gc_local / l0 + eta_dt + driving_local) * v_flat
-            return mass_v - l0 * div_Gc_grad(v_flat)
-
-        def P_op(v_flat):
-            return ifft_(fft_(v_flat) / P_denom_local)
-
-        bb = driving_local + eta_dt * d_prev_local
-        d_cg, status = cg_solve_pmap(A_op, bb, x0_local, toler_cg, maxiter, axis_name="i", M=P_op)
-        d_local = jnp.maximum(d_floor_local, d_cg)
-        return jnp.clip(d_local, 0.0, 1.0), status
-
-    d_sharded, status_sharded = jax.pmap(solve_local, axis_name="i")(
-        iq_sharded, Gc_sharded, driving_sharded, d_prev_sharded, d_floor_sharded, x0_sharded, P_denom_sharded,
-    )
-    return gather_x_slabs(d_sharded), jax.tree_util.tree_map(lambda v: v[0], status_sharded)
+    return run_on_slabs(solve, n, n_devices, (iq, Gc, driving, d_prev, floor, x0, P_denom),
+                        in_ndims=(2,) + (1,) * 6, out_ndims=(1, None))
 
 
 @partial(jax.jit, static_argnames=("n", "maxiter", "heterogeneous"))
@@ -298,8 +167,7 @@ def _bounded_damage_reduced_cg(driving, Gc, d_prev, eta_dt, l0, free, fixed, x0,
     on the held ones), preconditioned alike. Also returns the gradient A d - b
     that decides which held voxels to release.
     """
-    fft_ = lambda v: distributed_fft_flat(v, n, n_devices=1)
-    ifft_ = lambda v: distributed_ifft_flat(v, n, n_devices=1)
+    fft_, ifft_ = single_slab(n).fft, single_slab(n).ifft
     xi_sq = jnp.sum(xi_flat ** 2, axis=0)
     if heterogeneous:
         iq = 1j * nyquist_safe_xi(xi_flat, n)
@@ -436,7 +304,7 @@ def solve_scalar_transport(
     maxiter   : CG iteration cap (static)
     K0        : (3, 3) reference tensor for the preconditioner 1/(xi.K0.xi);
                 default: voxel mean of K_field
-    n_devices : device cap for the FFTs (None = all)
+    n_devices : device cap for domain decomposition (None = all)
 
     Returns
     -------
@@ -449,20 +317,9 @@ def solve_scalar_transport(
     Nv = prod(n)
     active = tuple(i for i in range(3) if control[i])
     control_arr = jnp.asarray(control, dtype=grad_bar.dtype)
-
+    fg = jnp.zeros((3,), dtype=grad_bar.dtype) if flux_goal is None else flux_goal
+    K0_ref = jnp.mean(K_field, axis=-1) if K0 is None else K0
     iq = 1j * nyquist_safe_xi(xi_flat, n)
-
-    def fft_(v):
-        return distributed_fft_flat(v, n, n_devices=n_devices)
-
-    def ifft_(v_hat):
-        return distributed_ifft_flat(v_hat, n, n_devices=n_devices)
-
-    def fft_vec(v):
-        return distributed_fft_flat(v, n, n_devices=n_devices)
-
-    def ifft_vec(v_hat):
-        return distributed_ifft_flat(v_hat, n, n_devices=n_devices)
 
     def sv2full(sv):
         full = jnp.zeros((3,), dtype=sv.dtype)
@@ -475,72 +332,64 @@ def solve_scalar_transport(
             return jnp.zeros((0,), dtype=full.dtype)
         return jnp.stack([full[i] for i in active])
 
-    def unpack(x_flat):
-        Tp = x_flat[:Nv]
-        sv = x_flat[Nv:]
-        return Tp, sv
-
-    def pack(Tp, sv):
-        return jnp.concatenate([Tp, sv])
-
-    def grad_from_T(Tp, dgrad_bar_free):
-        Tp_hat   = fft_(Tp)
-        grad_hat = iq * Tp_hat[None, :]
-        grad_hat = grad_hat.at[:, 0].set(Nv * dgrad_bar_free.astype(grad_hat.dtype))
-        return ifft_vec(grad_hat)
-
-    def A_op(x_flat):
-        Tp, sv     = unpack(x_flat)
-        grad_trial = grad_from_T(Tp, sv2full(sv))
-        q_trial    = -jnp.einsum('ijm,jm->im', K_field, grad_trial)
-        q_hat      = fft_vec(q_trial)
-        div_flat   = ifft_(jnp.sum(iq * q_hat, axis=0))
-        extra_out  = -full2sv(jnp.real(q_hat[:, 0]))
-        return pack(div_flat, extra_out)
-
-    grad0    = jnp.ones((3, Nv)) * (grad_bar * (1.0 - control_arr))[:, None]
-    q0       = -jnp.einsum('ijm,jm->im', K_field, grad0)
-    q0_hat   = fft_vec(q0)
-    bb_div   = -ifft_(jnp.sum(iq * q0_hat, axis=0))
-    fg       = jnp.zeros((3,), dtype=grad_bar.dtype) if flux_goal is None else flux_goal
-    bb_extra = full2sv(jnp.real(q0_hat[:, 0])) - Nv * full2sv(fg)
-    bb       = pack(bb_div, bb_extra)
-
-    # k0 = xi.K0.xi vanishes at DC and Nyquist-zeroed points; the operator is
-    # blind there too, so any regular value works.
-    K0_ref  = jnp.mean(K_field, axis=-1) if K0 is None else K0
-    k0_hat  = jnp.einsum('jm,jk,km->m', iq.imag, K0_ref, iq.imag)
-    null_pt = jnp.all(iq.imag == 0.0, axis=0)
-    k0_hat  = jnp.where(null_pt, 1.0, k0_hat)
-    k0_inv  = 1.0 / k0_hat
-
-    def M_T(r):
-        return ifft_(k0_inv * fft_(r))
-
     if active:
         basis = jnp.eye(len(active), dtype=grad_bar.dtype)
-        P_extra = jnp.stack([
-            Nv * full2sv(jnp.einsum('ij,j->i', K0_ref, sv2full(basis[idx])))
-            for idx in range(len(active))
-        ], axis=1)
+        P_extra = jnp.stack([Nv * full2sv(K0_ref @ sv2full(basis[idx])) for idx in range(len(active))],
+                            axis=1)
 
-    def M(x_flat):
-        Tp, sv = unpack(x_flat)
-        z_sv = jnp.linalg.solve(P_extra, sv) if active else sv
-        return pack(M_T(Tp), z_sv)
+    # The DC bin is local index 0 on the device that holds it (slab.on_dc): the
+    # macroscopic-gradient injection and readout are masked to it, and the
+    # flux-controlled unknowns live only there (zeros elsewhere, kept by A, M and
+    # the RHS), so the psum'd CG dot products count them once.
+    def solve(K, iq, slab: Slab):
+        Nv_local = K.shape[-1]
 
-    x0 = jnp.zeros_like(bb)
-    x_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter, M=M)
+        def unpack(x_flat):
+            return x_flat[:Nv_local], x_flat[Nv_local:]
 
-    u_prime, sv_sol = unpack(x_flat)
-    dgrad_bar_free  = sv2full(sv_sol)
+        def pack(Tp, sv):
+            return jnp.concatenate([Tp, sv])
 
-    delta  = grad_from_T(u_prime, dgrad_bar_free)
-    grad = grad0 + delta
-    flux   = -jnp.einsum('ijm,jm->im', K_field, grad)
-    grad_bar_out = grad_bar * (1.0 - control_arr) + dgrad_bar_free
+        def grad_from_T(Tp, dgrad_bar_free):
+            grad_hat = iq * slab.fft(Tp)[None, :]
+            dc = jnp.where(slab.on_dc, Nv * dgrad_bar_free.astype(grad_hat.dtype), grad_hat[:, 0])
+            return slab.ifft(grad_hat.at[:, 0].set(dc))
 
-    return grad, flux, u_prime, delta, grad_bar_out, status
+        def A_op(x_flat):
+            Tp, sv    = unpack(x_flat)
+            q_hat     = slab.fft(-jnp.einsum('ijm,jm->im', K, grad_from_T(Tp, sv2full(sv))))
+            div_flat  = slab.ifft(jnp.sum(iq * q_hat, axis=0))
+            extra_out = jnp.where(slab.on_dc, -full2sv(jnp.real(q_hat[:, 0])), 0.0)
+            return pack(div_flat, extra_out)
+
+        grad0    = jnp.ones((3, Nv_local)) * (grad_bar * (1.0 - control_arr))[:, None]
+        q0_hat   = slab.fft(-jnp.einsum('ijm,jm->im', K, grad0))
+        bb_div   = -slab.ifft(jnp.sum(iq * q0_hat, axis=0))
+        bb_extra = jnp.where(slab.on_dc, full2sv(jnp.real(q0_hat[:, 0])) - Nv * full2sv(fg), 0.0)
+        bb       = pack(bb_div, bb_extra)
+
+        # k0 = xi.K0.xi vanishes at DC and Nyquist-zeroed points; the operator is
+        # blind there too, so any regular value works.
+        k0_hat  = jnp.einsum('jm,jk,km->m', iq.imag, K0_ref, iq.imag)
+        null_pt = jnp.all(iq.imag == 0.0, axis=0)
+        k0_inv  = 1.0 / jnp.where(null_pt, 1.0, k0_hat)
+
+        def M(x_flat):
+            Tp, sv = unpack(x_flat)
+            z_sv = jnp.linalg.solve(P_extra, sv) if active else sv
+            return pack(slab.ifft(k0_inv * slab.fft(Tp)), z_sv)
+
+        x_flat, status = slab.cg(A_op, bb, jnp.zeros_like(bb), toler_lin, maxiter, M=M)
+        u_prime, sv_sol = unpack(x_flat)
+        dgrad_bar_free = sv2full(slab.psum(sv_sol))
+        delta = grad_from_T(u_prime, dgrad_bar_free)
+        grad = grad0 + delta
+        flux = -jnp.einsum('ijm,jm->im', K, grad)
+        grad_bar_out = grad_bar * (1.0 - control_arr) + dgrad_bar_free
+        return grad, flux, u_prime, delta, grad_bar_out, status
+
+    return run_on_slabs(solve, n, n_devices, (K_field, iq), in_ndims=(3, 2),
+                        out_ndims=(2, 2, 1, 2, None, None))
 
 
 class ScalarTransportSolver(EllipticSolver):

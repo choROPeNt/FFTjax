@@ -7,14 +7,14 @@ increment of a cure/temperature step. Units: MPa, 1/K, degC.
 import jax.numpy as jnp
 import numpy as np
 
-from materialmodels.base import ConstitutiveModel
+from materialmodels.base import MechanicalModel
 from materialmodels.cure.kinetics import DiBenedetto, StruzzieroKinetics
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
 from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
 from materialmodels.tensors import transverse_isotropic_tensor2
 
 
-class CuringThermoset(ConstitutiveModel):
+class CuringThermoset(MechanicalModel):
     """
     Cure-hardening instantaneously linear elastic (CHILE) matrix, isotropic
     with constant nu. In T* = Tg(alpha) - T the modulus is E_rubbery below
@@ -103,7 +103,7 @@ class CuringThermoset(ConstitutiveModel):
                 f"shrinkage_vol={self.shrinkage_vol:g}, {self.tg}")
 
 
-class ThermoelasticFiber(ConstitutiveModel):
+class ThermoelasticFiber(MechanicalModel):
     """
     Transversely isotropic elastic fiber with axial/transverse CTE.
 

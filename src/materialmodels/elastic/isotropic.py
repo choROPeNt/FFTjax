@@ -7,10 +7,10 @@ gamma_12), as in post.fields.to_voigt.
 
 import jax.numpy as jnp
 
-from materialmodels.base import ConstitutiveModel
+from materialmodels.base import MechanicalModel
 
 
-class LinearElasticIsotropic(ConstitutiveModel):
+class LinearElasticIsotropic(MechanicalModel):
     """
     Isotropic linear elastic material.
 

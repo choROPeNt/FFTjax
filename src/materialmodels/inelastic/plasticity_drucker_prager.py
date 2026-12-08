@@ -28,7 +28,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from materialmodels.base import ConstitutiveModel
+from materialmodels.base import MechanicalModel
 from materialmodels.inelastic.hardening import _BestIterate, resolve_hardening
 from materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
 
@@ -47,7 +47,7 @@ _NEWTON_ITERS_GENERAL = 32
 _BRACKET_DOUBLINGS = 8
 
 
-class DruckerPrager(ConstitutiveModel):
+class DruckerPrager(MechanicalModel):
     """
     Rate-independent Drucker-Prager plasticity, optionally non-associated.
 

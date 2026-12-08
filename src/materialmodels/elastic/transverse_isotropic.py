@@ -2,7 +2,7 @@
 
 import jax.numpy as jnp
 
-from materialmodels.base import ConstitutiveModel
+from materialmodels.base import MechanicalModel
 from materialmodels.tensors import (
     rotate_tensor4,
     rotate_tensor4_field,
@@ -12,7 +12,7 @@ from materialmodels.tensors import (
 )
 
 
-class TransverseIsotropic(ConstitutiveModel):
+class TransverseIsotropic(MechanicalModel):
     """
     Transversely isotropic material with the reference fiber axis Z = [0, 0, 1].
 

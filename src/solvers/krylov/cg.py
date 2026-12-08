@@ -69,7 +69,7 @@ def cg_solve(A, b, x0, tol, maxiter, M=None):
     return jax.lax.custom_linear_solve(A, b, solve, symmetric=True, has_aux=True)
 
 
-def cg_solve_best(A, b, x0, tol, maxiter, M=None):
+def cg_solve_best(A, b, x0, tol, maxiter, M=None, axis_name=None):
     """
     ``cg_solve`` returning, when capped unconverged, the smallest-residual
     iterate instead of the last. CG's residual is far from monotone on an
@@ -78,6 +78,7 @@ def cg_solve_best(A, b, x0, tol, maxiter, M=None):
     relres >= 1 is worse than none; the best iterate never is. Same iteration
     and stopping test as jax.scipy cg, so a converging solve is unchanged; a
     breakdown returns the best finite iterate. Not reverse-differentiable.
+    ``axis_name``: psum the inner products over it (inside ``shard_map``).
 
     Returns
     -------
@@ -85,12 +86,14 @@ def cg_solve_best(A, b, x0, tol, maxiter, M=None):
     status : SolveStatus of the returned x
     """
     M_op = (lambda v: v) if M is None else M
-    atol2 = jnp.square(tol) * jnp.vdot(b, b).real
+    dot = ((lambda u, v: _vdot(u, v).real) if axis_name is None
+           else (lambda u, v: jax.lax.psum(_vdot(u, v).real, axis_name)))
+    atol2 = jnp.square(tol) * dot(b, b)
 
     r0 = b - A(x0)
     z0 = M_op(r0)
-    gamma0 = jnp.vdot(r0, z0).real
-    rs0 = jnp.vdot(r0, r0).real
+    gamma0 = dot(r0, z0)
+    rs0 = dot(r0, r0)
 
     def cond_fun(v):
         _, _, _, _, k, rs, _, _ = v
@@ -99,13 +102,13 @@ def cg_solve_best(A, b, x0, tol, maxiter, M=None):
     def body_fun(v):
         x, r, gamma, p, k, _, x_best, rs_best = v
         Ap = A(p)
-        alpha = gamma / jnp.vdot(p, Ap).real
+        alpha = gamma / dot(p, Ap)
         x_new = x + alpha * p
         r_new = r - alpha * Ap
         z_new = M_op(r_new)
-        gamma_new = jnp.vdot(r_new, z_new).real
+        gamma_new = dot(r_new, z_new)
         p_new = z_new + (gamma_new / gamma) * p
-        rs_new = jnp.vdot(r_new, r_new).real
+        rs_new = dot(r_new, r_new)
         better = rs_new < rs_best            # False for NaN: a breakdown never wins
         return (x_new, r_new, gamma_new, p_new, k + 1, rs_new,
                 jnp.where(better, x_new, x_best), jnp.where(better, rs_new, rs_best))
@@ -113,8 +116,9 @@ def cg_solve_best(A, b, x0, tol, maxiter, M=None):
     init = (x0, r0, gamma0, z0, 0, rs0, x0, rs0)
     x_last, _, _, _, n_iter, rs_last, x_best, _ = jax.lax.while_loop(cond_fun, body_fun, init)
     x = jnp.where(rs_last <= atol2, x_last, x_best)
-    r_norm = jnp.linalg.norm(b - A(x))
-    b_norm = jnp.linalg.norm(b)
+    r = b - A(x)
+    r_norm = jnp.sqrt(dot(r, r))
+    b_norm = jnp.sqrt(dot(b, b))
     return x, SolveStatus(r_norm <= tol * b_norm, n_iter, r_norm / jnp.where(b_norm > 0.0, b_norm, 1.0))
 
 

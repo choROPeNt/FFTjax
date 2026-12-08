@@ -44,7 +44,7 @@ displacement-based solver, the gradient/divergence are odd powers of $\boldsymbo
 ## Conductivity models
 
 `materialmodels/thermal/` implements `ConductivityModel`'s `conductivity_tensor()`, the rank-2
-analogue of `ConstitutiveModel`:
+analogue of `MechanicalModel`:
 
 - **`ThermalConductivityIsotropic`** — a single conductivity constant $k$, $\mathbb{K} =
   k\,\mathbf{I}$.

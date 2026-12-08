@@ -9,7 +9,7 @@ divisible by ``n_devices``):
 3. local FFT along x
 4. ``all_to_all`` back to the x-split layout
 
-``pfft3d``/``pifft3d`` run under ``jax.pmap`` or ``jax.shard_map`` with the
+``pfft3d``/``pifft3d`` run under ``jax.shard_map`` (solvers.slabs) with the
 same ``axis_name``; complex in, complex out like ``jnp.fft.fftn``/``ifftn``.
 """
 
@@ -73,21 +73,6 @@ def choose_device_count(n: tuple[int, ...], n_devices: int | None = None) -> int
     return 1
 
 
-def split_x_slabs(field: jnp.ndarray, n_devices: int) -> jnp.ndarray:
-    """``(*lead, Nv)`` -> ``(n_devices, *lead, Nv / n_devices)``; x is the slowest flat index."""
-    lead = field.shape[:-1]
-    nv_local = field.shape[-1] // n_devices
-    reshaped = field.reshape(*lead, n_devices, nv_local)
-    return jnp.moveaxis(reshaped, len(lead), 0)
-
-
-def gather_x_slabs(field_sharded: jnp.ndarray) -> jnp.ndarray:
-    """Inverse of ``split_x_slabs``."""
-    lead = field_sharded.shape[1:-1]
-    moved = jnp.moveaxis(field_sharded, 0, len(lead))
-    return moved.reshape(*lead, -1)
-
-
 def _transpose_x_to_y(x: jnp.ndarray, axis_name: str) -> jnp.ndarray:
     """(..., nx_local, ny, nz) -> (..., nx, ny_local, nz)."""
     split_axis, concat_axis = x.ndim - 2, x.ndim - 3
@@ -134,34 +119,3 @@ def pifft3d_flat(xhat_local_flat: jnp.ndarray, n_local: tuple[int, ...], axis_na
     xg = xhat_local_flat.reshape(s[:-1] + n_local)
     x = pifft3d(xg, axis_name)
     return x.real.reshape(s)
-
-
-def distributed_fft_flat(x_full: jnp.ndarray, n: tuple[int, ...], n_devices: int | None = None) -> jnp.ndarray:
-    """
-    ``jnp.fft.fftn`` on a flat ``(*lead, Nv)`` field, split across devices when possible.
-
-    Full array in, full array out (gathered after each call), so callers need
-    no changes, but it is not memory-scaling.
-    """
-    n_devices = choose_device_count(n, n_devices)
-    if n_devices == 1:
-        s = x_full.shape
-        return jnp.fft.fftn(x_full.reshape(s[:-1] + n), axes=(-3, -2, -1)).reshape(s)
-
-    n_local = (n[0] // n_devices, n[1], n[2])
-    x_sharded = split_x_slabs(x_full, n_devices)
-    out_sharded = jax.pmap(lambda s: pfft3d_flat(s, n_local, "i"), axis_name="i")(x_sharded)
-    return gather_x_slabs(out_sharded)
-
-
-def distributed_ifft_flat(xhat_full: jnp.ndarray, n: tuple[int, ...], n_devices: int | None = None) -> jnp.ndarray:
-    """Inverse of ``distributed_fft_flat``; real result."""
-    n_devices = choose_device_count(n, n_devices)
-    if n_devices == 1:
-        s = xhat_full.shape
-        return jnp.fft.ifftn(xhat_full.reshape(s[:-1] + n), axes=(-3, -2, -1)).real.reshape(s)
-
-    n_local = (n[0] // n_devices, n[1], n[2])
-    x_sharded = split_x_slabs(xhat_full, n_devices)
-    out_sharded = jax.pmap(lambda s: pifft3d_flat(s, n_local, "i"), axis_name="i")(x_sharded)
-    return gather_x_slabs(out_sharded)

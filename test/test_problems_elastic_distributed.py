@@ -1,19 +1,9 @@
 """
 Correctness check for ``problems.elastic.solve_elastic``'s automatic
-domain decomposition, across every formulation that's been wired for it --
-the full CG solve, not just one FFT-heavy operator apply (see
-``test_operators_projection_distributed.py`` for that narrower check on
-just the Lippmann-Schwinger/Fourier-Galerkin family's shared
-``Gamma0Operator`` core).
-
-- "lippmann_schwinger" (pure strain BC) and "fourier_galerkin" (pure strain
-  BC) both route through ``operators.projection.Gamma0Operator``, which
-  auto-decomposes; no other code in either formulation changed.
-- "displacement" (pure strain BC and mixed strain/stress BC, i.e.
-  ``control`` nonzero) runs its whole CG under one ``shard_map``
-  (``_solve_displacement_based_sharded``), with the DC-bin macroscopic-strain
-  injection masked to device 0 -- the mixed-BC case exercises that injection
-  with a genuinely nonzero, solved-for value, so it's the stronger check.
+domain decomposition, every formulation, the full CG solve: each runs its
+whole CG under one ``shard_map`` with the fields kept sharded. The mixed-BC
+displacement case exercises the DC-bin macroscopic-strain injection masked to
+device 0 with a genuinely nonzero, solved-for value.
 
 There is only ONE ``solve_elastic`` now (no separate "distributed" entry
 point) -- passing ``n_devices`` caps the device count each formulation

@@ -143,7 +143,7 @@ def main():
     print(f"Devices: {configure_devices(cfg, n)}")
 
     # ── materials (list, indexed by 0-based phase id; see module docstring) ──
-    # cast: build_material() returns the thin ConstitutiveModel ABC (no
+    # cast: build_material() returns the thin MechanicalModel ABC (no
     # .k_res/.Gc); every concrete model this factory builds satisfies the
     # richer PhaseFieldMaterial protocol needed for the AT2 damage solve.
     # orientations: passed through so a phase config'd with `fiber_dir:

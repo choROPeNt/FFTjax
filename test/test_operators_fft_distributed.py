@@ -1,29 +1,16 @@
 """
-``operators.fft_distributed`` (pfft3d / distributed_fft_flat) against the
-single-device ``jnp.fft.fftn``/``ifftn``.
+``operators.fft_distributed`` (pfft3d / pifft3d under shard_map) and the
+``solvers.slabs`` layout against the single-device ``jnp.fft.fftn``/``ifftn``.
 
 JAX fixes the device count at the first ``import jax`` of the process. Run on
-its own, this file sets it from ``DEVICES``; inside the full ``pytest test/``
-sweep the count is whatever utils.precision set first (FFTJAX_CPU_DEVICES,
-auto: up to 8 CPU devices), and the multi-device tests skip, rather than pass
-on one device, when it is below ``DEVICES``.
-
-Fake device count is controlled by the ``DEVICES`` env var (default 4),
-read *before* ``XLA_FLAGS`` is set below -- since that in turn must happen
-before the first ``import jax`` in this process, a single external env var
-is enough to get a genuinely different simulated device count per process;
-no shell-level ``XLA_FLAGS`` export needed. To compare multiple device
-counts, run this file as separate processes/jobs (JAX's device count can't
-be changed mid-process), e.g.:
+its own, this file sets it from ``DEVICES`` (default 4); inside the full
+``pytest test/`` sweep the count is whatever utils.precision set first
+(FFTJAX_CPU_DEVICES, auto: up to 8 CPU devices), and the multi-device tests
+skip, rather than pass on one device, when it is below ``DEVICES``:
 
     DEVICES=2 python -m pytest test/test_operators_fft_distributed.py -v
-    DEVICES=4 python -m pytest test/test_operators_fft_distributed.py -v
-    DEVICES=8 python -m pytest test/test_operators_fft_distributed.py -v
 
-This is a golden-comparison test, not a port-and-verify against old
-reference code: the distributed and single-device FFTs are the same
-algorithm computed two ways, so they must agree near machine precision --
-a real correctness oracle, not a parity check against a pre-refactor module.
+The same algorithm computed two ways, so they must agree near machine precision.
 """
 
 import os
@@ -41,7 +28,10 @@ import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on 
 import jax
 import jax.numpy as jnp
 
-from operators.fft_distributed import distributed_fft_flat, distributed_ifft_flat, pfft3d, pifft3d
+from jax.sharding import PartitionSpec as P
+
+from operators.fft_distributed import AXIS, pfft3d, pifft3d, x_slab_shard_map
+from solvers.slabs import run_on_slabs
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with
 # it so any DEVICES value stays valid.
@@ -57,109 +47,53 @@ def _require_fake_devices():
         )
 
 
-def _split_slabs(x_full: jnp.ndarray) -> jnp.ndarray:
-    """(nx, ny, nz) -> (n_devices, nx/n_devices, ny, nz), one slab per device."""
-    return x_full.reshape(N_DEVICES, N[0] // N_DEVICES, *N[1:])
-
-
-def _gather_slabs(x_sharded: jnp.ndarray) -> jnp.ndarray:
-    """(n_devices, nx/n_devices, ny, nz) -> (nx, ny, nz)."""
-    return x_sharded.reshape(N)
+def _on_slabs(fn, x):
+    """fn on each device's x-slab of a (nx, ny, nz) grid, under shard_map."""
+    return x_slab_shard_map(fn, N_DEVICES, in_specs=P(AXIS), out_specs=P(AXIS))(x)
 
 
 def test_pfft3d_matches_fftn():
     _require_fake_devices()
-    rng = np.random.default_rng(0)
-    x = jnp.asarray(rng.standard_normal(N))
-
-    expected = jnp.fft.fftn(x, axes=(0, 1, 2))
-
-    x_sharded = _split_slabs(x)
-    out_sharded = jax.pmap(lambda s: pfft3d(s, axis_name="i"), axis_name="i")(x_sharded)
-    got = _gather_slabs(out_sharded)
-
-    np.testing.assert_allclose(np.asarray(got), np.asarray(expected), atol=1e-9, rtol=1e-9)
+    x = jnp.asarray(np.random.default_rng(0).standard_normal(N))
+    got = _on_slabs(lambda s: pfft3d(s, AXIS), x)
+    np.testing.assert_allclose(np.asarray(got), np.asarray(jnp.fft.fftn(x)), atol=1e-9, rtol=1e-9)
 
 
 def test_pifft3d_matches_ifftn():
     _require_fake_devices()
     rng = np.random.default_rng(1)
     x = jnp.asarray(rng.standard_normal(N) + 1j * rng.standard_normal(N))
-
-    expected = jnp.fft.ifftn(x, axes=(0, 1, 2))
-
-    x_sharded = _split_slabs(x)
-    out_sharded = jax.pmap(lambda s: pifft3d(s, axis_name="i"), axis_name="i")(x_sharded)
-    got = _gather_slabs(out_sharded)
-
-    np.testing.assert_allclose(np.asarray(got), np.asarray(expected), atol=1e-9, rtol=1e-9)
+    got = _on_slabs(lambda s: pifft3d(s, AXIS), x)
+    np.testing.assert_allclose(np.asarray(got), np.asarray(jnp.fft.ifftn(x)), atol=1e-9, rtol=1e-9)
 
 
 def test_round_trip_recovers_input():
     _require_fake_devices()
-    rng = np.random.default_rng(2)
-    x = jnp.asarray(rng.standard_normal(N))
-
-    x_sharded = _split_slabs(x)
-    fwd = jax.pmap(lambda s: pfft3d(s, axis_name="i"), axis_name="i")(x_sharded)
-    back = jax.pmap(lambda s: pifft3d(s, axis_name="i"), axis_name="i")(fwd)
-    got = _gather_slabs(back)
-
+    x = jnp.asarray(np.random.default_rng(2).standard_normal(N))
+    got = _on_slabs(lambda s: pifft3d(pfft3d(s, AXIS), AXIS), x)
     np.testing.assert_allclose(np.asarray(got.real), np.asarray(x), atol=1e-9, rtol=1e-9)
     np.testing.assert_allclose(np.asarray(got.imag), 0.0, atol=1e-9)
 
 
-def test_distributed_fft_flat_matches_fftn():
-    """distributed_fft_flat is the general-purpose drop-in used by
-    displacement_based.py/mechanics.py's nonlinear driver/scalar.py's own
-    fft_ closures -- (*lead, Nv) flat in, auto-decomposed, gathered back to
-    (*lead, Nv) flat out. Uses a (3, Nv) leading-axis field (like a
-    displacement field) rather than the bare grid pfft3d itself is tested
-    against above, to exercise the same reshape convention those solvers use."""
-    _require_fake_devices()
+@pytest.mark.parametrize("n_devices", [1, N_DEVICES])
+def test_run_on_slabs_fft_matches_fftn(n_devices):
+    """Slab.fft / Slab.ifft on a flat (3, Nv) field, the solvers' convention."""
+    if n_devices > 1:
+        _require_fake_devices()
     rng = np.random.default_rng(3)
     Nv = int(np.prod(N))
     x = jnp.asarray(rng.standard_normal((3, Nv)))
 
+    def body(v, slab):
+        vh = slab.fft(v)
+        return vh, slab.ifft(vh)
+
+    xh, back = run_on_slabs(body, N, n_devices, (x,), in_ndims=(2,), out_ndims=(2, 2))
     expected = jnp.fft.fftn(x.reshape(3, *N), axes=(-3, -2, -1)).reshape(3, Nv)
-    got = distributed_fft_flat(x, N)
-
-    np.testing.assert_allclose(np.asarray(got), np.asarray(expected), atol=1e-9, rtol=1e-9)
-
-
-def test_distributed_ifft_flat_matches_ifftn():
-    _require_fake_devices()
-    rng = np.random.default_rng(4)
-    Nv = int(np.prod(N))
-    x = jnp.asarray(rng.standard_normal((3, Nv)) + 1j * rng.standard_normal((3, Nv)))
-
-    expected = jnp.fft.ifftn(x.reshape(3, *N), axes=(-3, -2, -1)).real.reshape(3, Nv)
-    got = distributed_ifft_flat(x, N)
-
-    np.testing.assert_allclose(np.asarray(got), np.asarray(expected), atol=1e-9, rtol=1e-9)
-
-
-def test_distributed_fft_flat_n_devices_1_matches_direct():
-    """n_devices=1 forces the fallback branch regardless of how many
-    devices this process sees -- proving the dispatch itself, independent
-    of the pmap path (the path a single-GPU machine actually takes)."""
-    rng = np.random.default_rng(5)
-    Nv = int(np.prod(N))
-    x = jnp.asarray(rng.standard_normal((3, Nv)))
-
-    expected = jnp.fft.fftn(x.reshape(3, *N), axes=(-3, -2, -1)).reshape(3, Nv)
-    got = distributed_fft_flat(x, N, n_devices=1)
-
-    np.testing.assert_allclose(np.asarray(got), np.asarray(expected), atol=1e-12, rtol=1e-12)
+    np.testing.assert_allclose(np.asarray(xh), np.asarray(expected), atol=1e-9, rtol=1e-9)
+    np.testing.assert_allclose(np.asarray(back), np.asarray(x), atol=1e-12)
+    assert len(xh.sharding.device_set) == n_devices
 
 
 if __name__ == "__main__":
-    test_distributed_fft_flat_n_devices_1_matches_direct()
-    _require_fake_devices()
-    test_pfft3d_matches_fftn()
-    test_pifft3d_matches_ifftn()
-    test_round_trip_recovers_input()
-    test_distributed_fft_flat_matches_fftn()
-    test_distributed_ifft_flat_matches_ifftn()
-    print(f"all good -- backend={jax.default_backend()}  "
-          f"local_device_count={jax.local_device_count()}")
+    sys.exit(pytest.main([__file__, "-v"]))

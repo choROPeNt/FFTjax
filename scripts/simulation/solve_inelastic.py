@@ -134,7 +134,7 @@ import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on 
 import jax.numpy as jnp
 
 from materialmodels.assembly import describe_materials
-from materialmodels.base import ConstitutiveModel
+from materialmodels.base import MechanicalModel
 from materialmodels.factory import build_material
 from post.fields import field_to_grid, to_voigt
 from problems.utils.incremental import IncrementResult
@@ -315,7 +315,7 @@ def main():
     # ── materials (list, indexed by 0-based phase id; any mix of plain
     #    elastic, J2Plasticity and DruckerPrager models) ─────────────────────
     orientations = jnp.array(orientations_np)
-    materials = [build_material(m, orientations=orientations, kind=ConstitutiveModel) for m in icfg["materials"]]
+    materials = [build_material(m, orientations=orientations, kind=MechanicalModel) for m in icfg["materials"]]
     describe_materials(materials)
 
     solver = dict(
