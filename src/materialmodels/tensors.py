@@ -17,12 +17,12 @@ _MANDEL_W = (1.0, 1.0, 1.0, _SQ2, _SQ2, _SQ2)
 _MANDEL_I = np.array([i for i, _ in _VOIGT_IJ])
 _MANDEL_J = np.array([j for _, j in _VOIGT_IJ])
 _MANDEL_WW = np.outer(_MANDEL_W, _MANDEL_W)
-_MANDEL_INDEX = np.zeros((3, 3), dtype=int)                  # (i, j) -> Mandel index
+_MANDEL_INDEX = np.zeros((3, 3), dtype=int)                  # (i, j) -> Voigt/Mandel index
 for _I, (_i, _j) in enumerate(_VOIGT_IJ):
     _MANDEL_INDEX[_i, _j] = _MANDEL_INDEX[_j, _i] = _I
 
 
-def voigt_to_tensor4(C_voigt: np.ndarray) -> np.ndarray:
+def voigt_to_tensor4(C_voigt: np.ndarray | jnp.ndarray) -> jnp.ndarray:
     """
     6x6 Voigt matrix (order 11, 22, 33, 12, 13, 23) -> (3, 3, 3, 3) tensor.
 
@@ -33,16 +33,8 @@ def voigt_to_tensor4(C_voigt: np.ndarray) -> np.ndarray:
     -------
     C4 : (3, 3, 3, 3), major- and minor-symmetric
     """
-    C_voigt = np.asarray(C_voigt, dtype=float)
-    C4 = np.zeros((3, 3, 3, 3))
-    for I, (i, j) in enumerate(_VOIGT_IJ):
-        for J, (k, l) in enumerate(_VOIGT_IJ):
-            v = C_voigt[I, J]
-            C4[i, j, k, l] = v
-            C4[j, i, k, l] = v
-            C4[i, j, l, k] = v
-            C4[j, i, l, k] = v
-    return C4
+    # A gather, so it also traces under jit (a material built inside a jitted local update).
+    return jnp.asarray(C_voigt)[_MANDEL_INDEX[:, :, None, None], _MANDEL_INDEX[None, None, :, :]]
 
 
 def tensor4_to_voigt(C4: np.ndarray) -> np.ndarray:
