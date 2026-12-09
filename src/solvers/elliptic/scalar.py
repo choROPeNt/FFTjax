@@ -187,16 +187,16 @@ def _bounded_damage_reduced_cg(driving, Gc, d_prev, eta_dt, l0, free, fixed, x0,
             return Gc * l0 * ifft_(-xi_sq * fft_(v))
         Gc0 = Gc
 
-    def A(v):
+    def A(v: jnp.ndarray) -> jnp.ndarray:
         return (Gc / l0 + eta_dt + driving) * v - diffusion(v)
 
     P_denom = Gc0 / l0 + eta_dt + jnp.mean(driving) + Gc0 * l0 * xi_sq
     bb = driving + eta_dt * d_prev
 
-    def A_red(v):
+    def A_red(v: jnp.ndarray) -> jnp.ndarray:
         return jnp.where(free, A(jnp.where(free, v, 0.0)), v)
 
-    def M_red(v):
+    def M_red(v: jnp.ndarray) -> jnp.ndarray:
         return jnp.where(free, ifft_(fft_(jnp.where(free, v, 0.0)) / P_denom), v)
 
     rhs = jnp.where(free, bb - A(fixed), fixed)
@@ -407,7 +407,7 @@ class ScalarTransportSolver(EllipticSolver):
         self,
         n:         tuple[int, ...],
         xi_flat:   jnp.ndarray,
-        control:   tuple[int, int, int] | None = None,
+        control:   tuple[int, ...] | None = None,
         toler_lin: float = 1e-6,
         maxiter:   int = 1000,
         K0:        jnp.ndarray | None = None,

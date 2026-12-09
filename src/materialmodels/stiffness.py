@@ -10,6 +10,7 @@ equal to the dense contraction for any minor-symmetric C.
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from abc import ABC, abstractmethod
+from typing import Any
 from dataclasses import dataclass, replace
 
 import jax
@@ -20,6 +21,11 @@ from materialmodels.tensors import (mandel_to_tensor2, mandel_to_tensor4, rotati
                                     tensor2_to_mandel, tensor4_to_mandel)
 from operators.fft_distributed import shard_x_slabs, x_slab_spec
 from operators.general_functions import ddot42
+
+
+def _spec(ndim: int | None) -> Any:
+    """A leaf of ``partition_spec()``: x-slab spec of an ndim array, P() if replicated."""
+    return P() if ndim is None else x_slab_spec(ndim)
 
 
 class StiffnessField(ABC):
@@ -71,7 +77,7 @@ class DenseStiffness(StiffnessField):
         return DenseStiffness(shard_x_slabs(self.C, n_devices))
 
     def partition_spec(self):
-        return DenseStiffness(x_slab_spec(5))
+        return DenseStiffness(_spec(5))
 
 
 @jax.tree_util.register_dataclass
@@ -166,9 +172,9 @@ class PhaseStiffness(StiffnessField):
                        scale=opt(self.scale), direction=opt(self.direction))
 
     def partition_spec(self):
-        return PhaseStiffness(P(), x_slab_spec(1),
-                              None if self.scale is None else x_slab_spec(1),
-                              None if self.direction is None else x_slab_spec(2))
+        return PhaseStiffness(_spec(None), _spec(1),
+                              None if self.scale is None else _spec(1),
+                              None if self.direction is None else _spec(2))
 
 
 @jax.tree_util.register_dataclass
@@ -197,4 +203,4 @@ class MandelStiffness(StiffnessField):
         return MandelStiffness(shard_x_slabs(self.C6, n_devices))
 
     def partition_spec(self):
-        return MandelStiffness(x_slab_spec(3))
+        return MandelStiffness(_spec(3))

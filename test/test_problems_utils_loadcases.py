@@ -45,7 +45,7 @@ def test_free_surfaces_mask_per_case():
         expected = tuple(tuple(int({a, b} != {c.i, c.j}) for b in range(3)) for a in range(3))
         assert c.control == expected, f"{c.name}: only the driven pair may be strain-controlled"
         assert c.stress_bar is not None and not np.any(c.stress_bar)
-        assert not c.control[c.i][c.j]
+        assert c.control is not None and not c.control[c.i][c.j]
     assert len({c.control for c in free}) == 6
 
 
@@ -91,11 +91,12 @@ def test_bc_precedence():
     )
     assert prec[0].control == run_level
     assert prec[1].control == free_surface_control(0, 0)
-    assert prec[2].control == own and prec[2].stress_bar[1][1] == -5.0
+    assert prec[2].control == own and prec[2].stress_bar is not None and prec[2].stress_bar[1][1] == -5.0
     assert resolve_cases({"cases": ["uniaxial_x"]}, control=run_level)[0].control == run_level
     # free_surfaces derives the mask; a run-level stress_bar is still the target on it
     confined = resolve_cases({"cases": ["uniaxial_x"], "free_surfaces": True},
                              stress_bar=[[0, 0, 0], [0, -2.0, 0], [0, 0, -2.0]])[0]
+    assert confined.stress_bar is not None
     assert confined.control == free_surface_control(0, 0) and confined.stress_bar[2][2] == -2.0
 
 

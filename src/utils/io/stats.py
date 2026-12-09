@@ -7,7 +7,7 @@ structured .npy or a flat CSV depending on the file extension (same rows).
 import csv
 import io
 from pathlib import Path
-from typing import Any, Callable, cast
+from typing import Any, Callable, Mapping, cast
 
 import numpy as np
 
@@ -20,10 +20,11 @@ def flatten_structured(array: np.ndarray) -> np.ndarray:
     fields get ``_11 .. _23`` suffixes, others ``_0 .. _n``. The one place the
     column naming lives, shared by .npy and .csv readers.
     """
-    dtype = array.dtype
+    names = array.dtype.names or ()
+    fields = cast(Mapping[str, Any], array.dtype.fields or {})
     flat_fields: list[tuple] = []
-    for name in dtype.names:
-        field_dtype = dtype.fields[name][0]
+    for name in names:
+        field_dtype = fields[name][0]
         shape = field_dtype.shape
         if shape == ():
             flat_fields.append((name, field_dtype))
@@ -34,8 +35,8 @@ def flatten_structured(array: np.ndarray) -> np.ndarray:
     flat_dtype = np.dtype(flat_fields)
 
     flat = np.empty(array.shape, dtype=flat_dtype)
-    for name in dtype.names:
-        shape = dtype.fields[name][0].shape
+    for name in names:
+        shape = fields[name][0].shape
         if shape == ():
             flat[name] = array[name]
         elif shape == (6,):
@@ -72,7 +73,7 @@ def write_stats(
                 for line in comment.splitlines():
                     fh.write(f"# {line}\n" if line else "#\n")
             writer = csv.writer(fh)
-            writer.writerow(flat.dtype.names)
+            writer.writerow(flat.dtype.names or ())
             for row in flat:
                 writer.writerow(
                     f"{v:.8e}" if isinstance(v, (float, np.floating)) else
@@ -150,7 +151,7 @@ class StatsTable:
         if not self.rows:
             return np.zeros(0, dtype=[("step", "i4")])
         dtype = self.dtype
-        return np.array([tuple(np.asarray(r[k]) for k in dtype.names) for r in self.rows], dtype=dtype)
+        return np.array([tuple(np.asarray(r[k]) for k in dtype.names or ()) for r in self.rows], dtype=dtype)
 
     def write(self, path: str | Path, *, comment: str | None = None) -> Path:
         """``write_stats`` of the rows; .npy or .csv by extension."""

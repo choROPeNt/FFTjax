@@ -18,7 +18,7 @@ sys.path.insert(0, "src")
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import io
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -108,7 +108,8 @@ def test_observers():
 def test_traced_converged():
     traced = jax.jit(lambda x: solve_stepping(lambda t: _Sol(t=t, converged=x > 0), "single")[0].solution.converged)
     assert bool(traced(jnp.array(1.0))) and not bool(traced(jnp.array(-1.0)))
-    for stepping, kw in (("fixed", {"dt": 0.5}), ("automatic", {})):
+    cases: list[tuple[str, dict[str, Any]]] = [("fixed", {"dt": 0.5}), ("automatic", {})]
+    for stepping, kw in cases:
         with pytest.raises(TypeError, match="concrete"):
             jax.jit(lambda x: solve_stepping(lambda t: _Sol(t=t, converged=x > 0), stepping, **kw))(jnp.array(1.0))
 

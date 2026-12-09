@@ -34,6 +34,8 @@ import sys
 sys.path.insert(0, "src")
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+
+from typing import Any
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -72,7 +74,7 @@ def linear_local_update(eps_field, state):
     return jnp.einsum("ijklm,klm->ijm", C_field, eps_field), C_field, state
 
 
-def plastic_local_update(eps_field, state):
+def plastic_local_update(eps_field, state) -> tuple[jnp.ndarray, Any, Any]:
     eps_p_field, alpha_field = state
     sigma_pl, C_pl, (eps_p_new, alpha_new) = matrix_pl.stress_and_tangent_field(eps_field, eps_p_field, alpha_field)
     sigma_el = jnp.einsum("ijkl,klm->ijm", C_fiber, eps_field)
@@ -255,7 +257,7 @@ def test_compiled_kernels_reused():
     assert traces_after[-1] == traces_after[0], f"local_update was retraced: {traces_after}"
 
     for bad in (dict(maxiter_lin=7), dict(control=MASKS[0])):
-        kw = dict(toler_lin=1e-10, maxiter_lin=2000, toler_nr=1e-10, maxiter_nr=10,
+        kw: dict[str, Any] = dict(toler_lin=1e-10, maxiter_lin=2000, toler_nr=1e-10, maxiter_nr=10,
                   local_args=(scales[0],), kernels=kern)
         kw.update(bad)
         with pytest.raises(ValueError):
@@ -266,7 +268,7 @@ def test_compiled_kernels_reused():
 
 
 def test_last_correction_is_tested():
-    kw = dict(toler_lin=1e-10, maxiter_lin=2000, toler_nr=1e-6)
+    kw: dict[str, Any] = dict(toler_lin=1e-10, maxiter_lin=2000, toler_nr=1e-6)
     _, _, _, conv_full, n_full = solve_displacement_based_nonlinear(
         n, xi_flat, eps_bar_large, plastic_local_update, state0, maxiter_nr=50, **kw)
     k_corr = n_full - 1          # iteration n_full only tested the residual and stopped
@@ -281,7 +283,7 @@ def test_last_correction_is_tested():
 
 
 def test_state_on_failure():
-    kw = dict(toler_lin=1e-10, maxiter_lin=2000, toler_nr=1e-10, maxiter_nr=1)
+    kw: dict[str, Any] = dict(toler_lin=1e-10, maxiter_lin=2000, toler_nr=1e-10, maxiter_nr=1)
     eps, _, state, conv, _ = solve_displacement_based_nonlinear(
         n, xi_flat, eps_bar_large, plastic_local_update, state0, **kw)
     eps_t, sigma_t, state_t, conv_t, _ = solve_displacement_based_nonlinear(

@@ -52,19 +52,20 @@ def _reference_fit_and_predict(X_obs, y_obs, X_cand, n_iters=300, lr=0.01):
     X = jnp.array(_normalize(X_obs, lo, hi))
     D = gpx.Dataset(X=X, y=jnp.array(y_obs))
     dims = list(range(X.shape[1]))
-    kernel = gpx.kernels.SumKernel(kernels=[
+    # gpjax's stubs mark the kernels' defaulted fields as required
+    kernel = gpx.kernels.SumKernel(kernels=[  # type: ignore[call-arg]
         gpx.kernels.Linear(active_dims=dims),
-        gpx.kernels.Matern32(active_dims=dims),
+        gpx.kernels.Matern32(active_dims=dims),  # type: ignore[call-arg]
     ])
     meanf = gpx.mean_functions.Constant()
     try:
         prior = gpx.gps.Prior(mean_function=meanf, kernel=kernel)
     except AttributeError:
-        prior = gpx.Prior(mean_function=meanf, kernel=kernel)
+        prior = gpx.Prior(mean_function=meanf, kernel=kernel)  # type: ignore[attr-defined]
     posterior = prior * gpx.likelihoods.Gaussian(num_datapoints=D.n)
     opt_post, _ = gpx.fit(
         model=posterior,
-        objective=lambda p, d: -gpx.objectives.conjugate_mll(p, d),
+        objective=lambda p, d: -gpx.objectives.conjugate_mll(p, d),  # type: ignore[arg-type]
         train_data=D, optim=optax.adam(lr), num_iters=n_iters,
         key=jax.random.PRNGKey(0), safe=True, verbose=False,
     )
@@ -88,6 +89,8 @@ def test_x_bounds_override():
     s_default = GPSurrogate(num_iters=50).fit(X_train, y_train, verbose=False)
     s_wide = GPSurrogate(num_iters=50).fit(X_train, y_train, x_bounds=(np.array([-1.0]), np.array([2.0])),
                                            verbose=False)
+    assert s_default._X_lo is not None and s_default._X_hi is not None
+    assert s_wide._X_lo is not None and s_wide._X_hi is not None
     assert np.allclose(s_default._X_lo, X_train.min()) and np.allclose(s_default._X_hi, X_train.max())
     assert np.allclose(s_wide._X_lo, -1.0) and np.allclose(s_wide._X_hi, 2.0)
 
@@ -107,9 +110,10 @@ def test_matches_original_fit_and_predict():
     X_cand = rng.normal(size=(8, 4))
 
     dims = list(range(4))
-    kernel = gpx.kernels.SumKernel(kernels=[
+    # gpjax's stubs mark the kernels' defaulted fields as required
+    kernel = gpx.kernels.SumKernel(kernels=[  # type: ignore[call-arg]
         gpx.kernels.Linear(active_dims=dims),
-        gpx.kernels.Matern32(active_dims=dims),
+        gpx.kernels.Matern32(active_dims=dims),  # type: ignore[call-arg]
     ])
     surrogate = GPSurrogate(kernel=kernel, num_iters=300, lr=0.01, standardize_y=False).fit(
         X_obs, y_obs, x_bounds=(X_obs.min(0), X_obs.max(0)), verbose=False)

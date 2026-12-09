@@ -68,7 +68,7 @@ def fit_integral_range(V, D2, D2_point: float, alpha: float | None = 1.0) -> tup
     x, y = np.log(np.asarray(V)), np.log(np.asarray(D2) / D2_point)
     if alpha is None:
         slope, icpt = np.polyfit(x, y, 1)
-        alpha = -slope
+        alpha = float(-slope)
         return float(np.exp(icpt / alpha)), float(alpha)
     return float(np.exp(np.mean(y + alpha * x) / alpha)), float(alpha)
 

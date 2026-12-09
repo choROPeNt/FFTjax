@@ -65,6 +65,7 @@ class TransportIncrement:
     @property
     def u_prime(self) -> jnp.ndarray:
         """(Nv,) periodic part, u = grad_bar . x + u'; up to a constant when steady."""
+        assert self.solution.potential is not None   # the transport solver always sets it
         return self.solution.potential
 
     @property
@@ -78,7 +79,7 @@ class TransportIncrement:
         return self.solution.grad_bar
 
     @property
-    def converged(self) -> jnp.ndarray:
+    def converged(self) -> jnp.ndarray | bool:
         return self.solution.converged
 
     def statuses(self) -> dict[str, SolveStatus]:
@@ -108,13 +109,13 @@ def solve_transport(
     materials:    list,
     grad_bar:     jnp.ndarray,
     stepping:     str = "single",
-    control:      Tuple[int, int, int] | None = None,
+    control:      tuple[int, ...] | None = None,
     flux_goal:    jnp.ndarray | None = None,
     toler_lin:    float = 1e-6,
     maxiter:      int = 1000,
     observers:    Sequence[Observer] = (),
     **stepping_kw,
-) -> list[IncrementResult]:
+) -> list[IncrementResult[TransportIncrement]]:
     """
     Steady transport under a macroscopic gradient, optionally with mixed
     gradient/flux control and load stepping (as solve_elastic; for linear
@@ -154,14 +155,14 @@ def solve_transport_transient(
     L:         Tuple[float, ...],
     phase:     jnp.ndarray,
     materials: list,
-    times:     Sequence[float],
+    times:     Sequence[float] | np.ndarray,
     grad_bar:  jnp.ndarray | None = None,
     u_init:    jnp.ndarray | float = 0.0,
     source:    jnp.ndarray | float = 0.0,
     toler_lin: float = 1e-8,
     maxiter:   int = 1000,
     observers: Sequence[Observer] = (),
-) -> list[IncrementResult]:
+) -> list[IncrementResult[TransportIncrement]]:
     """
     Transient ``capacity du/dt = div(K grad u) + s``, implicit (backward-Euler)
     steps to each entry of ``times``.
@@ -203,7 +204,7 @@ def solve_transport_transient(
             sol = solver.step(grad_bar, state["u"], t - state["t"], source)
         return TransportIncrement(sol, quantity, symbol)
 
-    def advance(result: IncrementResult) -> None:
+    def advance(result: IncrementResult[TransportIncrement]) -> None:
         state["u"] = result.solution.u_prime
         state["t"] = result.t
 

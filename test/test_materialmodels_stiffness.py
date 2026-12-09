@@ -5,6 +5,8 @@ sys.path.insert(0, "src")
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
+from typing import Any, cast
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -55,7 +57,7 @@ def test_phase_stiffness_matches_dense():
             C_dense = C_dense * s
         C = PhaseStiffness.from_tensors(C4s, phase, s)
         ref = ddot42(C_dense, eps)
-        np.testing.assert_allclose(C.apply(eps), ref, rtol=1e-12, atol=1e-9 * jnp.abs(ref).max())
+        np.testing.assert_allclose(C.apply(eps), ref, rtol=1e-12, atol=1e-9 * float(jnp.abs(ref).max()))
         np.testing.assert_allclose(C.mean(), jnp.mean(C_dense, axis=-1), rtol=1e-12, atol=1e-9)
         np.testing.assert_allclose(C.dense(), C_dense, rtol=1e-12, atol=1e-9)
 
@@ -136,7 +138,7 @@ def test_phase_stiffness_direction_and_scale():
     rng = np.random.default_rng(3)
     ti = _materials()[1]
     C_ref = ti.reference_stiffness_tensor()
-    C_iso = _materials()[0].elastic_stiffness_tensor()
+    C_iso: jnp.ndarray = _materials()[0].elastic_stiffness_tensor()
     phase = jnp.asarray(rng.integers(0, 2, NV))
     d = jnp.where(phase == 1, jnp.asarray(rng.normal(size=(3, NV))), 0.0)
     s = jnp.asarray(rng.uniform(0.2, 1.0, NV))
@@ -174,4 +176,4 @@ def test_oriented_phase_must_be_transversely_isotropic():
             return C_ortho
 
     with pytest.raises(ValueError, match="not transversely isotropic"):
-        assemble_C_field([_materials()[0], Orthotropic()], jnp.zeros(NV, jnp.int32))
+        assemble_C_field([_materials()[0], cast(Any, Orthotropic())], jnp.zeros(NV, jnp.int32))

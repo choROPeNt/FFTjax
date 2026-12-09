@@ -9,6 +9,7 @@ calibrate_newton : second order, scalar only; converges in a few steps
 """
 
 from collections.abc import Callable
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -47,7 +48,7 @@ def calibrate_adam(
         init_value=init_lr, transition_steps=transition_steps, decay_rate=decay_rate,
     )
     optimizer = optax.adam(learning_rate=schedule)
-    param = jnp.asarray(param_init, dtype=float)
+    param: jnp.ndarray = jnp.asarray(param_init, dtype=float)
     opt_state = optimizer.init(param)
 
     history: list[tuple[float, float]] = []
@@ -59,13 +60,13 @@ def calibrate_adam(
         if loss_tol is not None and float(loss_val) < loss_tol:
             break
         updates, opt_state = optimizer.update(grad_val, opt_state, param)
-        param = optax.apply_updates(param, updates)
+        param = cast(jnp.ndarray, optax.apply_updates(param, updates))
 
     return float(param), history
 
 
 def calibrate_newton(
-    loss_fn: Callable[[float], float],
+    loss_fn: Callable[[jnp.ndarray], jnp.ndarray | float],
     param_init,
     max_steps: int = 20,
     loss_tol: float | None = None,

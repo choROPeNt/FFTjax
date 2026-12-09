@@ -23,6 +23,7 @@ Limits:
 """
 
 import sys
+from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -31,6 +32,9 @@ import numpy as np
 from materialmodels.base import MechanicalModel
 from materialmodels.inelastic.hardening import _BestIterate, resolve_hardening
 from materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
+
+if TYPE_CHECKING:
+    from materialmodels.inelastic.hardening import IsotropicHardening
 
 _EPS_TINY = 1e-12
 
@@ -193,7 +197,7 @@ class DruckerPrager(MechanicalModel):
         return bool(self.a_f > 0.0 and self.a_g == 0.0
                     and np.isfinite(self.hardening.sigma_y_max))
 
-    def _unreachable(self, p_trial):
+    def _unreachable(self, p_trial) -> jnp.ndarray | None:
         """
         Per-voxel mask of trial states with no return, sigma_y_max < a_tip +
         3 a_f p_trial, or None when the parameters exclude it (static: free for
@@ -205,7 +209,7 @@ class DruckerPrager(MechanicalModel):
         return self.hardening.sigma_y_max < self.a_tip + 3.0 * self.a_f * p_trial
 
     @staticmethod
-    def _nan_out(bad, sigma, eps_p, alpha):
+    def _nan_out(bad: jnp.ndarray | None, sigma: jnp.ndarray, eps_p: jnp.ndarray, alpha: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
         """
         NaN out unreachable states so they surface as a failed Newton step.
         stress() only: its derivative there is ZERO, not NaN, so
@@ -335,7 +339,7 @@ class DruckerPrager(MechanicalModel):
             self._unreachable(p_trial), sigma, eps_p, alpha)
         return sigma, (eps_p, alpha)
 
-    def _solve_q_hyperbolic(self, q_trial, xi_trial, xi_0, c, k):
+    def _solve_q_hyperbolic(self, q_trial, xi_trial, xi_0, c, k) -> jnp.ndarray:
         """
         Safeguarded Newton for q, the affine tip-rounded return's one unknown:
 
@@ -387,7 +391,7 @@ class DruckerPrager(MechanicalModel):
         psi, dpsi = psi_and_slope(q)
         return q - psi / jnp.where(jnp.abs(dpsi) > _EPS_TINY, dpsi, 1.0)
 
-    def _xi_and_slope(self, dlam, p_trial, alpha_prev):
+    def _xi_and_slope(self, dlam, p_trial, alpha_prev) -> tuple[jnp.ndarray, jnp.ndarray]:
         """
         Radius xi = max(xi_raw, a_tip) consistency demands after ``dlam``, with
         xi_raw = sigma_y(alpha_prev + dlam) - 3 a_f p_trial + 9 K a_f a_g dlam, and
@@ -409,7 +413,7 @@ class DruckerPrager(MechanicalModel):
         )
         return xi, dxi
 
-    def _solve_dlam_hyperbolic(self, q_trial, xi_trial, p_trial, alpha_prev):
+    def _solve_dlam_hyperbolic(self, q_trial, xi_trial, p_trial, alpha_prev) -> tuple[jnp.ndarray, jnp.ndarray]:
         """
         Tip-rounded return for a non-affine hardening law (Voce): safeguarded Newton
         on R(dlam) = q + 3 mu dlam q/xi - q_trial, xi from _xi_and_slope,
@@ -524,7 +528,9 @@ class DruckerPrager(MechanicalModel):
         if self._tip_affine:
             # Affine coefficients per segment, shape (n_seg,); one segment for
             # LinearHardening, the original scalar solve.
-            alpha_lo, sigma_lo, H_seg, _ = self.hardening.affine_segments()
+            segments = self.hardening.affine_segments()
+            assert segments is not None   # _tip_affine
+            alpha_lo, sigma_lo, H_seg, _ = segments
             xi_0 = sigma_lo + H_seg * (alpha_prev - alpha_lo) - 3.0 * self.a_f * p_trial
             c = jnp.maximum(H_seg + 9.0 * self.K * self.a_f * self.a_g, _EPS_TINY)
             k = 3.0 * self.mu / c
@@ -618,7 +624,7 @@ class DruckerPrager(MechanicalModel):
         sigma, C6, new_state = self.stress_and_tangent_mandel(eps, eps_p_prev, alpha_prev)
         return sigma, mandel_to_tensor4(C6), new_state
 
-    def stress_and_tangent_mandel(self, eps, eps_p_prev, alpha_prev):
+    def stress_and_tangent_mandel(self, eps, eps_p_prev, alpha_prev) -> tuple[jnp.ndarray, jnp.ndarray, tuple[jnp.ndarray, jnp.ndarray]]:
         """``stress_and_tangent`` with the tangent as a (6, 6) Mandel matrix."""
         sigma, C6, new_state = stress_and_mandel_tangent(
             lambda e: self.stress(e, eps_p_prev, alpha_prev), eps)

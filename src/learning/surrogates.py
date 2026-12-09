@@ -29,7 +29,8 @@ class GPSurrogate:
 
     def __init__(self, kernel=None, mean_function=None, num_iters: int = 500,
                  lr: float = 0.01, key=None, standardize_y: bool = True):
-        self.kernel = kernel if kernel is not None else gpx.kernels.Matern52()
+        # gpjax's stubs mark the kernel's defaulted fields as required
+        self.kernel = kernel if kernel is not None else gpx.kernels.Matern52()  # type: ignore[call-arg]
         self.mean_function = mean_function if mean_function is not None else gpx.mean_functions.Constant()
         self.num_iters = num_iters
         self.lr = lr
@@ -83,7 +84,7 @@ class GPSurrogate:
 
         self.posterior, self.history = gpx.fit(
             model=posterior,
-            objective=lambda p, d: -gpx.objectives.conjugate_mll(p, d),
+            objective=lambda p, d: -gpx.objectives.conjugate_mll(p, d),  # type: ignore[arg-type]
             train_data=D,
             optim=optax.adam(self.lr),
             num_iters=self.num_iters,
@@ -101,6 +102,8 @@ class GPSurrogate:
         """
         if self.posterior is None:
             raise RuntimeError("GPSurrogate.predict() called before fit()")
+        assert self._X_lo is not None and self._X_hi is not None   # set by fit()
+        assert self._y_mean is not None and self._y_std is not None
 
         X_new = np.asarray(X_new, dtype=float)
         d = self._X_lo.shape[0]

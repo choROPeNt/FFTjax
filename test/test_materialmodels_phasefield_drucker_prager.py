@@ -59,6 +59,8 @@ import sys
 sys.path.insert(0, "src")
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+
+from typing import Any
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -108,7 +110,7 @@ N2 = 400
 eps2 = _sym(jnp.array(rng.normal(scale=8e-4, size=(N2, 3, 3))))
 
 
-def _masked_max(x, mask):
+def _masked_max(x: jnp.ndarray, mask: jnp.ndarray) -> float:
     return float(jnp.max(jnp.abs(jnp.where(
         mask.reshape((-1,) + (1,) * (x.ndim - 1)), x, 0.0))))
 
@@ -137,7 +139,7 @@ _dist = np.linalg.norm(
 d_seed = jnp.array((_dist <= 2.0).astype(float) * 0.9)
 H_seed = jnp.zeros(Nv8)
 
-_SOLVE_KW = dict(formulation="displacement", toler_lin=1e-8, maxiter_cg=600,
+_SOLVE_KW: dict[str, Any] = dict(formulation="displacement", toler_lin=1e-8, maxiter_cg=600,
                  toler_helm=1e-6, maxiter_helm=300, eta=0.0, d_thres=0.95,
                  toler_st_abs=1e-4, toler_st_rel=1e-5, maxiter_st=30,
                  toler_nr=1e-7, maxiter_nr=40)
@@ -409,6 +411,7 @@ def test_through_real_driver():
             sol = solve_phasefield_fracture(n8, L8, phase8, [mat8], eb, l0_8, None, d, Hh,
                                  state_init=st, eps_init=eps, **_SOLVE_KW)
             d, Hh, st, eps = sol.d, sol.H, (sol.eps_p, sol.alpha, sol.W_p), sol.eps
+            assert sol.alpha is not None
             hist.append((float(jnp.mean(sol.sigma[0, 0])), float(jnp.max(sol.d)),
                          float(jnp.max(sol.alpha)), bool(sol.mechanics.converged), int(sol.mechanics.status.iterations)))
             assert sol.eps_p is not None, "newton path was not selected"
@@ -505,7 +508,7 @@ def test_newton_warm_start():
     # satisfy Newton at the very first residual check -- a dropped lateral
     # contraction or a fluctuation with the wrong mean would not.
     ctrl10 = ((0, 0, 0), (0, 1, 0), (0, 0, 1))      # pull 11, 22/33 traction-free
-    kw10 = dict(_SOLVE_KW, control=ctrl10)
+    kw10: dict[str, Any] = dict(_SOLVE_KW, control=ctrl10)
     d10, H10, st10, eps10 = d_seed, H_seed, None, None
     for k in (1, 2):
         eb = jnp.zeros((3, 3)).at[0, 0].set(0.002 * k)
@@ -514,12 +517,13 @@ def test_newton_warm_start():
         assert bool(s10.converged), f"mixed-BC setup increment {k} did not converge"
         d10, H10, st10, eps10 = s10.d, s10.H, (s10.eps_p, s10.alpha, s10.W_p), s10.eps
     eb10 = jnp.zeros((3, 3)).at[0, 0].set(0.006)
-    kw10_one = dict(kw10, maxiter_st=1)
+    kw10_one: dict[str, Any] = dict(kw10, maxiter_st=1)
     one = solve_phasefield_fracture(n8, L8, phase8, [mat8], eb10, l0_8, None, d10, H10,
                          state_init=st10, eps_init=eps10, **kw10_one)
     again = solve_phasefield_fracture(n8, L8, phase8, [mat8], eb10, l0_8, None, d10, H10,
                            state_init=st10, eps_init=one.eps, **kw10_one)
     lat = float(jnp.mean(one.eps[1, 1]))
+    assert one.alpha is not None
     print(f"[10] mixed BC, one sweep: nr={int(one.mechanics.status.iterations)} (alpha_max="
           f"{float(jnp.max(one.alpha)):.3e}, eps_22={lat:+.3e}); "
           f"restarted from its own strain: nr={int(again.mechanics.status.iterations)}")

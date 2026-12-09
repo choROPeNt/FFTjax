@@ -55,7 +55,7 @@ class StruzzieroKinetics:
         a = jnp.clip(alpha, 0.0, 1.0)
         return k1 * (1.0 - a) ** self.n1 + k2 * a ** self.m * (1.0 - a) ** self.n2
 
-    def advance(self, alpha, T0: float, T1: float, dt: float, max_substep: float = 10.0):
+    def advance(self, alpha, T0: float, T1: float, dt: float, max_substep: float = 10.0) -> jnp.ndarray:
         """
         alpha after ``dt`` seconds with T linear from T0 to T1 (classical RK4,
         substeps <= ``max_substep`` s), clipped to [0, 1].

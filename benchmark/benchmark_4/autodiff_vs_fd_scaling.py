@@ -56,6 +56,7 @@ import os
 import resource
 import subprocess
 import time
+from typing import Any
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
@@ -90,7 +91,7 @@ N_SWEEP   = [32, 58, 96, 128, 192, 256, 384, 512, 768, 1024, 1280, 1536, 2048]
 
 # -- materials (notebook: "Materials") -----------------------------------------
 NU_MATRIX = 0.39
-FIBER_KW  = dict(E_L=234.0e3, E_T=15.0e3, G_LT=15.0e3, nu_LT=0.20, G_TT=7.0e3)
+FIBER_KW: dict[str, Any] = dict(E_L=234.0e3, E_T=15.0e3, G_LT=15.0e3, nu_LT=0.20, G_TT=7.0e3)
 
 # -- solver / optimizer (notebook: solve_elastic_diff, calibrate_adam call) ----
 TOLER_LIN       = 1e-8
@@ -126,7 +127,7 @@ def lame(E, nu):
     return E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)), E / (2.0 * (1.0 + nu))
 
 
-def stiffness(lam, mu):
+def stiffness(lam, mu) -> jnp.ndarray:
     return (lam * jnp.einsum('ij,kl->ijkl', I2, I2)
             + mu * (jnp.einsum('ik,jl->ijkl', I2, I2) + jnp.einsum('il,jk->ijkl', I2, I2)))
 

@@ -311,7 +311,7 @@ def test_config_path():
     raises(lambda: build_hardening({"law": "voce", "sigma_y0": SY0, "Q": 22.0, "b": 0.0}), "must be > 0")
     raises(lambda: build_hardening({"law": "piecewise_linear"}), "requires a 'table'")
     raises(lambda: build_hardening({"law": "piecewise_linear", "table": TABLE, "H": 1.0}), "unexpected key")
-    raises(lambda: build_hardening(TABLE), "'law'")
+    raises(lambda: build_hardening(TABLE), "'law'")  # type: ignore[arg-type] -- the wrong type is the test
     assert isinstance(resolve_hardening(None, SY0, H_LIN), LinearHardening)
     assert resolve_hardening(pw, None, None) is pw
     assert resolve_hardening(pw, SY0, None) is pw          # consistent sigma_y0 is allowed
@@ -368,7 +368,7 @@ def test_exponential_tail():
     assert pw0.sigma_y_max == 78.0 and float(pw0.sigma_y(jnp.asarray(5.0))) == 78.0
     pw_str = build_hardening({"law": "piecewise_linear", "table": TABLE, "tail": "exponential",
                               "b": "2.5e1", "Q": "4.0"})                  # YAML str exponents
-    assert pw_str.b == 25.0 and pw_str.Q == 4.0
+    assert isinstance(pw_str, PiecewiseLinearExponentialHardening) and pw_str.b == 25.0 and pw_str.Q == 4.0
     pw_ideal = build_hardening({"law": "piecewise_linear", "table": TABLE, "tail": "ideal"})
     assert type(pw_ideal) is PiecewiseLinearHardening
     raises(lambda: PiecewiseLinearExponentialHardening(TABLE, b=0.0), "must be > 0")

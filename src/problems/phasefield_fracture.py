@@ -11,7 +11,7 @@ problems.utils.incremental.
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
-from typing import Any, Callable, NamedTuple, Sequence, Tuple, cast
+from typing import Any, Callable, NamedTuple, Sequence, Tuple
 
 import jax
 import jax.numpy as jnp
@@ -504,8 +504,8 @@ def _staggered_loop(
                 # state_on_failure="trial": a failed Newton otherwise returns the
                 # increment-START state, and psi+ / W_p built from it make H jump on every
                 # converged sweep (60^3 bi cell: a four-sweep cycle for 168 sweeps).
-                eps, sigma, state_new, converged_mech, iter_nr, res_nr = cast(
-                    tuple[Any, ...], solve_displacement_based_nonlinear(
+                eps, sigma, state_new, converged_mech, iter_nr, res_nr = (
+                    solve_displacement_based_nonlinear(
                         n, xi_flat, eps_bar, nl_local_update, state_init,
                         toler_lin=toler_lin, maxiter_lin=maxiter_cg,
                         toler_nr=toler_nr, maxiter_nr=maxiter_nr, C0=C0,
@@ -858,7 +858,7 @@ def solve_phasefield_fracture_incremental(
     eps_init:     jnp.ndarray | None = None,
     t_start:      float = 0.0,
     first_step:   int = 1,
-) -> list[IncrementResult]:
+) -> list[IncrementResult[PhaseFieldFractureIncrement]]:
     """
     solve_phasefield_fracture, load-stepped via problems.utils.incremental (as solve_elastic).
 
@@ -932,8 +932,8 @@ def solve_phasefield_fracture_incremental(
                                kind="solve")
         return sol
 
-    def advance(result: IncrementResult) -> None:
-        sol = cast(PhaseFieldFractureIncrement, result.solution)
+    def advance(result: IncrementResult[PhaseFieldFractureIncrement]) -> None:
+        sol = result.solution
         _state["d"] = sol.d
         _state["H"] = sol.H
         _state["t_prev"] = result.t

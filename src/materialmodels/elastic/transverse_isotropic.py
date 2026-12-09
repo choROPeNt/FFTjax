@@ -1,5 +1,7 @@
 """Transversely isotropic (fiber-reinforced) elastic model. Voigt order 11, 22, 33, 12, 13, 23."""
 
+from collections.abc import Sequence
+
 import jax.numpy as jnp
 
 from materialmodels.base import MechanicalModel
@@ -45,7 +47,7 @@ class TransverseIsotropic(MechanicalModel):
         nu_LT: float,
         nu_TT: float | None = None,
         G_TT: float | None = None,
-        fiber_dir: jnp.ndarray | None = None,
+        fiber_dir: jnp.ndarray | Sequence[float] | None = None,
         name: str = "",
         k_res: float = 1e-6,
         Gc: float | None = None,

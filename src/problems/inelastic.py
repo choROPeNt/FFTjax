@@ -69,13 +69,13 @@ def solve_inelastic(
     L:           Tuple[float, ...],
     phase:       jnp.ndarray,
     materials:   list,
-    eps_bar:     Callable[[float], jnp.ndarray],
-    path:        Sequence[float],
+    eps_bar:     Callable[[float], jnp.ndarray | np.ndarray],
+    path:        Sequence[float] | np.ndarray,
     control:     Tuple[Tuple[int, ...], ...] | None = None,
     stress_goal: jnp.ndarray | None = None,
     observers:   Sequence[Observer] = (),
     **newton,
-) -> list[IncrementResult]:
+) -> list[IncrementResult[InelasticIncrement]]:
     """
     Load path of a stateful microstructure: one Newton solve per entry of ``path``,
     the plastic state carried forward, each solve warm-started from the previous

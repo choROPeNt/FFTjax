@@ -3,6 +3,8 @@ Correlation functions over voxel offsets r (shape n; r = 0 at index 0,
 negative offsets wrapped, ``np.fft.fftfreq`` order), each by FFT.
 """
 
+from typing import cast
+
 import jax.numpy as jnp
 import numpy as np
 from scipy import ndimage
@@ -51,7 +53,7 @@ def two_point_correlation(phase, n, i: int = 1, j: int | None = None,
 
 def cluster_labels(mask: np.ndarray, periodic: bool = True) -> tuple[np.ndarray, int]:
     """Face-connected clusters of a boolean grid, joined across the periodic faces: (labels, count)."""
-    labels, count = ndimage.label(mask)
+    labels, count = cast(tuple[np.ndarray, int], ndimage.label(mask))
     if not periodic:
         return labels, int(count)
     parent = np.arange(count + 1)

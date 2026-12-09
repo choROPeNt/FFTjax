@@ -29,6 +29,8 @@ import subprocess
 import warnings
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+
+from typing import Any, cast
 import h5py
 import jax.numpy as jnp
 import numpy as np
@@ -65,7 +67,7 @@ d0 = jnp.asarray(_seed * 0.96)
 H0 = jnp.asarray(_seed * 20.0)
 eps_bar = jnp.zeros((3, 3)).at[0, 0].set(0.03)
 D_THRES, DT_MAX, F_INC = 0.95, 0.35, 1.5
-KW = dict(stepping="automatic", formulation="displacement",
+KW: dict[str, Any] = dict(stepping="automatic", formulation="displacement",
           control=free_surface_control(0, 0), stress_goal=jnp.zeros((3, 3)),
           toler_lin=1e-6, maxiter_cg=600, toler_helm=1e-6, maxiter_helm=300,
           eta=0.05, d_thres=D_THRES, toler_st_abs=1e-3, toler_st_rel=1e-4, maxiter_st=60,
@@ -138,8 +140,8 @@ def test_reader_layout(layout):
     ix, iy, iz = 4, 1, 6
     v = (ix * n1[1] + iy) * n1[2] + iz
     with h5py.File(path, "r") as f:
-        raw_d = f["increment_000003/damage"][...]
-        raw_eps = f["increment_000003/strain"][...]
+        raw_d = cast(h5py.Dataset, f["increment_000003/damage"])[...]
+        raw_eps = cast(h5py.Dataset, f["increment_000003/strain"])[...]
     assert raw_d.shape == n1[::-1] and raw_eps.shape == (*n1[::-1], 6)
     assert raw_d[iz, iy, ix] == truth["d"][v] == ck["d"][v]
     assert raw_eps[iz, iy, ix, 3] == truth["eps"][0, 1, v] == ck["eps"][1, 0, v]
@@ -172,7 +174,7 @@ def test_checkpointed_run(tmp, run_a):
     assert [r.step for r in res] == list(range(1, len(res) + 1)) and len(res) >= 4, [r.step for r in res]
     with h5py.File(tmp / "run_a.h5", "r") as f:
         for r in res:
-            grp = f[f"increment_{r.step:06d}"]
+            grp = cast(h5py.Group, f[f"increment_{r.step:06d}"])
             assert "history" in grp and "eps_p" in grp, f"increment {r.step}: no checkpoint fields"
             assert grp.attrs["time"] == r.t and grp.attrs["dt"] == r.dt, f"increment {r.step}: time/dt"
 
@@ -194,7 +196,7 @@ def test_checkpointed_run(tmp, run_a):
 def test_restart_matches_original(tmp, run_a):
     res_a, ck = run_a
     dt_restart = min(ck["dt"] * F_INC, DT_MAX)   # the step the original tried next
-    restart = dict(state_init=ck["state"], eps_init=ck["eps"], t_start=ck["t"], first_step=K + 1,
+    restart: dict[str, Any] = dict(state_init=ck["state"], eps_init=ck["eps"], t_start=ck["t"], first_step=K + 1,
                    dt_init=dt_restart)
     with IncrementalWriter(str(tmp / "run_b"), grid_shape=n, grid_length=L, checkpoint=True) as w:
         res_b = solve_phasefield_fracture_incremental(
@@ -243,7 +245,7 @@ def test_guard_rails(layout):
     with pytest.raises(ValueError, match="needs stepping='automatic'"):
         solve_phasefield_fracture_incremental(*args, stepping="single", first_step=3, formulation="displacement")
     with pytest.raises(ValueError, match=r"t_start must be in \[0, 1\)"):
-        solve_automatic(lambda t: None, t_start=1.0)
+        solve_automatic(lambda t: None, t_start=1.0)  # type: ignore[arg-type] -- raises before any solve
     with pytest.raises(KeyError, match=r"available: \[3, 4\]"):
         read_phasefield_fracture_checkpoint(path, 9, n1)
     with pytest.raises(KeyError, match="checkpoint writer"):

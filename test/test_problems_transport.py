@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 from materialmodels.diffusion.fickian import DiffusivityIsotropic, DiffusivityTransverseIsotropic
+from materialmodels.base import TransportModel
 from materialmodels.factory import build_material
 from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
 from problems.transport import (
@@ -105,7 +106,7 @@ def test_quantity_from_material_type(steady_diffusion, heat_run):
 def test_factory():
     m = build_material({"model": "diffusion_isotropic", "D": "2.5e-3", "name": "epoxy"})
     assert isinstance(m, DiffusivityIsotropic) and m.D == 2.5e-3 and m.capacity == 1.0
-    assert build_material({"model": "thermal_isotropic", "k": 0.2, "rho_cp": 1.7e6}).capacity == 1.7e6
+    assert build_material({"model": "thermal_isotropic", "k": 0.2, "rho_cp": 1.7e6}, kind=TransportModel).capacity == 1.7e6
     m = build_material({"model": "diffusion_transverse_isotropic", "D_L": 1.0, "D_T": 0.1, "fiber_dir": [1, 0, 0]})
     assert isinstance(m, DiffusivityTransverseIsotropic)
     np.testing.assert_allclose(np.asarray(m.transport_tensor()), np.diag([1.0, 0.1, 0.1]))

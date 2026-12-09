@@ -61,7 +61,7 @@ def run_on_slabs(
     n: tuple[int, ...],
     n_devices: int | None,
     args: Sequence[Any],
-    in_ndims: Sequence[int | None],
+    in_ndims: Sequence[Any],
     out_ndims: Any,
 ) -> Any:
     """

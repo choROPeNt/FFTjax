@@ -67,7 +67,7 @@ def test_laminate_reaches_steady_state():
 
 def test_solver_class_returns_elliptic_solution():
     sol = BackwardEulerScalarSolver(n, xi, K_h, cap_h, toler_lin=1e-10).step(grad_bar, jnp.zeros(Nv), 0.1)
-    assert isinstance(sol, EllipticSolution) and sol.potential.shape == (Nv,)
+    assert isinstance(sol, EllipticSolution) and sol.potential is not None and sol.potential.shape == (Nv,)
     assert bool(sol.converged) and int(sol.status.iterations) > 0
 
 

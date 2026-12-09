@@ -1,5 +1,7 @@
 """Transversely isotropic (fiber-reinforced) thermal conductivity."""
 
+from collections.abc import Sequence
+
 import jax.numpy as jnp
 
 from materialmodels.base import ConductivityModel
@@ -24,7 +26,7 @@ class ThermalConductivityTransverseIsotropic(ConductivityModel):
         self,
         k_L: float,
         k_T: float,
-        fiber_dir: jnp.ndarray | None = None,
+        fiber_dir: jnp.ndarray | Sequence[float] | None = None,
         name: str = "",
         rho_cp: float = 1.0,
     ):

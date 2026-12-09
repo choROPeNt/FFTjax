@@ -68,6 +68,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from matplotlib.figure import Figure
 
 sys.path.insert(0, "src")
 
@@ -90,7 +91,7 @@ class Run:
     path: Path
 
     def has(self, *columns: str) -> bool:
-        return all(c in self.data.dtype.names for c in columns)
+        return all(c in (self.data.dtype.names or ()) for c in columns)
 
 
 def _load(csv_path: Path) -> np.ndarray:
@@ -138,8 +139,14 @@ def _yield_surface(csv_path: Path) -> tuple[float, float, float] | None:
     return None
 
 
+def _figure(ax) -> Figure:
+    fig = ax.get_figure(root=True)
+    assert fig is not None
+    return fig
+
+
 def _xaxis(data: np.ndarray) -> tuple[np.ndarray, str]:
-    names = data.dtype.names
+    names = data.dtype.names or ()
     if "gamma" in names:
         return data["gamma"], r"applied load parameter $\bar\gamma$"
     if "t" in names:
@@ -203,7 +210,7 @@ def plot_stress_strain(runs: list[Run], comp: int, outdir: Path) -> Path:
         title=f"Homogenized stress-strain response, component {c}",
     )
     path = outdir / "stress_strain.png"
-    save_figure(ax.figure, path, dpi=150, bbox_inches="tight")
+    save_figure(_figure(ax), path, dpi=150, bbox_inches="tight")
     return path
 
 
@@ -344,7 +351,7 @@ def plot_hardening(runs: list[Run], outdir: Path) -> Path:
         title="Homogenized hardening response",
     )
     path = outdir / "hardening.png"
-    save_figure(ax.figure, path, dpi=150, bbox_inches="tight")
+    save_figure(_figure(ax), path, dpi=150, bbox_inches="tight")
     return path
 
 

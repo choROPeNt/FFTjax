@@ -1,6 +1,7 @@
 """Per-voxel property fields from a materials list and a phase-index field."""
 
 from collections.abc import Sequence
+from typing import Any, cast
 
 import jax
 import jax.numpy as jnp
@@ -41,7 +42,7 @@ def assemble_C_field(
     """
     Nv = phase.shape[0]
     C_list, direction = [], None
-    for i, m in enumerate(materials):
+    for i, m in enumerate(cast(Sequence[Any], materials)):
         d = _per_voxel_direction(m)
         if d is None:
             C = m.elastic_stiffness_tensor()
@@ -144,7 +145,7 @@ def assemble_local_update(materials: Sequence[MechanicalModel], phase: jnp.ndarr
         eps_p_out = eps_p_field
         alpha_out = alpha_field
 
-        for i, m in enumerate(materials):
+        for i, m in enumerate(cast(Sequence[Any], materials)):
             mask = (phase == i)
             if hasattr(m, "driving_force_field"):
                 raise TypeError(
@@ -197,7 +198,7 @@ def assemble_pff_local_update(materials: Sequence[MechanicalModel], phase: jnp.n
         sigma = jnp.zeros((3, 3, Nv))
         C_tan = jnp.zeros((6, 6, Nv))
 
-        for i, m in enumerate(materials):
+        for i, m in enumerate(cast(Sequence[Any], materials)):
             mask = (phase == i)
             if hasattr(m, "driving_force_field"):
                 raise TypeError(
@@ -231,8 +232,9 @@ def _psi_pos_field(m: MechanicalModel, eps_field: jnp.ndarray) -> jnp.ndarray:
     the Amor split of its isotropized (lam, mu) -- exact for an isotropic
     material, an approximation for an anisotropic one.
     """
-    if hasattr(m, "psi_split"):
-        return jax.vmap(m.psi_split)(eps_field.transpose(2, 0, 1))[0]
+    psi_split = getattr(m, "psi_split", None)
+    if psi_split is not None:
+        return jax.vmap(psi_split)(eps_field.transpose(2, 0, 1))[0]
     lam, mu = isotropic_equivalent_lame(m.elastic_stiffness_tensor())
     return strain_energy_split(eps_field, lam, mu, "amor")[0]
 
@@ -277,7 +279,7 @@ def assemble_inelastic_pff_local_update(
         C_tan = jnp.zeros((6, 6, Nv))
         eps_p_out, alpha_out, W_p_out = eps_p_field, alpha_field, W_p_field
 
-        for i, m in enumerate(materials):
+        for i, m in enumerate(cast(Sequence[Any], materials)):
             mask = (phase == i)
             if hasattr(m, "driving_force_field"):
                 sigma_i, C_i, (eps_p_i, alpha_i, W_p_i) = m.stress_and_tangent_field(
@@ -307,7 +309,7 @@ def assemble_inelastic_pff_local_update(
         drive   = jnp.zeros(Nv)
         psi_pos = jnp.zeros(Nv)
 
-        for i, m in enumerate(materials):
+        for i, m in enumerate(cast(Sequence[Any], materials)):
             mask = (phase == i)
             if hasattr(m, "driving_force_field"):
                 # Evaluated on the ELASTIC strain, and carrying the plastic

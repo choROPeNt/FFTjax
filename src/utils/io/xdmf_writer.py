@@ -13,7 +13,7 @@ ParaView's Warp By Vector needs.
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import os
-from typing import Collection, Mapping
+from typing import Any, Collection, Mapping, cast
 import jax
 import numpy as np
 import h5py
@@ -30,7 +30,7 @@ _XDMF_DTYPE = {
 }
 
 
-def _xdmf_dtype(arr: np.ndarray) -> tuple[str, str]:
+def _xdmf_dtype(arr: np.ndarray | h5py.Dataset) -> tuple[str, str]:
     key = arr.dtype.name
     if key not in _XDMF_DTYPE:
         raise ValueError(f"Unsupported dtype for XDMF export: {arr.dtype}")
@@ -99,7 +99,7 @@ class IncrementalWriter:
         fields: Mapping[str, np.ndarray | jax.Array],
         time: float | None = None,
         point_fields: set[str] | frozenset[str] | None = None,
-        attrs: Mapping[str, float] | None = None,
+        attrs: Mapping[str, Any] | None = None,
     ) -> None:
         """
         Write one increment (and rewrite the XDMF, so it is always valid on disk).
@@ -182,7 +182,7 @@ class IncrementalWriter:
             lines.append(f"        {self._geometry_tag()}")
 
             for fname, center in field_names:
-                ds = self._h5[grp_path][fname]
+                ds = cast(h5py.Dataset, self._h5[f"{grp_path}/{fname}"])
                 arr_shape = ds.shape
                 number_type, precision = _xdmf_dtype(ds)
                 if center == "point":

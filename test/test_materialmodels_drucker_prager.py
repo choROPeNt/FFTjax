@@ -91,6 +91,8 @@ import sys
 sys.path.insert(0, "src")
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+
+from typing import cast
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -99,7 +101,7 @@ import pytest
 from generation.rve import make_square_composite_rve
 from materialmodels.assembly import assemble_local_update
 from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.inelastic.hardening import build_hardening
+from materialmodels.inelastic.hardening import PiecewiseLinearHardening, build_hardening
 from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
 from materialmodels.inelastic.plasticity_j2 import J2Plasticity
 from operators.green import build_freq_grid
@@ -134,7 +136,7 @@ dp_h = DruckerPrager(E=E, nu=NU, sigma_y0=SY, H=H, a_f=A_F, a_g=0.05, a_tip=0.1 
 TABLE = [[0.00, SY], [0.02, 64.0], [0.08, 70.0]]     # slopes 700, 100, then plateau
 dp_pw = DruckerPrager(E=E, nu=NU, hardening={"law": "piecewise_linear", "table": TABLE},
                       a_f=A_F, a_g=0.05)
-pw_law = dp_pw.hardening
+pw_law = cast(PiecewiseLinearHardening, dp_pw.hardening)
 
 rng11 = np.random.default_rng(11)
 M11 = 1500

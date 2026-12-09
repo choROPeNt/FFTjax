@@ -106,7 +106,7 @@ class CureIncrement(NamedTuple):
         hydro = np.trace(sig, axis1=0, axis2=1) / 3.0
         vm = von_mises(np.moveaxis(sig, -1, 0))
         T, a = np.asarray(self.T), np.asarray(self.alpha)[matrix]
-        out = {"T": float(T.mean()), "T_spread": float(T.max() - T.min()),
+        out: dict[str, Any] = {"T": float(T.mean()), "T_spread": float(T.max() - T.min()),
                "alpha": float(a.mean()), "alpha_spread": float(a.max() - a.min()),
                "Tg": float(np.asarray(self.Tg)[matrix].mean()),
                "E_matrix": float(np.asarray(self.E)[matrix].mean())}
@@ -187,8 +187,8 @@ def solve_cure(
     phase:       jnp.ndarray,
     matrix:      CuringThermoset,
     fiber:       ThermoelasticFiber,
-    times:       Sequence[float],
-    temps:       Sequence[float],
+    times:       Sequence[float] | np.ndarray,
+    temps:       Sequence[float] | np.ndarray,
     T_start:     float,
     alpha_start: float = 0.0,
     heat:        RVEHeat | None = None,
@@ -199,7 +199,7 @@ def solve_cure(
     maxiter_nr:  int = 5,
     n_devices:   int | None = None,
     observers:   Sequence[Observer] = (),
-) -> list[IncrementResult]:
+) -> list[IncrementResult[CureIncrement]]:
     """
     Cure, heat and cool an RVE along (times, temps), one increment per entry.
 
@@ -237,8 +237,8 @@ def solve_cure(
         check_spin_invariant(C_fiber, "cure fiber reference stiffness")
     C_stack = jnp.stack([tensor4_to_mandel(matrix.unit_stiffness_tensor()), tensor4_to_mandel(C_fiber)])
     direction = jnp.where(fiber_mask, fiber_dir, 0.0) if per_voxel else None
-    cure_stiffness = lambda E: PhaseStiffness(C_stack, fiber_mask.astype(jnp.int32),
-                                              jnp.where(fiber_mask, 1.0, E), direction)
+    def cure_stiffness(E: jnp.ndarray) -> PhaseStiffness:
+        return PhaseStiffness(C_stack, fiber_mask.astype(jnp.int32), jnp.where(fiber_mask, 1.0, E), direction)
     xi_flat = build_freq_grid(n, L)
     kernels = build_newton_kernels(n, _incremental_elastic, control=control,
                                    maxiter_lin=maxiter_lin, n_devices=n_devices)

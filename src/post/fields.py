@@ -39,7 +39,7 @@ def from_voigt(voigt: np.ndarray) -> np.ndarray:
     return out
 
 
-def field_to_grid(arr_33_nv: jnp.ndarray, grid_n: tuple) -> np.ndarray:
+def field_to_grid(arr_33_nv: ArrayLike, grid_n: tuple) -> np.ndarray:
     """(3, 3, Nv) -> (*grid_n, 3, 3)."""
     ndim = len(grid_n)
     return (np.asarray(arr_33_nv)
@@ -72,12 +72,12 @@ def homogenize(eps: jnp.ndarray, sigma: jnp.ndarray) -> tuple[jnp.ndarray, jnp.n
 
 
 def macroscopic_response(
-    eps_bar: jnp.ndarray,
-    sigma_bar: jnp.ndarray,
+    eps_bar: ArrayLike,
+    sigma_bar: ArrayLike,
     *,
     scalars: Mapping[str, ArrayLike] | None = None,
     tensors: Mapping[str, ArrayLike] | None = None,
-) -> dict[str, np.ndarray]:
+) -> dict[str, np.ndarray | float]:
     """
     One increment's macroscopic response as a flat dict; shared by the live
     stats rows and post.homogenize so the two cannot drift apart.
@@ -96,7 +96,7 @@ def macroscopic_response(
     """
     eps_v   = to_voigt(np.asarray(eps_bar))
     sigma_v = to_voigt(np.asarray(sigma_bar))
-    out: dict[str, np.ndarray] = {
+    out: dict[str, np.ndarray | float] = {
         "eps_bar":      eps_v,
         "sigma_bar":    sigma_v,
         "mises_stress": float(von_mises(np.asarray(sigma_bar))),
@@ -118,8 +118,8 @@ def macroscopic_transport_response(
     flux_bar: jnp.ndarray,
     *,
     names: tuple[str, str] = ("grad_T_bar", "flux_bar"),
-    scalars: dict[str, np.ndarray] | None = None,
-) -> dict[str, np.ndarray]:
+    scalars: Mapping[str, ArrayLike] | None = None,
+) -> dict[str, np.ndarray | float]:
     """
     Scalar-transport (heat, diffusion) analogue of ``macroscopic_response``
     (vectors, no Voigt form).
@@ -131,7 +131,7 @@ def macroscopic_transport_response(
     """
     grad_v  = np.asarray(grad_bar)
     flux_v  = np.asarray(flux_bar)
-    out: dict[str, np.ndarray] = {
+    out: dict[str, np.ndarray | float] = {
         names[0]:         grad_v,
         names[1]:         flux_v,
         "flux_magnitude": float(np.linalg.norm(flux_v)),

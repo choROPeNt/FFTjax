@@ -41,6 +41,7 @@ import json
 import os
 import subprocess
 import time
+from typing import Any
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
@@ -68,6 +69,7 @@ fftn_jit = jax.jit(jnp.fft.fftn)
 
 def fftw_build() -> str:
     """'wheel' (bundled FFTW, no SIMD on arm64) or the linked FFTW library directory."""
+    assert pyfftw is not None
     so = next(p for p in os.listdir(os.path.dirname(pyfftw.__file__)) if p.endswith(".so"))
     links = subprocess.run(["otool", "-L", os.path.join(os.path.dirname(pyfftw.__file__), so)],
                            capture_output=True, text=True).stdout if sys.platform == "darwin" else ""
@@ -87,7 +89,7 @@ def set_freq_np(n, L):
     return np.stack([g.ravel() for g in grids])
 
 
-def time_ms(fn, sync=None) -> tuple[float, object]:
+def time_ms(fn, sync=None) -> tuple[float, Any]:
     """Mean ms per call: >= 3 calls, until args.min_time s or args.repeats calls."""
     times, out = [], None
     while len(times) < 3 or (sum(times) < args.min_time and len(times) < args.repeats):
@@ -99,7 +101,7 @@ def time_ms(fn, sync=None) -> tuple[float, object]:
     return float(np.mean(times)) * 1e3, out
 
 
-def once_ms(fn, sync=None) -> tuple[float, object]:
+def once_ms(fn, sync=None) -> tuple[float, Any]:
     t0 = time.perf_counter()
     out = fn()
     if sync is not None:
@@ -135,10 +137,11 @@ def bench_fft(n) -> dict:
     del xj, out
 
     if pyfftw is not None:
+        fftw = pyfftw
         for tag, threads in (("fftw_1t", 1), ("fftw_mt", THREADS)):
-            a = pyfftw.empty_aligned(n, dtype="complex128")
+            a = fftw.empty_aligned(n, dtype="complex128")
             a[:] = x
-            row[f"fft_{tag}_plan_ms"], plan = once_ms(lambda: pyfftw.builders.fftn(
+            row[f"fft_{tag}_plan_ms"], plan = once_ms(lambda: fftw.builders.fftn(
                 a, threads=threads, planner_effort="FFTW_MEASURE", overwrite_input=False))
             a[:] = x                  # FFTW_MEASURE may overwrite the input while planning
             row[f"fft_{tag}_run_ms"], out = time_ms(plan)

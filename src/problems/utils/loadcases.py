@@ -51,7 +51,7 @@ def stress_symbol(i: int, j: int) -> str:
     return f"σ{voigt_label(i, j)}"
 
 
-def free_surface_control(i: int, j: int) -> tuple[tuple[int, int, int], ...]:
+def free_surface_control(i: int, j: int) -> tuple[tuple[int, ...], ...]:
     """
     ``control`` mask that strain-drives only (i, j)/(j, i); every other
     component, shears included, is stress-controlled (traction-free with a
@@ -104,7 +104,7 @@ class LoadCase:
     i:          int
     j:          int
     gammas:     np.ndarray
-    control:    tuple[tuple[int, int, int], ...] | None = None
+    control:    tuple[tuple[int, ...], ...] | None = None
     stress_bar: np.ndarray | None = None
 
     @property
@@ -159,7 +159,7 @@ def _component_of(name: str, spec: dict) -> tuple[int, int]:
     return BASE_COMPONENTS[key]
 
 
-def _as_control(raw: Any) -> tuple[tuple[int, int, int], ...] | None:
+def _as_control(raw: Any) -> tuple[tuple[int, ...], ...] | None:
     if raw is None:
         return None
     return tuple(tuple(int(c) for c in row) for row in raw)

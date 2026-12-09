@@ -219,7 +219,7 @@ def solve_mixed_bc_dc_identity(
 @partial(jax.jit, static_argnames=("n", "control", "toler_lin", "maxiter", "n_devices"))
 def _solve_mixed_bc_dc_identity_sharded(
     n:                 Tuple[int, ...],
-    C_field:           StiffnessField | jnp.ndarray,
+    C_field:           StiffnessField,
     elastic_op:        FrequencyOperator,
     control:           Tuple[Tuple[int, ...], ...],
     eps_bar:           jnp.ndarray,

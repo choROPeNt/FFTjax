@@ -21,8 +21,12 @@ from __future__ import annotations
 import warnings
 import xml.etree.ElementTree as ET  # used for VTU/VTI parsing
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
+
+if TYPE_CHECKING:
+    import h5py
 
 
 def _resolve_grid_length(
@@ -177,7 +181,7 @@ def read_increment(
         if grp_name not in f:
             available = sorted(int(k.split("_")[1]) for k in f.keys() if k.startswith("increment_"))
             raise KeyError(f"increment {increment} not found in {h5_path}; available: {available}")
-        grp = f[grp_name]
+        grp = cast("h5py.Group", f[grp_name])
         attrs = {k: (v.item() if isinstance(v, np.generic) else v) for k, v in grp.attrs.items()}
         for name, ds in grp.items():
             arr = np.asarray(ds)

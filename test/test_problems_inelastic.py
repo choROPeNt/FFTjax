@@ -14,6 +14,8 @@ import sys
 sys.path.insert(0, "src")
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+
+from typing import Any
 import jax.numpy as jnp
 import numpy as np
 
@@ -27,7 +29,7 @@ phase_np, n, L, _ = make_square_composite_rve(phi=0.5, r_fiber=0.005, dx=0.0004,
 phase = jnp.array(phase_np.reshape(-1))
 fiber = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="glass")
 SHEAR = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
-NEWTON = dict(toler_lin=1e-10, maxiter_lin=2000, toler_nr=1e-9, maxiter_nr=30)
+NEWTON: dict[str, Any] = dict(toler_lin=1e-10, maxiter_lin=2000, toler_nr=1e-9, maxiter_nr=30)
 
 
 def shear(t: float) -> jnp.ndarray:

@@ -1,6 +1,6 @@
 """Build a material model (mechanical, thermal, diffusion) from a YAML config entry, selected by its ``model`` key."""
 
-from typing import TypeVar, overload
+from typing import Any, TypeVar, overload
 
 from materialmodels.base import MechanicalModel, TransportModel
 from materialmodels.diffusion.fickian import DiffusivityIsotropic, DiffusivityTransverseIsotropic
@@ -69,7 +69,8 @@ def build_material(cfg: dict, orientations=None, *, kind: type | None = None):
     fiber_dir_cfg = cfg.pop("fiber_dir", None)
     hardening_cfg = cfg.pop("hardening", None)
     # Strings (name, split) as given, numbers as float.
-    kwargs = {k: (v if isinstance(v, str) and k in ("name", "split") else float(v)) for k, v in cfg.items()}
+    kwargs: dict[str, Any] = {k: (v if isinstance(v, str) and k in ("name", "split") else float(v))
+                              for k, v in cfg.items()}
 
     if hardening_cfg is not None:
         kwargs["hardening"] = build_hardening(hardening_cfg)

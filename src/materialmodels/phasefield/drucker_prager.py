@@ -101,6 +101,7 @@ class PhaseFieldDruckerPrager(DruckerPrager):
                 "plastic_freeze_onset and plastic_freeze_full, or neither")
         self.plastic_freeze = None
         if plastic_freeze_onset is not None:
+            assert plastic_freeze_full is not None   # both or neither, checked above
             d0, d1 = float(plastic_freeze_onset), float(plastic_freeze_full)
             if not 0.0 <= d0 < d1 <= 1.0:
                 raise ValueError(
@@ -215,6 +216,7 @@ class PhaseFieldDruckerPrager(DruckerPrager):
         driving the crack and wrecking the tangent; frozen, the voxel is degraded
         elastic (sim/sim/14_root_cause).
         """
+        assert self.plastic_freeze is not None
         d0, d1 = self.plastic_freeze
         s = jnp.clip((d - d0) / (d1 - d0), 0.0, 1.0)
         return 1.0e3 * self.sigma_y0 * s * s

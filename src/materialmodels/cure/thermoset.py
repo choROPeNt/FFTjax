@@ -55,7 +55,7 @@ class CuringThermoset(MechanicalModel):
         T_star = self.tg(alpha) - T
         return jnp.clip((T_star - self.Tc1) / (self.Tc2 - self.Tc1), 0.0, 1.0)
 
-    def modulus(self, alpha, T):
+    def modulus(self, alpha, T) -> jnp.ndarray:
         """Young's modulus at (alpha, T)."""
         w = self.glassy_weight(alpha, T)
         return self.E_rubbery + w * (self.E_glassy - self.E_rubbery)
@@ -80,10 +80,10 @@ class CuringThermoset(MechanicalModel):
     def post_gel_fraction(self, alpha0, alpha1):
         """Fraction of a step (alpha0 -> alpha1) past gelation, linear in alpha; elementwise."""
         ag = self.alpha_gel
-        crossing = (alpha1 - ag) / jnp.where(alpha1 > alpha0, alpha1 - alpha0, 1.0)
+        crossing: jnp.ndarray = (alpha1 - ag) / jnp.where(alpha1 > alpha0, alpha1 - alpha0, 1.0)
         return jnp.where(alpha1 <= ag, 0.0, jnp.where(alpha0 >= ag, 1.0, crossing))
 
-    def eigenstrain_increment(self, alpha0, alpha1, T0, T1):
+    def eigenstrain_increment(self, alpha0, alpha1, T0, T1) -> jnp.ndarray:
         """
         Isotropic linear eigenstrain increment of a step (alpha0, T0) ->
         (alpha1, T1), counted only past gelation: thermal CTE dT at the

@@ -36,6 +36,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import h5py
 import numpy as np
@@ -185,9 +186,10 @@ def fit_and_predict(
     reason: this script's original fit never standardized y, only X.
     """
     dims = list(range(X_obs.shape[1]))
-    kernel = gpx.kernels.SumKernel(kernels=[
+    # gpjax's stubs mark the kernels' defaulted fields as required
+    kernel = gpx.kernels.SumKernel(kernels=[  # type: ignore[call-arg]
         gpx.kernels.Linear(active_dims=dims),
-        gpx.kernels.Matern32(active_dims=dims),
+        gpx.kernels.Matern32(active_dims=dims),  # type: ignore[call-arg]
     ])
     identity_bounds = (np.zeros(X_obs.shape[1]), np.ones(X_obs.shape[1]))
     surrogate = GPSurrogate(kernel=kernel, num_iters=n_iters, lr=lr, standardize_y=False).fit(
@@ -198,13 +200,14 @@ def fit_and_predict(
     def _unwrap(p):
         return p.unwrap() if hasattr(p, "unwrap") else jnp.asarray(p)
 
-    k_linear, k_matern = surrogate.posterior.prior.kernel.kernels
+    posterior: Any = surrogate.posterior
+    k_linear, k_matern = posterior.prior.kernel.kernels
     hyperparams = {
         "linear_variance":  float(_unwrap(k_linear.variance)),
         "matern_lengthscale": np.array(_unwrap(k_matern.lengthscale)),
         "matern_variance":  float(_unwrap(k_matern.variance)),
-        "noise_variance":   float(_unwrap(surrogate.posterior.likelihood.obs_stddev) ** 2),
-        "mean_constant":    float(_unwrap(surrogate.posterior.prior.mean_function.constant)),
+        "noise_variance":   float(_unwrap(posterior.likelihood.obs_stddev) ** 2),
+        "mean_constant":    float(_unwrap(posterior.prior.mean_function.constant)),
     }
     return mean, var, hyperparams
 
@@ -277,7 +280,7 @@ def save_gpr_figure(
     var_norm  = Normalize(vmin=var_cand.min(),  vmax=var_cand.max())
     mean_norm = Normalize(vmin=mean_cand.min(), vmax=mean_cand.max())
 
-    fig, axes = plt.subplots(D, D, figsize=(4 * D, 4 * D))
+    fig, axes = plt.subplots(D, D, figsize=(4 * D, 4 * D), squeeze=False)
     fig.subplots_adjust(hspace=0.05, wspace=0.05)
 
     for i in range(D):

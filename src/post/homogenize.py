@@ -10,6 +10,7 @@ and ``converged`` come from the run's ``<stem>_stats`` file if given.
 """
 
 from pathlib import Path
+from typing import cast
 
 import h5py
 import numpy as np
@@ -25,6 +26,10 @@ def find_stats_path(stem: str | Path) -> Path:
     return npy_path if npy_path.exists() else Path(f"{stem}_stats.csv")
 
 
+def _read(grp: h5py.Group, name: str) -> np.ndarray:
+    return cast(h5py.Dataset, grp[name])[()]
+
+
 def load_stats(stats_path: str | Path) -> dict[int, np.void] | None:
     """``{step: row}`` from a stats .npy or .csv, or None if missing or without a ``step`` field."""
     stats_path = Path(stats_path)
@@ -35,7 +40,7 @@ def load_stats(stats_path: str | Path) -> dict[int, np.void] | None:
         rows = rows.reshape(1) if rows.shape == () else rows
     else:
         rows = np.load(stats_path)
-    if "step" not in rows.dtype.names:
+    if "step" not in (rows.dtype.names or ()):
         return None
     return {int(row["step"]): row for row in rows}
 
@@ -65,7 +70,7 @@ def homogenized_table(
         if not group_names:
             raise ValueError(f"No increment_* groups found in {h5_path}")
 
-        first = f[group_names[0]]
+        first = cast(h5py.Group, f[group_names[0]])
         has_plastic        = "strain_p" in first
         has_plastic_tensor = "eps_p"    in first
         has_damage         = "damage"   in first
@@ -73,7 +78,7 @@ def homogenized_table(
         time_col = None
         has_converged = False
         if stats:
-            sample_names = next(iter(stats.values())).dtype.names
+            sample_names = next(iter(stats.values())).dtype.names or ()
             time_col = next((c for c in ("gamma", "t") if c in sample_names), None)
             has_converged = "converged" in sample_names
 
@@ -94,19 +99,19 @@ def homogenized_table(
         rows = []
         for gname in group_names:
             step = int(gname.split("_")[1])
-            grp = f[gname]
+            grp = cast(h5py.Group, f[gname])
 
-            eps_bar   = from_voigt(grp["strain"][...].reshape(-1, 6).mean(axis=0))
-            sigma_bar = from_voigt(grp["stress"][...].reshape(-1, 6).mean(axis=0))
+            eps_bar   = from_voigt(_read(grp, "strain").reshape(-1, 6).mean(axis=0))
+            sigma_bar = from_voigt(_read(grp, "stress").reshape(-1, 6).mean(axis=0))
 
             scalars = {}
             if has_plastic:
-                scalars["plastic_strain"] = grp["strain_p"][...]
+                scalars["plastic_strain"] = _read(grp, "strain_p")
             if has_damage:
-                scalars["damage"] = grp["damage"][...]
+                scalars["damage"] = _read(grp, "damage")
             tensors = None
             if has_plastic_tensor:
-                tensors = {"eps_p": from_voigt(grp["eps_p"][...].reshape(-1, 6).mean(axis=0))}
+                tensors = {"eps_p": from_voigt(_read(grp, "eps_p").reshape(-1, 6).mean(axis=0))}
 
             resp = macroscopic_response(eps_bar, sigma_bar, scalars=scalars, tensors=tensors)
 

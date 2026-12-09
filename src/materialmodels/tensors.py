@@ -7,6 +7,8 @@ Voigt conversion is numpy (once per material); Mandel and rotation are
 jax.numpy (per voxel). 2nd-order Voigt for output lives in post.fields.
 """
 
+from typing import Any
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -63,13 +65,14 @@ def mandel_to_tensor2(m: jnp.ndarray) -> jnp.ndarray:
     ])
 
 
-def tensor4_to_mandel(C4: jnp.ndarray) -> jnp.ndarray:
+def tensor4_to_mandel(C4: jnp.ndarray | np.ndarray) -> jnp.ndarray:
     """
     (3, 3, 3, 3, ...) -> (6, 6, ...) Mandel; symmetric if C4 is major-symmetric.
 
     Takes the minor-symmetric part first, so a tangent that splits d/deps_kl
     unevenly between kl and lk (possible with jacfwd) still maps sym(eps) correctly.
     """
+    C4 = jnp.asarray(C4)
     C4 = 0.25 * (C4 + jnp.swapaxes(C4, 0, 1) + jnp.swapaxes(C4, 2, 3)
                  + jnp.swapaxes(jnp.swapaxes(C4, 0, 1), 2, 3))
     C6 = C4[_MANDEL_I[:, None], _MANDEL_J[:, None], _MANDEL_I[None, :], _MANDEL_J[None, :]]
@@ -82,7 +85,7 @@ def mandel_to_tensor4(C6: jnp.ndarray) -> jnp.ndarray:
     return C6[_MANDEL_INDEX[:, :, None, None], _MANDEL_INDEX[None, None, :, :]]
 
 
-def stress_and_mandel_tangent(stress_fn, eps: jnp.ndarray):
+def stress_and_mandel_tangent(stress_fn, eps: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray, Any]:
     """
     One voxel's stress and consistent tangent, the tangent by ``jax.jacfwd`` in
     Mandel coordinates: 6 directions instead of 9, and the (6, 6) Mandel
@@ -115,7 +118,7 @@ def rotation_from_direction(d: jnp.ndarray) -> jnp.ndarray:
     oriented phase, and one NaN there would poison the grid-wide average of
     the reference medium before phase masking removes it.
     """
-    norm = jnp.linalg.norm(d)
+    norm: jnp.ndarray = jnp.linalg.norm(d)
     degenerate = norm < 1e-12
     d = jnp.where(degenerate, jnp.array([0., 0., 1.]), d / jnp.where(degenerate, 1.0, norm))
     ref = jnp.where(jnp.abs(d[0]) < 0.9, jnp.array([1., 0., 0.]), jnp.array([0., 1., 0.]))
@@ -154,7 +157,7 @@ def rotation_field_from_directions(d_field: jnp.ndarray) -> jnp.ndarray:
     leading axis and needs a final full-size transpose, an extra multi-GiB
     buffer that ran out of GPU memory at tens of millions of voxels.
     """
-    norm = jnp.linalg.norm(d_field, axis=0)
+    norm: jnp.ndarray = jnp.linalg.norm(d_field, axis=0)
     degenerate = norm < 1e-12
     z_hat = jnp.array([0.0, 0.0, 1.0])[:, None]
     safe_norm = jnp.where(degenerate, 1.0, norm)
@@ -183,7 +186,7 @@ def transverse_isotropic_tensor2(a_L: float, a_T: float, fiber_dir: jnp.ndarray)
     (see rotation_from_direction).
     """
     d = jnp.asarray(fiber_dir, dtype=float)
-    norm = jnp.linalg.norm(d, axis=0, keepdims=True)
+    norm: jnp.ndarray = jnp.linalg.norm(d, axis=0, keepdims=True)
     degenerate = norm < 1e-12
     z_hat = jnp.array([0.0, 0.0, 1.0]).reshape((3,) + (1,) * (d.ndim - 1))
     d = jnp.where(degenerate, z_hat, d / jnp.where(degenerate, 1.0, norm))
@@ -204,13 +207,13 @@ def isotropic_equivalent_lame(C4: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray
     return lam0, mu0
 
 
-def is_major_symmetric(C4: np.ndarray, atol: float = 1e-10) -> bool:
+def is_major_symmetric(C4: np.ndarray | jnp.ndarray, atol: float = 1e-10) -> bool:
     """``C_ijkl == C_klij``."""
     C4 = np.asarray(C4)
     return bool(np.allclose(C4, np.transpose(C4, (2, 3, 0, 1)), atol=atol))
 
 
-def is_minor_symmetric(C4: np.ndarray, atol: float = 1e-10) -> bool:
+def is_minor_symmetric(C4: np.ndarray | jnp.ndarray, atol: float = 1e-10) -> bool:
     """``C_ijkl == C_jikl == C_ijlk``."""
     C4 = np.asarray(C4)
     return bool(

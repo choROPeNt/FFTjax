@@ -47,13 +47,13 @@ class IsotropicHardening:
     # ceiling limits the hydrostatic tension DruckerPrager can reach.
     sigma_y_max: float = float("inf")
 
-    def sigma_y(self, alpha):
+    def sigma_y(self, alpha) -> jnp.ndarray:
         raise NotImplementedError
 
-    def dsigma_y(self, alpha):
+    def dsigma_y(self, alpha) -> jnp.ndarray:
         raise NotImplementedError
 
-    def affine_segments(self):
+    def affine_segments(self) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray] | None:
         """
         Static ``(alpha_lo, sigma_lo, H, alpha_hi)`` of the intervals where
         sigma_y is affine, or None. No longer required by DruckerPrager's rounded
@@ -73,7 +73,7 @@ class IsotropicHardening:
         With B = 0 a root exists only if A <= sigma_y_max; otherwise this is the
         state DruckerPrager._unreachable NaNs out.
         """
-        def residual(dlam):
+        def residual(dlam) -> jnp.ndarray:
             return A - B * dlam - self.sigma_y(alpha_prev + dlam)
 
         r0 = A - self.sigma_y(alpha_prev)
@@ -91,7 +91,7 @@ class IsotropicHardening:
         for _ in range(_NEWTON_ITERS):
             r = residual(dlam)
             best.offer(dlam, r)
-            dr = -B - self.dsigma_y(alpha_prev + dlam)
+            dr: jnp.ndarray = -B - self.dsigma_y(alpha_prev + dlam)
             # R decreasing: r > 0 means the root lies ABOVE dlam.
             lo = jnp.where(r > 0.0, dlam, lo)
             hi = jnp.where(r <= 0.0, dlam, hi)
@@ -154,10 +154,10 @@ class LinearHardening(IsotropicHardening):
                 "global problem localizes with no regularization in this solver)"
             )
 
-    def sigma_y(self, alpha):
+    def sigma_y(self, alpha) -> jnp.ndarray:
         return self.sigma_y0 + self.H * alpha
 
-    def dsigma_y(self, alpha):
+    def dsigma_y(self, alpha) -> jnp.ndarray:
         return jnp.full_like(jnp.asarray(alpha, dtype=float), self.H)
 
     def solve_return(self, A, B, alpha_prev):
@@ -261,11 +261,11 @@ class PiecewiseLinearHardening(IsotropicHardening):
         idx = jnp.searchsorted(self._alpha_lo, alpha, side="right") - 1
         return jnp.clip(idx, 0, self.n_segments - 1)
 
-    def sigma_y(self, alpha):
+    def sigma_y(self, alpha) -> jnp.ndarray:
         j = self._segment_index(alpha)
         return self._sigma_lo[j] + self._H[j] * (alpha - self._alpha_lo[j])
 
-    def dsigma_y(self, alpha):
+    def dsigma_y(self, alpha) -> jnp.ndarray:
         return self._H[self._segment_index(alpha)]
 
     def solve_return(self, A, B, alpha_prev):
@@ -330,10 +330,10 @@ class VoceHardening(IsotropicHardening):
                 "b < 0 diverges instead of saturating"
             )
 
-    def sigma_y(self, alpha):
+    def sigma_y(self, alpha) -> jnp.ndarray:
         return self.sigma_y0 + self.Q * (1.0 - jnp.exp(-self.b * alpha))
 
-    def dsigma_y(self, alpha):
+    def dsigma_y(self, alpha) -> jnp.ndarray:
         return self.Q * self.b * jnp.exp(-self.b * alpha)
 
     def __repr__(self) -> str:
@@ -389,12 +389,12 @@ class PiecewiseLinearExponentialHardening(PiecewiseLinearHardening):
         self.sigma_t = float(self.table[-1, 1])
         self.sigma_y_max = float("inf") if self.Q > 0.0 else self.sigma_t
 
-    def sigma_y(self, alpha):
+    def sigma_y(self, alpha) -> jnp.ndarray:
         # The table is flat past alpha_t; the clip makes the tail 0 below it.
         x = jnp.clip(self.b * (alpha - self.alpha_t), 0.0, _EXP_CAP)
         return super().sigma_y(alpha) + self.Q * jnp.expm1(x)
 
-    def dsigma_y(self, alpha):
+    def dsigma_y(self, alpha) -> jnp.ndarray:
         # Right-hand slope at alpha_t, as the table's segment lookup gives at
         # its own breakpoints: Q*b there, not the plateau's 0.
         z = self.b * (alpha - self.alpha_t)
@@ -429,10 +429,10 @@ class OffsetHardening(IsotropicHardening):
         self.offset = offset
         self.sigma_y0 = base.sigma_y0
 
-    def sigma_y(self, alpha):
+    def sigma_y(self, alpha) -> jnp.ndarray:
         return self.base.sigma_y(alpha) + self.offset
 
-    def dsigma_y(self, alpha):
+    def dsigma_y(self, alpha) -> jnp.ndarray:
         return self.base.dsigma_y(alpha)
 
     def solve_return(self, A, B, alpha_prev):

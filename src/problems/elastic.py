@@ -54,7 +54,7 @@ class ElasticIncrement(NamedTuple):
         return self.solution.grad_bar
 
     @property
-    def converged(self) -> jnp.ndarray:
+    def converged(self) -> jnp.ndarray | bool:
         return self.solution.converged
 
     def statuses(self) -> dict[str, SolveStatus]:
@@ -73,7 +73,7 @@ def elastic_solver_from_op(
     formulation: str,
     n:           Tuple[int, ...],
     op:          Any,
-    xi_flat:     jnp.ndarray,
+    xi_flat:     jnp.ndarray | None,
     control:     Tuple[Tuple[int, ...], ...] = _ZERO_CONTROL,
     toler_lin:   float = 1e-6,
     maxiter:     int = 1000,
@@ -87,6 +87,7 @@ def elastic_solver_from_op(
     if formulation == "lippmann_schwinger":
         return LippmannSchwingerSolver(n, op, control, toler_lin, maxiter, n_devices=n_devices)
     if formulation == "displacement":
+        assert xi_flat is not None, "the displacement formulation needs xi_flat"
         return DisplacementBasedSolver(n, xi_flat, control, toler_lin, maxiter, n_devices=n_devices)
     if formulation == "fourier_galerkin":
         return FourierGalerkinSolver(n, op, control, toler_lin, maxiter, n_devices=n_devices)
@@ -159,7 +160,7 @@ def solve_elastic(
     max_cutbacks: int = 5,
     max_steps:    int = 1000,
     observers:    Sequence[Observer] = (),
-) -> list[IncrementResult]:
+) -> list[IncrementResult[ElasticIncrement]]:
     """
     Mechanical equilibrium on a phase-labelled periodic grid under a
     macroscopic strain, optionally with mixed strain/stress control and load stepping.

@@ -35,7 +35,10 @@ from __future__ import annotations
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator, NamedTuple, Protocol, Sequence, runtime_checkable
+from dataclasses import dataclass
+from typing import Any, Callable, Generic, Iterator, Protocol, Sequence, TypeVar, runtime_checkable
+
+import jax
 
 from jax.errors import ConcretizationTypeError
 
@@ -55,11 +58,18 @@ class Solution(Protocol):
     def converged(self) -> _Boolable: ...
 
 
-class IncrementResult(NamedTuple):
+S = TypeVar("S", bound=Solution)
+
+
+# A generic dataclass, not a NamedTuple (generic only from Python 3.11); a
+# pytree like one, so results still leave jit/vmap.
+@jax.tree_util.register_dataclass
+@dataclass(frozen=True)
+class IncrementResult(Generic[S]):
     step:      int       # increment number, from first_step (default 1)
     t:         float     # load parameter reached (solve_path: the path value)
     dt:        float     # this increment's size (solve_path: signed)
-    solution:  Solution  # what solve_fn(t) returned
+    solution:  S         # what solve_fn(t) returned
     wall_time: float     # solve seconds, all attempts of this increment
 
 
@@ -95,8 +105,8 @@ def _accept(mon: Monitor, observers: Sequence[Observer], result: IncrementResult
                 hook(result)
 
 
-def _solve_attempt(mon: Monitor, solve_fn: Callable[[float], Solution], t: float, dt: float,
-                   attempt: int) -> tuple[Solution, bool | None, float]:
+def _solve_attempt(mon: Monitor, solve_fn: Callable[[float], S], t: float, dt: float,
+                   attempt: int) -> tuple[S, bool | None, float]:
     """One ``solve_fn`` call as a "solve" stage; ``bool(sol.converged)`` forces
     the result to the host, so the stage time is the solve's. ``converged`` is
     None when traced (jit/vmap)."""
@@ -107,7 +117,8 @@ def _solve_attempt(mon: Monitor, solve_fn: Callable[[float], Solution], t: float
         except ConcretizationTypeError:
             converged = None
         if mon.enabled("solve"):
-            statuses = sol.statuses() if converged is not None and hasattr(sol, "statuses") else {}
+            get_statuses = getattr(sol, "statuses", None)
+            statuses = get_statuses() if converged is not None and get_statuses is not None else {}
             st.note("  ".join(format_status(k, v) for k, v in statuses.items())
                     or f"converged={converged}")
     return sol, converged, st.elapsed
@@ -121,10 +132,10 @@ def _require_concrete(converged: bool | None, stepping: str) -> bool:
 
 
 def solve_fixed(
-    solve_fn:  Callable[[float], Solution],
+    solve_fn:  Callable[[float], S],
     dt:        float,
     observers: Sequence[Observer] = (),
-) -> list[IncrementResult]:
+) -> list[IncrementResult[S]]:
     """
     ``round(1/dt)`` equal increments from 0 to 1 (dt=0.3 gives 3 steps of
     1/3). Raises RuntimeError on the first non-converged increment.
@@ -149,11 +160,11 @@ def solve_fixed(
 
 
 def solve_path(
-    solve_fn:   Callable[[float], Solution],
+    solve_fn:   Callable[[float], S],
     path:       Sequence[float],
     observers:  Sequence[Observer] = (),
     first_step: int = 1,
-) -> list[IncrementResult]:
+) -> list[IncrementResult[S]]:
     """
     One increment per entry of ``path``, in order, with ``t`` the path value
     (any sign, may reverse) and ``dt`` the signed change from the previous
@@ -183,7 +194,7 @@ def solve_path(
 
 
 def solve_automatic(
-    solve_fn:     Callable[[float], Solution],
+    solve_fn:     Callable[[float], S],
     dt_init:      float = 0.1,
     dt_min:       float = 1e-4,
     dt_max:       float = 0.5,
@@ -194,7 +205,7 @@ def solve_automatic(
     observers:    Sequence[Observer] = (),
     t_start:      float = 0.0,
     first_step:   int   = 1,
-) -> list[IncrementResult]:
+) -> list[IncrementResult[S]]:
     """
     Adaptive step from ``t_start`` to 1: grown by ``factor_inc`` after a
     converged increment (capped at ``dt_max``), cut by ``factor_dec`` and
@@ -255,13 +266,13 @@ def solve_automatic(
 
 
 def solve_stepping(
-    solve_fn:  Callable[[float], Solution],
+    solve_fn:  Callable[[float], S],
     stepping:  str,
     observers: Sequence[Observer] = (),
     *,
     dt:        float | None = None,
     **automatic,
-) -> list[IncrementResult]:
+) -> list[IncrementResult[S]]:
     """
     Dispatch on ``stepping``: "single" (one increment at t = 1), "fixed"
     (``solve_fixed`` with ``dt``) or "automatic" (``solve_automatic`` with

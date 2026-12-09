@@ -3,6 +3,8 @@ Fickian (linear) diffusivity, ``J = -D grad c``. Concentration is taken as
 continuous across phase interfaces (equal solubility in every phase).
 """
 
+from collections.abc import Sequence
+
 import jax.numpy as jnp
 
 from materialmodels.base import DiffusivityModel
@@ -43,7 +45,7 @@ class DiffusivityTransverseIsotropic(DiffusivityModel):
     name      : display label
     """
 
-    def __init__(self, D_L: float, D_T: float, fiber_dir: jnp.ndarray | None = None, name: str = ""):
+    def __init__(self, D_L: float, D_T: float, fiber_dir: jnp.ndarray | Sequence[float] | None = None, name: str = ""):
         self.D_L = float(D_L)
         self.D_T = float(D_T)
         self.fiber_dir = (jnp.array([0.0, 0.0, 1.0]) if fiber_dir is None

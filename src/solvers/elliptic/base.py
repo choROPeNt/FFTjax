@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
+from typing import TYPE_CHECKING
+
 import jax.numpy as jnp
 
 from solvers.types import EllipticSolution
+
+if TYPE_CHECKING:
+    from materialmodels.stiffness import StiffnessField
 
 
 class EllipticSolver(ABC):
@@ -20,14 +25,14 @@ class EllipticSolver(ABC):
     @abstractmethod
     def solve(
         self,
-        K_field:   jnp.ndarray,
+        K_field:   StiffnessField | jnp.ndarray,
         grad_bar:  jnp.ndarray,
         flux_goal: jnp.ndarray | None = None,
     ) -> EllipticSolution:
         """
         Parameters
         ----------
-        K_field   : (3, 3, 3, 3, Nv) stiffness or (3, 3, Nv) conductivity
+        K_field   : StiffnessField or (3, 3, 3, 3, Nv) stiffness, or (3, 3, Nv) conductivity
         grad_bar  : (3, 3) or (3,) macroscopic gradient; flux-controlled entries ignored
         flux_goal : macroscopic flux target, flux-controlled entries only (None = 0)
         """

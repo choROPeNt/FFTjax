@@ -256,7 +256,7 @@ def solve_displacement_based_nonlinear(
     local_args:        Tuple = (),
     kernels:           NewtonKernels | None = None,
     state_on_failure:  str = "initial",
-):
+) -> tuple[Any, ...]:
     """
     Newton-outer / CG-inner solve of div(sigma(eps)) = 0 for a nonlinear local
     law, under ``eps_bar`` with optional mixed BC (``control``/``stress_goal``

@@ -282,7 +282,7 @@ class DisplacementBasedSolver(EllipticSolver):
 
     def solve(
         self,
-        K_field:   jnp.ndarray,
+        K_field:   StiffnessField | jnp.ndarray,
         grad_bar:  jnp.ndarray,
         flux_goal: jnp.ndarray | None = None,
     ) -> EllipticSolution:

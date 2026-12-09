@@ -6,6 +6,8 @@ sys.path.insert(0, "src")
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
+from typing import cast
+
 import numpy as np
 
 from descriptors import (
@@ -167,7 +169,7 @@ def test_c2_nonperiodic_matches_pair_count():
 
     g = random_grid((14, 11, 1), p=0.5)
     c2 = two_point_cluster_function(g, g.shape, periodic=False)
-    lab = ndimage.label(g[:, :, 0] == 1)[0]
+    lab = cast(tuple[np.ndarray, int], ndimage.label(g[:, :, 0] == 1))[0]
     for dx, dy in [(0, 0), (2, 1), (-3, 2), (5, -4)]:
         x0, x1, y0, y1 = max(0, -dx), min(14, 14 - dx), max(0, -dy), min(11, 11 - dy)
         a, b = lab[x0:x1, y0:y1], lab[x0 + dx:x1 + dx, y0 + dy:y1 + dy]
