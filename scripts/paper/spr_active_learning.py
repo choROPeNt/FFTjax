@@ -1,7 +1,16 @@
 """
 Structure-property active learning on micrograph SVEs, step by step.
 
-Stage ``describe`` (this script so far): each sample folder (one fiber volume
+Stage ``size``: the SVE edge from the error of the fiber volume content
+(Kanit et al. 2003). For n_sim simulated SVEs per sample (--n-sim) the mean
+FVC has the relative error e_rel(L) = 2 s_phi(L) / (phi_mean sqrt(n_sim)), with
+s_phi the spread of phi over the windows of edge L; --sve-edge auto takes the
+smallest L at which every sample meets --e-rel and still has n_sim windows.
+n_sim is fixed on purpose: over the windows of a fixed set of micrographs
+e_rel grows with L (fewer windows faster than s_phi falls), so the error of
+the whole pool would always pick the smallest window.
+
+Stage ``describe``: each sample folder (one fiber volume
 content, e.g. data/microscopy/RTM_2-2_50) is one ensemble. Every segmented
 micrograph is coarsened to --px-per-d pixels per fiber diameter d and cut into
 non-overlapping SVE windows of edge --sve-edge d. Per window: fiber fraction
@@ -22,10 +31,13 @@ components up to --gmm-max) on the first --gmm-dims PC scores, one per sample
 
 Planned next stage: ``select`` (initial training SVEs spread over the reduced space).
 
-    python scripts/paper/spr_active_learning.py                       # data/microscopy/*
+    python scripts/paper/spr_active_learning.py                       # data/microscopy/*, edge from --e-rel
+    python scripts/paper/spr_active_learning.py --n-sim 100 --e-rel 0.025
     python scripts/paper/spr_active_learning.py --sve-edge 10 --px-per-d 24
 
 Writes to --out (default output/paper/spr_active_learning/):
+    window_size.csv       per sample and edge [d, um of the pixels cut]: windows, phi mean / std, e_rel
+    window_size.png       e_rel over the edge per sample, the target and the chosen edge
     ensemble.npz          windows (N, w, w) uint8, sample, image, phi, n_clusters,
                           r [d], S2, C2, chi = (S2 - phi^2) / (phi - phi^2) (N, nr),
                           settings -- the input of later stages
@@ -66,15 +78,80 @@ def coarsen(mask: np.ndarray, f: int) -> np.ndarray:
     return (mask[:h, :w].reshape(h // f, f, w // f, f).mean(axis=(1, 3)) >= 0.5).astype(np.uint8)
 
 
-def sve_windows(path: Path, px_per_d: float, edge_d: float) -> tuple[list[np.ndarray], float]:
-    """Non-overlapping square SVEs of edge_d fiber diameters, and the fiber diameter in px."""
+def segmentation_grid(path: Path, px_per_d: float) -> tuple[np.ndarray, float]:
+    """Fiber indicator coarsened to px_per_d pixels per fiber diameter, and that diameter in px."""
     labels = read_segmentation(path)
     _, area = np.unique(labels[labels > 0], return_counts=True)
     d_px = 2.0 * np.sqrt(np.median(area) / np.pi)
-    g = coarsen(labels > 0, max(1, int(round(d_px / px_per_d))))
-    w = int(round(edge_d * px_per_d))
+    return coarsen(labels > 0, max(1, int(round(d_px / px_per_d)))), float(d_px)
+
+
+def cut_windows(g: np.ndarray, w: int) -> list[np.ndarray]:
+    """Non-overlapping w x w windows, row by row."""
     return [g[i:i + w, j:j + w] for i in range(0, g.shape[0] - w + 1, w)
-            for j in range(0, g.shape[1] - w + 1, w)], d_px
+            for j in range(0, g.shape[1] - w + 1, w)]
+
+
+Grids = dict[str, list[tuple[str, np.ndarray, float]]]   # sample -> [(image, grid, d_px)]
+
+
+def load_grids(samples: list[str], px_per_d: float) -> Grids:
+    """Every micrograph of every sample as a coarsened grid, read once for all stages."""
+    grids: Grids = {}
+    for sample in map(Path, samples):
+        files = sorted(sample.rglob("*.h5"))
+        print(f"{sample.name}: {len(files)} images", flush=True)
+        grids[sample.name] = [(f.stem, *segmentation_grid(f, px_per_d)) for f in files]
+    return grids
+
+
+def window_size_study(grids: Grids, px_per_d: float, edges: np.ndarray, n_sim: int) -> list[dict]:
+    """Per sample and edge [d]: windows, phi mean / spread over them, and e_rel for n_sim SVEs."""
+    rows = []
+    for name, images in grids.items():
+        for edge in edges:
+            w = int(round(edge * px_per_d))
+            phi = np.array([win.mean() for _, g, _ in images for win in cut_windows(g, w)])
+            if phi.size < 2:
+                continue
+            mean, std = float(phi.mean()), float(phi.std(ddof=1))
+            rows.append({"sample": name, "edge_d": float(edge), "windows": int(phi.size),
+                         "phi_mean": mean, "phi_std": std, "e_rel": 2.0 * std / (mean * np.sqrt(n_sim))})
+    return rows
+
+
+def choose_edge(rows: list[dict], target: float, n_sim: int) -> float | None:
+    """Smallest edge at which every sample meets the target with at least n_sim windows."""
+    names = {r["sample"] for r in rows}
+    for edge in sorted({r["edge_d"] for r in rows}):
+        ok = {r["sample"] for r in rows
+              if r["edge_d"] == edge and r["e_rel"] <= target and r["windows"] >= n_sim}
+        if ok == names:
+            return edge
+    return None
+
+
+def plot_window_size(rows: list[dict], target: float, edge: float | None, n_sim: int,
+                     edge_um, path: Path) -> None:
+    import matplotlib.pyplot as plt
+
+    from utils.plotting import plasma_colors, save_figure, use_style
+
+    use_style()
+    names = list(dict.fromkeys(r["sample"] for r in rows))
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    for c, name in zip(plasma_colors(len(names)), names):
+        rs = [r for r in rows if r["sample"] == name]
+        ax.plot([r["edge_d"] for r in rs], [100 * r["e_rel"] for r in rs], color=c, label=nominal(name))
+    ax.axhline(100 * target, color="k", lw=0.8, ls="--", label=f"target {100 * target:g} %")
+    if edge is not None:
+        size = f"{edge:g} d" + (f" = {edge_um(edge):.1f} um" if edge_um else "")
+        ax.axvline(edge, color="k", lw=0.8, ls=":", label=f"chosen edge {size}")
+    ax.set_xlabel("SVE edge [d]")
+    ax.set_ylabel("relative error of the mean FVC e_rel [%]")
+    ax.set_title(f"Window size for n_sim = {n_sim} SVEs per sample")
+    ax.legend()
+    save_figure(fig, path, dpi=150)
 
 
 def describe_window(win: np.ndarray, r_grid: np.ndarray, px_per_d: float) -> dict:
@@ -90,18 +167,17 @@ def describe_window(win: np.ndarray, r_grid: np.ndarray, px_per_d: float) -> dic
     }
 
 
-def build_ensemble(samples: list[str], px_per_d: float, edge_d: float, r_grid: np.ndarray) -> dict:
+def build_ensemble(grids: Grids, px_per_d: float, edge_d: float, r_grid: np.ndarray) -> dict:
     """All SVEs of all samples with their descriptors, stacked."""
     rec = {k: [] for k in ("windows", "sample", "image", "phi", "n_clusters", "S2", "C2")}
-    for sample in map(Path, samples):
-        files = sorted(sample.rglob("*.h5"))
-        print(f"{sample.name}: {len(files)} images", flush=True)
-        for f in files:
-            for win in sve_windows(f, px_per_d, edge_d)[0]:
+    w = int(round(edge_d * px_per_d))
+    for name, images in grids.items():
+        for image, g, _ in images:
+            for win in cut_windows(g, w):
                 desc = describe_window(win, r_grid, px_per_d)
                 rec["windows"].append(win)
-                rec["sample"].append(sample.name)
-                rec["image"].append(f.stem)
+                rec["sample"].append(name)
+                rec["image"].append(image)
                 for k in ("phi", "n_clusters", "S2", "C2"):
                     rec[k].append(desc[k])
     ens = {k: np.asarray(v) for k, v in rec.items()}
@@ -169,7 +245,7 @@ def plot(ens: dict, r_grid: np.ndarray, path: Path) -> None:
             lo, hi = np.percentile(ens[key][m], [5, 95], axis=0)
             ax.fill_between(r_grid, lo, hi, color=c, alpha=0.2, lw=0)
             ax.plot(r_grid, ens[key][m].mean(axis=0), color=c, label=label)
-        a4.hist(ens["phi"][m], bins=np.linspace(0, 1, 41), density=True, histtype="step",
+        a4.hist(ens["phi"][m], bins=np.linspace(0, 1, 41).tolist(), density=True, histtype="step",
                 color=c, lw=1.5, label=nominal(name))
     a2.axhline(0.0, color="k", lw=0.6)
     for ax, ylab in ((a1, "$S_2(r)$ [-]"), (a2, "$(S_2 - \\phi^2) / (\\phi - \\phi^2)$ [-]"),
@@ -264,7 +340,7 @@ class GMM(NamedTuple):
         return out
 
     def log_pdf(self, X: np.ndarray) -> np.ndarray:
-        return logsumexp(self.component_log_pdf(X), axis=1)
+        return np.asarray(logsumexp(self.component_log_pdf(X), axis=1))
 
     def n_params(self) -> int:
         k, D = self.means.shape
@@ -295,7 +371,7 @@ def fit_gmm(X: np.ndarray, k: int, n_init: int = 10, max_iter: int = 1000, tol: 
                              for j in range(k)])
             g = GMM(nk / N, means, covs)
             lp = g.component_log_pdf(X)                             # E step
-            norm = logsumexp(lp, axis=1)
+            norm = np.asarray(logsumexp(lp, axis=1))
             resp = np.exp(lp - norm[:, None])
             ll = norm.sum()
             if ll - ll_old < tol * abs(ll):
@@ -303,6 +379,7 @@ def fit_gmm(X: np.ndarray, k: int, n_init: int = 10, max_iter: int = 1000, tol: 
             ll_old = ll
         if ll > best_ll:
             best, best_ll = g, ll
+    assert best is not None   # n_init >= 1
     return best
 
 
@@ -333,7 +410,7 @@ def plot_gmm(ens: dict, Z: np.ndarray, fits: dict, pooled: GMM, bics: dict, path
     XX, YY = np.meshgrid(x, y)
     grid = np.column_stack([XX.ravel(), YY.ravel()])
 
-    def density2d(g: GMM) -> np.ndarray:                            # marginal over PC1, PC2
+    def density2d(g: GMM) -> tuple[np.ndarray, GMM]:                # marginal over PC1, PC2
         m = GMM(g.weights, g.means[:, :2], g.covariances[:, :2, :2])
         return np.exp(m.log_pdf(grid)).reshape(XX.shape), m
 
@@ -372,7 +449,13 @@ def plot_gmm(ens: dict, Z: np.ndarray, fits: dict, pooled: GMM, bics: dict, path
 def main() -> None:
     p = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     p.add_argument("samples", nargs="*", default=sorted(str(s) for s in Path("data/microscopy").glob("*")))
-    p.add_argument("--sve-edge", type=float, default=10.0, help="SVE edge in fiber diameters (default 10)")
+    p.add_argument("--sve-edge", default="auto",
+                   help="SVE edge in fiber diameters, or auto: from --e-rel and --n-sim (default auto)")
+    p.add_argument("--n-sim", type=int, default=50, help="SVEs simulated per sample (default 50)")
+    p.add_argument("--e-rel", type=float, default=0.05,
+                   help="target relative error of the mean FVC over n_sim SVEs (default 0.05)")
+    p.add_argument("--um-per-px", type=float, default=0.0584,
+                   help="micrograph pixel size, for lengths in um (default 0.0584; 0 = report in d only)")
     p.add_argument("--px-per-d", type=float, default=24.0, help="pixels per fiber diameter (default 24)")
     p.add_argument("--out", default="output/paper/spr_active_learning")
     p.add_argument("--features", choices=list(FEATURES), default="chi", help="PCA features (default chi)")
@@ -384,6 +467,41 @@ def main() -> None:
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+
+    # ---- stage size --------------------------------------------------------
+    grids = load_grids(args.samples, args.px_per_d)
+    # Window lengths in um from the pixels actually cut: the coarsening factor is
+    # rounded (118 px per d -> 5, i.e. 23.7 coarse px per d, not --px-per-d).
+    factor = np.median([max(1, round(d / args.px_per_d)) for images in grids.values() for _, _, d in images])
+    px_um = factor * args.um_per_px if args.um_per_px > 0 else None
+    edge_um = (lambda e: round(e * args.px_per_d) * px_um) if px_um else None
+    edge_max = max(min(g.shape) for images in grids.values() for _, g, _ in images) / args.px_per_d
+    study = window_size_study(grids, args.px_per_d, np.arange(2.0, edge_max + 1e-9, 0.5), args.n_sim)
+    chosen = choose_edge(study, args.e_rel, args.n_sim)
+    if args.sve_edge == "auto":
+        if chosen is None:
+            sys.exit(f"no SVE edge up to {edge_max:.1f} d meets e_rel <= {args.e_rel:g} for n_sim = "
+                     f"{args.n_sim} in every sample: raise --e-rel or --n-sim, or set --sve-edge")
+        args.sve_edge = chosen
+    else:
+        args.sve_edge = float(args.sve_edge)
+    if edge_um:
+        for r in study:
+            r["edge_um"] = edge_um(r["edge_d"])
+    write_csv(out / "window_size.csv", study)
+    plot_window_size(study, args.e_rel, args.sve_edge, args.n_sim, edge_um, out / "window_size.png")
+
+    um = (lambda e: f" = {edge_um(e):.1f} um") if edge_um else (lambda e: "")
+    print(f"\nSVE edge for e_rel <= {100 * args.e_rel:g} % with n_sim = {args.n_sim} per sample")
+    print(f"  smallest edge meeting it: " + (f"{chosen:g} d{um(chosen)}" if chosen is not None else "none"))
+    print(f"  using {args.sve_edge:g} d{um(args.sve_edge)}")
+    for r in study:
+        if r["edge_d"] == args.sve_edge:
+            print(f"  {nominal(r['sample']):<6s} {r['windows']:>5d} windows  phi {r['phi_mean']:.3f} "
+                  f"± {r['phi_std']:.3f}  e_rel {100 * r['e_rel']:.2f} %")
+    print(f"-> {out}/window_size.csv, window_size.png")
+
+    # ---- stage describe ----------------------------------------------------
     settings = json.dumps({k: v for k, v in vars(args).items() if k in ("samples", "sve_edge", "px_per_d")})
     cache = out / "ensemble.npz"
     if cache.exists() and not args.recompute and str(np.load(cache)["settings"]) == settings:
@@ -393,7 +511,7 @@ def main() -> None:
         ens.pop("settings")
     else:
         r_grid = np.linspace(0.0, args.sve_edge / 2, 61)
-        ens = build_ensemble(args.samples, args.px_per_d, args.sve_edge, r_grid)
+        ens = build_ensemble(grids, args.px_per_d, args.sve_edge, r_grid)
         np.savez_compressed(cache, r=r_grid, settings=settings, **ens)
 
     summary = summarize(ens, r_grid)
