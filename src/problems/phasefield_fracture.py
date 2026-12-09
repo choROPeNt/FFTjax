@@ -29,7 +29,7 @@ from post.fields import field_to_grid, homogenize, macroscopic_response, mechani
 from problems.utils.incremental import IncrementResult, Observer, solve_stepping
 from problems.elastic import elastic_solver_from_op
 from solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
-from solvers.fixed_point.anderson import build_accelerator
+from solvers.fixed_point.anderson import Accelerator, build_accelerator
 from solvers.elliptic.scalar import solve_damage_helmholtz_bounded, solve_damage_helmholtz_cg
 from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL
 from solvers.types import EllipticSolution, SolveStatus
@@ -110,7 +110,7 @@ class PhaseFieldFractureIncrement(NamedTuple):
     def macroscopic(self) -> dict[str, Any]:
         """Homogenized response plus damage (and plastic strain) mean/max."""
         scalars = {"damage": self.d}
-        if self.plastic:
+        if self.alpha is not None:
             scalars["plastic_strain"] = self.alpha
         return macroscopic_response(*homogenize(self.eps, self.sigma), scalars=scalars)
 
@@ -129,7 +129,7 @@ class PhaseFieldFractureIncrement(NamedTuple):
         """What a restart needs beyond ``fields`` (utils.io.reader.
         read_phasefield_fracture_checkpoint): "history" (H) and "eps_p" (Voigt)."""
         fields = {"history": np.asarray(self.H).reshape(n).astype(np.float64)}
-        if self.plastic:
+        if self.eps_p is not None:
             fields["eps_p"] = to_voigt(field_to_grid(self.eps_p, n)).astype(np.float64)
         return fields
 
@@ -219,9 +219,11 @@ def prepare_phasefield_fracture(
         _require_newton_compatible(formulation, materials)
         update, drive, state0 = assemble_inelastic_pff_local_update(materials, phase)
 
-        def nl_local_update(eps_field, state, d_field):
+        def _nl_update(eps_field, state, d_field):
             # d is an ARGUMENT, never captured: one compilation for every sweep.
             return update(eps_field, d_field, state)
+
+        nl_local_update = _nl_update
 
         nl_driving_force = jax.jit(drive)
         # Fixed elastic reference for the CG preconditioner -- see
@@ -294,7 +296,7 @@ def solve_phasefield_fracture(
     state_init:   object | None = None,
     toler_nr:     float = 1e-8,
     maxiter_nr:   int = 50,
-    accelerator:  object | None = None,
+    accelerator:  Accelerator | None = None,
     d_cap:        float = 1.0,
     eps_init:     jnp.ndarray | None = None,
     line_search:  int = 0,
@@ -427,7 +429,7 @@ def _staggered_loop(
     mechanics: str = "linear",
     nl_local_update=None, nl_driving_force=None, state_init=None,
     toler_nr: float = 1e-8, maxiter_nr: int = 50, C0=None,
-    accelerator=None, d_cap: float = 1.0, eps_init=None,
+    accelerator: Accelerator | None = None, d_cap: float = 1.0, eps_init=None,
     line_search: int = 0, linear_solver: str = "cg",
     damage_bounds: str = "clip", irreversibility: str = "sweep",
     newton_kernels=None,
@@ -498,11 +500,12 @@ def _staggered_loop(
             d_prev_st = d_st
 
             if mechanics == "newton":
+                assert nl_local_update is not None
                 # state_on_failure="trial": a failed Newton otherwise returns the
                 # increment-START state, and psi+ / W_p built from it make H jump on every
                 # converged sweep (60^3 bi cell: a four-sweep cycle for 168 sweeps).
-                eps, sigma, state_new, converged_mech, iter_nr, res_nr = (
-                    solve_displacement_based_nonlinear(
+                eps, sigma, state_new, converged_mech, iter_nr, res_nr = cast(
+                    tuple[Any, ...], solve_displacement_based_nonlinear(
                         n, xi_flat, eps_bar, nl_local_update, state_init,
                         toler_lin=toler_lin, maxiter_lin=maxiter_cg,
                         toler_nr=toler_nr, maxiter_nr=maxiter_nr, C0=C0,
@@ -523,6 +526,7 @@ def _staggered_loop(
                 eps_bar_free_st = control_arr * eps_bar_cur
                 state_st = state_new
             else:
+                assert elastic_solver is not None
                 _, C_eff = pff_local_update(eps_prev, d_st)
                 mech_sol = elastic_solver.solve(C_eff, eps_bar, stress_goal_arr)
                 eps, sigma, delta = mech_sol.grad, mech_sol.flux, mech_sol.delta
@@ -533,8 +537,10 @@ def _staggered_loop(
 
             if mechanics == "newton":
                 # From the materials: psi+ of the ELASTIC strain plus each phase's beta_p W_p.
+                assert nl_driving_force is not None
                 drive, psi_pos = nl_driving_force(eps, state_st)
             else:
+                assert pff_driving_force is not None
                 drive = pff_driving_force(eps)
                 psi_pos = drive
             if irreversibility == "increment":
@@ -638,8 +644,11 @@ def _staggered_loop(
                 err_rel = diff / (jnp.max(jnp.abs(d_st)) + 1e-30)
                 staggered_converged = jnp.logical_or(err_abs < toler_st_abs, err_rel < toler_st_rel)
 
-    eps_p_out, alpha_out, W_p_out = (
-        state_st if mechanics == "newton" else (None, None, None))
+    if mechanics == "newton":
+        assert state_st is not None
+        eps_p_out, alpha_out, W_p_out = state_st
+    else:
+        eps_p_out = alpha_out = W_p_out = None
     if mechanics == "newton":
         # Newton path: fold the mechanical result into the increment's convergence,
         # so the stepper cuts back instead of accepting a non-equilibrium state
@@ -832,7 +841,7 @@ def solve_phasefield_fracture_incremental(
     linear_solver: str = "cg",
     damage_bounds: str = "clip",
     irreversibility: str = "sweep",
-    accelerator:  str | object | None = None,
+    accelerator:  str | Accelerator | None = None,
     accel_depth:  int = 5,
     accel_beta:   float = 1.0,
     d_cap:        float = 1.0,
@@ -884,7 +893,7 @@ def solve_phasefield_fracture_incremental(
             "their increments out from t = 0"
         )
     if accelerator is None or isinstance(accelerator, str):
-        kw = {"depth": accel_depth}
+        kw: dict[str, Any] = {"depth": accel_depth}
         if accelerator is not None and str(accelerator).lower() == "anderson":
             kw["beta"] = accel_beta
         accel = build_accelerator(accelerator, **kw)

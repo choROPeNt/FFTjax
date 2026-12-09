@@ -35,7 +35,7 @@ from __future__ import annotations
 import numpy as np
 
 
-class _AccelBase:
+class Accelerator:
     """
     History, clamping and safeguard shared by both accelerators; subclasses
     implement ``_extrapolate(x, g)`` (None falls back to Picard).
@@ -149,7 +149,7 @@ class _AccelBase:
                 f"rejected={self.n_rejected})")
 
 
-class AndersonAccelerator(_AccelBase):
+class AndersonAccelerator(Accelerator):
     """
     Anderson mixing, Type-II (Walker & Ni 2011).
 
@@ -158,7 +158,7 @@ class AndersonAccelerator(_AccelBase):
     depth : history window (1 = Picard)
     beta  : damping in (0, 1]; lower trades rate for robustness at snap-through
     reg   : Tikhonov parameter, relative to trace(dF^T dF)/m
-    bounds, safeguard_factor : see _AccelBase
+    bounds, safeguard_factor : see Accelerator
     """
 
     def __init__(self, depth: int = 5, beta: float = 1.0, reg: float = 1e-10,
@@ -196,7 +196,7 @@ class AndersonAccelerator(_AccelBase):
         return x_k + self.beta * f_k - (dX + self.beta * dF) @ gamma
 
 
-class NGMRESAccelerator(_AccelBase):
+class NGMRESAccelerator(Accelerator):
     """
     Nonlinear GMRES: alpha = argmin ||F alpha||^2 s.t. 1^T alpha = 1, i.e.
     alpha = (F^T F + reg I)^-1 1 / 1^T (F^T F + reg I)^-1 1, next iterate
@@ -206,7 +206,7 @@ class NGMRESAccelerator(_AccelBase):
     ----------
     depth : history window (1 = Picard)
     reg   : Tikhonov parameter, relative to trace(F^T F)/m
-    bounds, safeguard_factor : see _AccelBase
+    bounds, safeguard_factor : see Accelerator
     """
 
     def _extrapolate(self):
@@ -236,7 +236,7 @@ _ACCELERATORS = {
 }
 
 
-def build_accelerator(kind: str | None, **kwargs):
+def build_accelerator(kind: str | None, **kwargs) -> Accelerator | None:
     """
     Accelerator by name, for configs: None/"none"/"picard" -> None (plain
     staggering), "anderson" -> AndersonAccelerator, "ngmres" ->

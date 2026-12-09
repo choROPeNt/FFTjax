@@ -73,7 +73,7 @@ def _kernel_config(n, control, maxiter_lin, n_devices, linear_solver):
 
 def build_newton_kernels(
     n:             Tuple[int, ...],
-    local_update:  Callable[..., Tuple[jnp.ndarray, jnp.ndarray, Any]],
+    local_update:  Callable[..., Tuple[jnp.ndarray, Any, Any]],
     control:       Tuple[Tuple[int, ...], ...] | None = None,
     maxiter_lin:   int = 1000,
     n_devices:     int | None = None,
@@ -238,7 +238,7 @@ def solve_displacement_based_nonlinear(
     n:                 Tuple[int, ...],
     xi_flat:           jnp.ndarray,
     eps_bar:           jnp.ndarray,
-    local_update:      Callable[[jnp.ndarray, Any], Tuple[jnp.ndarray, jnp.ndarray, Any]],
+    local_update:      Callable[..., Tuple[jnp.ndarray, Any, Any]],
     state_init:        Any,
     toler_lin:         float = 1e-6,
     maxiter_lin:       int = 1000,
