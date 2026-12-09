@@ -60,7 +60,7 @@ def solve_damage_helmholtz_cg(
                viscous term vanishes at the fixed point. Default of d_floor, x0
     d_floor  : (Nv,) irreversibility floor (None = d_prev)
     x0       : (Nv,) CG initial guess (None = d_floor)
-    toler_cg : CG relative tolerance
+    toler_cg : CG tolerance relative to the initial residual |b - A x0|
     maxiter  : CG cap (static)
     eta, dt  : viscosity and step
     k        : residual stiffness, scalar or (Nv,); must match the one that
@@ -92,9 +92,12 @@ def solve_damage_helmholtz_cg(
         def P_op(v):
             return slab.ifft(slab.fft(v) / P_denom)
 
-        bb = driving + eta_dt * d_prev
-        d_cg, status = slab.cg(A_op, bb, x0, toler_cg, maxiter, M=P_op)
-        return jnp.clip(jnp.maximum(floor, d_cg), 0.0, 1.0), status
+        # Solved for the correction from x0, so toler_cg is relative to the
+        # initial residual: relative to |b|, a crack's large H dominates |b|
+        # and the warm start passes with the bulk unsolved.
+        r0 = driving + eta_dt * d_prev - A_op(x0)
+        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), toler_cg, maxiter, M=P_op)
+        return jnp.clip(jnp.maximum(floor, x0 + delta), 0.0, 1.0), status
 
     return run_on_slabs(solve, n, n_devices, (driving, d_prev, floor, x0, P_denom, xi_sq),
                         in_ndims=(1,) * 6, out_ndims=(1, None))
@@ -150,9 +153,12 @@ def _solve_damage_helmholtz_cg_het(
         def P_op(v):
             return slab.ifft(slab.fft(v) / P_denom)
 
-        bb = driving + eta_dt * d_prev
-        d_cg, status = slab.cg(A_op, bb, x0, toler_cg, maxiter, M=P_op)
-        return jnp.clip(jnp.maximum(floor, d_cg), 0.0, 1.0), status
+        # Solved for the correction from x0, so toler_cg is relative to the
+        # initial residual: relative to |b|, a crack's large H dominates |b|
+        # and the warm start passes with the bulk unsolved.
+        r0 = driving + eta_dt * d_prev - A_op(x0)
+        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), toler_cg, maxiter, M=P_op)
+        return jnp.clip(jnp.maximum(floor, x0 + delta), 0.0, 1.0), status
 
     return run_on_slabs(solve, n, n_devices, (iq, Gc, driving, d_prev, floor, x0, P_denom),
                         in_ndims=(2,) + (1,) * 6, out_ndims=(1, None))
@@ -194,7 +200,9 @@ def _bounded_damage_reduced_cg(driving, Gc, d_prev, eta_dt, l0, free, fixed, x0,
         return jnp.where(free, ifft_(fft_(jnp.where(free, v, 0.0)) / P_denom), v)
 
     rhs = jnp.where(free, bb - A(fixed), fixed)
-    d, status = cg_solve(A_red, rhs, x0, toler_cg, maxiter, M=M_red)
+    # Correction from x0, as in solve_damage_helmholtz_cg
+    delta, status = cg_solve(A_red, rhs - A_red(x0), jnp.zeros_like(x0), toler_cg, maxiter, M=M_red)
+    d = x0 + delta
     return d, A(d) - bb, status
 
 
