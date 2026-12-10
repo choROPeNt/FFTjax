@@ -184,6 +184,7 @@ def solve_lippmann_schwinger_mixed_bc(
     maxiter_outer:     int = 50,
     C0:                jnp.ndarray | None = None,
     n_devices:       int | None = None,
+    prestress:         jnp.ndarray | None = None,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus, int]:
     """
     Mixed strain/stress BC by outer correction of ``eps_bar`` (Michel et al 1999).
@@ -204,6 +205,8 @@ def solve_lippmann_schwinger_mixed_bc(
     C0                   : (3, 3, 3, 3) stiffness for M; default the
                            anisotropic voxel mean of C_field
     n_devices            : device cap for domain decomposition (None = all)
+    prestress            : (3, 3, Nv) tau in sigma = C : eps - tau, e.g. C : eps*
+                           of an eigenstrain (None = 0)
 
     Returns
     -------
@@ -215,11 +218,16 @@ def solve_lippmann_schwinger_mixed_bc(
     """
     pairs = _active_pairs(control)
 
-    if not pairs:
+    # The inner solve's field stress goal is exactly the prestress: Gamma0(C : eps - tau) = 0.
+    def inner(eps_bar):
         eps, sigma, delta, status = solve_lippmann_schwinger(
-            n, C_field, green_op, eps_bar_guess, toler_lin=toler_lin, maxiter=maxiter,
-            n_devices=n_devices,
+            n, C_field, green_op, eps_bar, stress_goal=prestress, toler_lin=toler_lin,
+            maxiter=maxiter, n_devices=n_devices,
         )
+        return eps, sigma if prestress is None else sigma - prestress, delta, status
+
+    if not pairs:
+        eps, sigma, delta, status = inner(eps_bar_guess)
         return eps, sigma, delta, eps_bar_guess, status, 1
 
     # The anisotropic voxel mean, not green_op's isotropized reference medium:
@@ -237,10 +245,7 @@ def solve_lippmann_schwinger_mixed_bc(
     cg_iterations = 0
 
     for it in range(1, maxiter_outer + 1):
-        eps, sigma, delta, status = solve_lippmann_schwinger(
-            n, C_field, green_op, eps_bar, toler_lin=toler_lin, maxiter=maxiter,
-            n_devices=n_devices,
-        )
+        eps, sigma, delta, status = inner(eps_bar)
         cg_iterations = cg_iterations + status.iterations
         sigma_mean = jnp.mean(sigma, axis=-1)
         resid = sm2sv(macro_stress_goal - sigma_mean, pairs)
@@ -287,12 +292,14 @@ class LippmannSchwingerSolver(EllipticSolver):
         K_field:   StiffnessField | jnp.ndarray,
         grad_bar:  jnp.ndarray,
         flux_goal: jnp.ndarray | None = None,
+        prestress: jnp.ndarray | None = None,
     ) -> EllipticSolution:
+        """``prestress``: (3, 3, Nv) tau in sigma = C : eps - tau (None = 0)."""
         sg = jnp.zeros((3, 3)) if flux_goal is None else flux_goal
         eps, sigma, delta, eps_bar_out, status, _ = solve_lippmann_schwinger_mixed_bc(
             self.n, K_field, self.green_op, self.control, grad_bar, sg,
             toler_lin=self.toler_lin, maxiter=self.maxiter,
             toler_outer=self.toler_outer, maxiter_outer=self.maxiter_outer, C0=self.C0,
-            n_devices=self.n_devices,
+            n_devices=self.n_devices, prestress=prestress,
         )
         return EllipticSolution(eps, sigma, delta, eps_bar_out, status)

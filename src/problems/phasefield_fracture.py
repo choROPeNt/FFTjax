@@ -4,7 +4,8 @@ staggered loop for one prescribed macroscopic strain (one increment).
 
 Amor split, AT2 degradation and hybrid irreversibility (Schneider & Kaestner
 2025); a stateful phase-field material (PhaseFieldDruckerPrager) switches the
-mechanical sub-solve to the Newton driver. The caller carries (d, H) and the
+mechanical sub-solve to the Newton driver. An eigenstrain eps* (e.g. cure
+residual stresses) enters as sigma = sigma(eps - eps*, d). The caller carries (d, H) and the
 plastic state across increments; solve_phasefield_fracture_incremental does so over
 problems.utils.incremental.
 """
@@ -23,6 +24,7 @@ from materialmodels.assembly import (assemble_C_field,
                                      assemble_pff_local_update)
 from materialmodels.phasefield.degradation import Gc_field, k_res_field
 from materialmodels.phasefield.driving_force import update_history_hybrid
+from materialmodels.stiffness import as_stiffness
 from operators.galerkin import build_galerkin_projector
 from operators.green import build_freq_grid, build_reference_green_operator
 from post.fields import field_to_grid, homogenize, macroscopic_response, mechanical_fields, to_voigt
@@ -31,6 +33,7 @@ from problems.elastic import elastic_solver_from_op
 from solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
 from solvers.fixed_point.anderson import Accelerator, build_accelerator
 from solvers.elliptic.scalar import solve_damage_helmholtz_bounded, solve_damage_helmholtz_cg
+from solvers.elliptic.vector.lippmann_schwinger import LippmannSchwingerSolver
 from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL
 from solvers.types import EllipticSolution, SolveStatus
 from utils.monitor import Monitor, format_status, get_monitor
@@ -77,7 +80,7 @@ class PhaseFieldFractureIncrement(NamedTuple):
 
     @property
     def eps(self) -> jnp.ndarray:
-        """(3, 3, Nv) degraded strain."""
+        """(3, 3, Nv) total strain (eigenstrain included)."""
         return self.mechanics.grad
 
     @property
@@ -304,6 +307,7 @@ def solve_phasefield_fracture(
     damage_bounds: str = "clip",
     irreversibility: str = "sweep",
     setup:        PhaseFieldFractureSetup | None = None,
+    eps_star:     jnp.ndarray | None = None,
 ) -> PhaseFieldFractureIncrement:
     """
     One staggered mechanics/phase-field increment. Per sweep: degraded tangent
@@ -367,6 +371,8 @@ def solve_phasefield_fracture(
     state_init  : plastic state (eps_p, alpha, W_p) of the previous increment
     toler_nr, maxiter_nr : Newton tolerance and cap
     setup       : PhaseFieldFractureSetup from prepare_phasefield_fracture for this problem
+    eps_star    : (3, 3, Nv) eigenstrain: stress and driving force from eps - eps*
+                  (None = 0); linear path and lippmann_schwinger only
 
     Returns
     -------
@@ -416,7 +422,7 @@ def solve_phasefield_fracture(
         newton_kernels=setup.newton_kernels,
         accelerator=accelerator, d_cap=d_cap, eps_init=eps_init,
         line_search=line_search, linear_solver=linear_solver,
-        damage_bounds=damage_bounds, irreversibility=irreversibility,
+        damage_bounds=damage_bounds, irreversibility=irreversibility, eps_star=eps_star,
     )
 
 
@@ -433,6 +439,7 @@ def _staggered_loop(
     line_search: int = 0, linear_solver: str = "cg",
     damage_bounds: str = "clip", irreversibility: str = "sweep",
     newton_kernels=None,
+    eps_star=None,
 ) -> PhaseFieldFractureIncrement:
     """
     The staggered loop shared by solve_phasefield_fracture (``early_exit``: Python break,
@@ -459,6 +466,10 @@ def _staggered_loop(
         raise ValueError(
             f"unknown mechanics {mechanics!r}, expected 'linear' or 'newton'"
         )
+    if eps_star is not None and (mechanics != "linear" or formulation != "lippmann_schwinger"):
+        raise NotImplementedError(
+            "eps_star needs the linear (non-plastic) path with formulation='lippmann_schwinger', "
+            f"got mechanics={mechanics!r}, formulation={formulation!r}")
     elastic_solver = (elastic_solver_from_op(formulation, n, elastic_op, xi_flat, control,
                                              toler_lin, maxiter_cg)
                       if mechanics == "linear" else None)
@@ -527,8 +538,16 @@ def _staggered_loop(
                 state_st = state_new
             else:
                 assert elastic_solver is not None
-                _, C_eff = pff_local_update(eps_prev, d_st)
-                mech_sol = elastic_solver.solve(C_eff, eps_bar, stress_goal_arr)
+                if eps_star is None:
+                    _, C_eff = pff_local_update(eps_prev, d_st)
+                    mech_sol = elastic_solver.solve(C_eff, eps_bar, stress_goal_arr)
+                else:
+                    # The Amor stress is 1-homogeneous in the elastic strain, so the
+                    # tangent is also the secant: sigma = C_eff : eps - C_eff : eps*.
+                    assert isinstance(elastic_solver, LippmannSchwingerSolver)
+                    _, C_eff = pff_local_update(eps_prev - eps_star, d_st)
+                    mech_sol = elastic_solver.solve(C_eff, eps_bar, stress_goal_arr,
+                                                    prestress=as_stiffness(C_eff).apply(eps_star))
                 eps, sigma, delta = mech_sol.grad, mech_sol.flux, mech_sol.delta
                 eps_bar_cur, mech_status = mech_sol.grad_bar, mech_sol.status
             eps_prev = eps
@@ -541,7 +560,7 @@ def _staggered_loop(
                 drive, psi_pos = nl_driving_force(eps, state_st)
             else:
                 assert pff_driving_force is not None
-                drive = pff_driving_force(eps)
+                drive = pff_driving_force(eps if eps_star is None else eps - eps_star)
                 psi_pos = drive
             if irreversibility == "increment":
                 # History relative to the last accepted increment: a transient sweep cannot
@@ -693,6 +712,7 @@ def solve_phasefield_fracture_fixed(
     toler_st_abs: float = 1e-2,
     toler_st_rel: float = 1e-3,
     maxiter_st:   int = 200,
+    eps_star:     jnp.ndarray | None = None,
 ) -> PhaseFieldFractureIncrement:
     """
     vmap/jit-safe solve_phasefield_fracture: always ``maxiter_st`` sweeps, no early exit,
@@ -748,7 +768,7 @@ def solve_phasefield_fracture_fixed(
         toler_helm=toler_helm, maxiter_helm=maxiter_helm,
         eta=eta, dt=dt, d_thres=d_thres,
         toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
-        early_exit=False,
+        early_exit=False, eps_star=eps_star,
     )
 
 
@@ -777,6 +797,7 @@ def solve_phasefield_fracture_incremental_fixed(
     toler_st_abs: float = 1e-2,
     toler_st_rel: float = 1e-3,
     maxiter_st:   int = 200,
+    eps_star:     jnp.ndarray | None = None,
 ) -> list[PhaseFieldFractureIncrement]:
     """
     vmap/jit-safe solve_phasefield_fracture_incremental(stepping="fixed"), built on
@@ -804,6 +825,7 @@ def solve_phasefield_fracture_incremental_fixed(
             toler_helm=toler_helm, maxiter_helm=maxiter_helm,
             eta=eta, dt=dt_actual, d_thres=d_thres, k_res=k_res,
             toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
+            eps_star=eps_star,
         )
         d, H = sol.d, sol.H
         results.append(sol)
@@ -858,6 +880,7 @@ def solve_phasefield_fracture_incremental(
     eps_init:     jnp.ndarray | None = None,
     t_start:      float = 0.0,
     first_step:   int = 1,
+    eps_star:     jnp.ndarray | None = None,
 ) -> list[IncrementResult[PhaseFieldFractureIncrement]]:
     """
     solve_phasefield_fracture, load-stepped via problems.utils.incremental (as solve_elastic).
@@ -925,7 +948,7 @@ def solve_phasefield_fracture_incremental(
             state_init=_state["plastic"], toler_nr=toler_nr, maxiter_nr=maxiter_nr,
             line_search=line_search, linear_solver=linear_solver,
             damage_bounds=damage_bounds, irreversibility=irreversibility,
-            accelerator=accel, d_cap=d_cap, eps_init=_state["eps"],
+            accelerator=accel, d_cap=d_cap, eps_init=_state["eps"], eps_star=eps_star,
         )
         if accel is not None:
             get_monitor().note(f"accel={accel.n_accelerated}/{accel.n_steps}  rej={accel.n_rejected}",
