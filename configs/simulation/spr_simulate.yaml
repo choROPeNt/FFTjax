@@ -1,0 +1,81 @@
+# Simulation chain of the paper's application study (scripts/paper/spr_simulate.py):
+# optional cure -> transverse tension with PFF -> damage-dependent permeation,
+# per micrograph SVE of scripts/paper/spr_active_learning.py.
+# Units: mm, MPa, N/mm. Values marked TBD are placeholders still to be fixed for the paper.
+
+ensemble: output/paper/spr_active_learning/ensemble.npz
+select: all                 # all | [0, 17, 401] | a text file of indices (--indices overrides)
+
+geometry:
+  window_um: 84.1           # SVE edge of the windows (12 d at 0.292 um/px)
+  coarsen: 2                # block-average factor of the 288 px windows: 144^2, dx = 0.584 um (TBD)
+  boundary: periodic        # periodic | mirrored (doubles the grid)
+  fiber_gap: 1              # min matrix voxels between fibers (instances); 0 = as segmented
+  interphase_um: 0.2        # shell around each fiber, at least one voxel; 0 = none
+
+cure:
+  enabled: true             # --cure / --no-cure override
+  card: configs/materials/rtm6_carbon.yaml
+  cycle: card
+  dt: 5.0                   # min per step
+  max_dT: 2.0               # K per step at most
+  heat: false               # uniform temperature (cure heat: RVE temperature field)
+  toler_lin: 1.0e-8
+  maxiter_lin: 2000
+  write_fields: true
+
+fracture:
+  l0_dx: 2.0                # l0 = l0_dx * dx (or l0: in mm)  TBD
+  eps_xx: 0.04              # transverse strain at t = 1 (from the cured state); a ceiling
+  stop_ratio: 0.1           # stop once <sigma_xx> < stop_ratio * peak (failed); 0 = run to eps_xx
+  materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
+    - model: isotropic_elastic
+      E: 3760.0
+      nu: 0.39
+      strength: 93.0        # MPa -> Gc_eff from the AT2 strength at l0 (Varandas et al. 2020)
+      k_res: 1.0e-6
+      name: epoxy matrix
+    - model: transverse_isotropic
+      E_L: 234.0e3          # AS4 (Varandas et al. 2020)  TBD: AS4 or PX35
+      E_T: 15.0e3
+      G_LT: 15.0e3
+      nu_LT: 0.2
+      nu_TT: 0.0714         # E_T / (2 G_TT) - 1 with G_TT = 7 GPa
+      fiber_dir: [0.0, 0.0, 1.0]
+      k_res: 1.0            # unbreakable
+      Gc: 1.0
+      name: carbon fiber
+    - model: isotropic_elastic
+      E: 9380.0             # between matrix and fiber transverse  TBD
+      nu: 0.3
+      strength: 50.0        # MPa, below the matrix: debonding  TBD
+      k_res: 1.0e-6
+      name: interphase
+  eta: 0.0
+  d_thres: 0.95
+  toler_lin: 1.0e-3
+  maxiter_cg: 1000
+  toler_helm: 1.0e-4
+  maxiter_helm: 300
+  maxiter_st: 200
+  stepping:
+    mode: automatic
+    dt_init: 0.025
+    dt_max: 0.025           # load fraction: 1e-3 strain per increment at most
+    dt_min: 1.0e-4
+    max_cutbacks: 5
+
+permeation:
+  enabled: true
+  contrasts: [1.0e2, 1.0e4, 1.0e6, 1.0e8]   # P_cr / P_m
+  field_contrast: 1.0e8     # written as fields (gradient along y)
+  d_cr: 0.9                 # h = [d >= d_cr]  TBD
+  P_fiber: 0.0              # impermeable
+  P_interphase: 1.0         # as the matrix
+  toler_lin: 1.0e-8
+  maxiter: 5000
+
+devices:
+  decompose: auto
+output: output/paper/spr_simulate
+log_level: increment
