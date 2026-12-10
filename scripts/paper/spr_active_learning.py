@@ -38,7 +38,8 @@ Planned next stage: ``select`` (initial training SVEs spread over the reduced sp
 Writes to --out (default output/paper/spr_active_learning/):
     window_size.csv       per sample and edge [d, um of the pixels cut]: windows, phi mean / std, e_rel
     window_size.png       e_rel over the edge per sample, the target and the chosen edge
-    ensemble.npz          windows (N, w, w) uint8, sample, image, phi, n_clusters,
+    ensemble.npz          windows (N, w, w) uint8, labels (N, w, w) uint16 (fiber instances,
+                          1..k per window), sample, image, phi, n_clusters,
                           r [d], S2, C2, chi = (S2 - phi^2) / (phi - phi^2) (N, nr),
                           settings -- the input of later stages
     ensemble_summary.csv  per sample: windows, phi mean/std, clusters, C2/S2 at r = d
@@ -67,23 +68,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from descriptors import pca, radial_average, two_point_cluster_function, two_point_correlation  # noqa: E402
 from descriptors.correlation import cluster_labels  # noqa: E402
+from generation.instances import coarsen_labels, relabel  # noqa: E402
 from utils.io.reader import read_segmentation  # noqa: E402
 
 
-def coarsen(mask: np.ndarray, f: int) -> np.ndarray:
-    """Block majority over f x f pixels."""
-    if f <= 1:
-        return mask.astype(np.uint8)
-    h, w = (s // f * f for s in mask.shape)
-    return (mask[:h, :w].reshape(h // f, f, w // f, f).mean(axis=(1, 3)) >= 0.5).astype(np.uint8)
-
-
 def segmentation_grid(path: Path, px_per_d: float) -> tuple[np.ndarray, float]:
-    """Fiber indicator coarsened to px_per_d pixels per fiber diameter, and that diameter in px."""
+    """Instance labels coarsened to px_per_d pixels per fiber diameter (fiber = labels > 0),
+    and that diameter in px."""
     labels = read_segmentation(path)
     _, area = np.unique(labels[labels > 0], return_counts=True)
     d_px = 2.0 * np.sqrt(np.median(area) / np.pi)
-    return coarsen(labels > 0, max(1, int(round(d_px / px_per_d)))), float(d_px)
+    return coarsen_labels(labels, max(1, int(round(d_px / px_per_d)))), float(d_px)
 
 
 def cut_windows(g: np.ndarray, w: int) -> list[np.ndarray]:
@@ -92,7 +87,7 @@ def cut_windows(g: np.ndarray, w: int) -> list[np.ndarray]:
             for j in range(0, g.shape[1] - w + 1, w)]
 
 
-Grids = dict[str, list[tuple[str, np.ndarray, float]]]   # sample -> [(image, grid, d_px)]
+Grids = dict[str, list[tuple[str, np.ndarray, float]]]   # sample -> [(image, labels, d_px)]
 
 
 def load_grids(samples: list[str], px_per_d: float) -> Grids:
@@ -111,7 +106,7 @@ def window_size_study(grids: Grids, px_per_d: float, edges: np.ndarray, n_sim: i
     for name, images in grids.items():
         for edge in edges:
             w = int(round(edge * px_per_d))
-            phi = np.array([win.mean() for _, g, _ in images for win in cut_windows(g, w)])
+            phi = np.array([(win > 0).mean() for _, g, _ in images for win in cut_windows(g, w)])
             if phi.size < 2:
                 continue
             mean, std = float(phi.mean()), float(phi.std(ddof=1))
@@ -169,13 +164,15 @@ def describe_window(win: np.ndarray, r_grid: np.ndarray, px_per_d: float) -> dic
 
 def build_ensemble(grids: Grids, px_per_d: float, edge_d: float, r_grid: np.ndarray) -> dict:
     """All SVEs of all samples with their descriptors, stacked."""
-    rec = {k: [] for k in ("windows", "sample", "image", "phi", "n_clusters", "S2", "C2")}
+    rec = {k: [] for k in ("windows", "labels", "sample", "image", "phi", "n_clusters", "S2", "C2")}
     w = int(round(edge_d * px_per_d))
     for name, images in grids.items():
         for image, g, _ in images:
-            for win in cut_windows(g, w):
+            for lab in cut_windows(g, w):
+                win = (lab > 0).astype(np.uint8)
                 desc = describe_window(win, r_grid, px_per_d)
                 rec["windows"].append(win)
+                rec["labels"].append(relabel(lab))
                 rec["sample"].append(name)
                 rec["image"].append(image)
                 for k in ("phi", "n_clusters", "S2", "C2"):
@@ -504,7 +501,8 @@ def main() -> None:
     # ---- stage describe ----------------------------------------------------
     settings = json.dumps({k: v for k, v in vars(args).items() if k in ("samples", "sve_edge", "px_per_d")})
     cache = out / "ensemble.npz"
-    if cache.exists() and not args.recompute and str(np.load(cache)["settings"]) == settings:
+    cached = np.load(cache) if cache.exists() and not args.recompute else None
+    if cached is not None and str(cached["settings"]) == settings and "labels" in cached:
         print(f"reusing {cache} (--recompute to redo)")
         ens = dict(np.load(cache))
         r_grid = ens.pop("r")
