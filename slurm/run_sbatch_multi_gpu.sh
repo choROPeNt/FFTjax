@@ -6,10 +6,7 @@
 # not the XLA_FLAGS-simulated device count used for local development (see
 # test/test_operators_fft_distributed.py's own docstring for that pattern).
 #
-# #SBATCH directives can't read slurm/.env (it's gitignored/user-specific),
-# so pass --account on submission, e.g.:
-#   sbatch --account="$(grep -oP '(?<=ACCOUNT=").*(?=")' slurm/.env)" slurm/run_sbatch_multi_gpu.sh
-#SBATCH -p capella
+# Submit from the repo root: slurm/submit.sh slurm/run_sbatch_multi_gpu.sh
 #SBATCH -N 1
 #SBATCH -n 1
 #SBATCH --gres=gpu:2
@@ -22,35 +19,7 @@
 
 set -euo pipefail
 
-# Site-/account-specific settings -- not committed, see slurm/.env.example
-# Under sbatch the script runs from a copy in /var/spool/slurmd/, so
-# BASH_SOURCE doesn't point at slurm/ -- resolve from the submit dir instead
-# (submit from the repo root, e.g. `sbatch slurm/run_sbatch_multi_gpu.sh`).
-if [[ -n "${SLURM_SUBMIT_DIR:-}" ]]; then
-    ENV_FILE="$SLURM_SUBMIT_DIR/slurm/.env"
-else
-    ENV_FILE="$(dirname "${BASH_SOURCE[0]}")/.env"
-fi
-if [[ ! -f "$ENV_FILE" ]]; then
-    echo "Missing $ENV_FILE -- copy slurm/.env.example to slurm/.env and fill in your own values." >&2
-    exit 1
-fi
-source "$ENV_FILE"
-: "${PROJECT_DIR:?Set PROJECT_DIR in $ENV_FILE}"
-
-VENV_PATH="${VENV_PATH:-.venv}"
-
-cd "$PROJECT_DIR"
-
-ml release/2026 GCC/14.3.0 Python/3.13.5 OpenMPI/5.0.8 CUDA/13.2.0
-source "$VENV_PATH/bin/activate"
-
-echo '--- Capella multi-GPU batch job starting ---'
-echo Host: "$(hostname)"
-echo Project: "$(pwd)"
-echo Python: "$(command -v python)"
-echo 'CUDA:'
-nvidia-smi || true
+source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
 
 # The distributed test files size their own synthetic grid and skip-guard
 # from DEVICES (same env var they use for local XLA_FLAGS-simulated

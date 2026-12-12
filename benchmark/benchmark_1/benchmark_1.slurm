@@ -1,8 +1,8 @@
 #!/bin/bash
 # Benchmark 1 (single edge notch PFF) three ways in one allocation:
 # CPU single device, CPU sharded over virtual devices, GPU.
-#   sbatch benchmark/benchmark_1/benchmark_1.slurm
-#   LOADING=tension SOLVERS=ls_rotated sbatch benchmark/benchmark_1/benchmark_1.slurm
+#   slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm
+#   LOADING=tension SOLVERS=ls_rotated slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm
 #SBATCH --job-name=fftjax_b1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -11,15 +11,9 @@
 #SBATCH --mem=16G
 #SBATCH --time=6:00:00
 #SBATCH --output=fftjax_b1_%j.log
-##SBATCH --partition=gpu          # cluster specific
-##SBATCH --account=<project>      # cluster specific
 
 set -euo pipefail
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../..}"
-
-# ── environment: adapt to the cluster ──
-# module load CUDA/12.4
-source .venv/bin/activate
+source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
 
 LOADING=${LOADING:-both}
 SOLVERS=${SOLVERS:-all}
@@ -39,7 +33,6 @@ run() {   # run <label> <env...>
 }
 
 echo "label,wall_s" > "$OUT/wall_times.csv"
-nvidia-smi --query-gpu=name,memory.total --format=csv || true
 
 run cpu         JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES=1
 run cpu_sharded JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES="$SHARDS"

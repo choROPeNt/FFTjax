@@ -1,0 +1,46 @@
+#!/bin/bash
+# Benchmark 2 (elastic random fiber RVE, phi sweep x 5 load cases) three ways in
+# one allocation: CPU single device, CPU sharded over virtual devices, GPU.
+# Same seeds and grid in all three runs, so the results must agree.
+#   slurm/submit.sh benchmark/benchmark_2/benchmark_2.slurm
+#   PHI=0.55 LOADING=tension_x slurm/submit.sh benchmark/benchmark_2/benchmark_2.slurm
+#SBATCH --job-name=fftjax_b2
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=6
+#SBATCH --gres=gpu:1
+#SBATCH --mem=32G
+#SBATCH --time=6:00:00
+#SBATCH --output=fftjax_b2_%j.log
+
+set -euo pipefail
+source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
+
+LOADING=${LOADING:-all}
+REALIZATIONS=${REALIZATIONS:-5}
+SEED=${SEED:-0}
+# grids are rounded up to a multiple of SHARDS (< 1.5 % voxel size change) so
+# the sharded run splits fully; the other runs use the same grid
+SHARDS=${SHARDS:-6}
+OUT=output_/benchmark/benchmark_2/slurm_${SLURM_JOB_ID:-local}
+mkdir -p "$OUT"
+args=(--loading "$LOADING" --realizations "$REALIZATIONS" --seed "$SEED" --grid-multiple "$SHARDS")
+[[ -n "${PHI:-}" ]] && args+=(--phi "$PHI")
+
+run() {   # run <label> <env...>
+    local label=$1; shift
+    echo "===== $label: $* ====="
+    local t0=$SECONDS
+    env "$@" python -u benchmark/benchmark_2/elastic_random_periodic.py "${args[@]}" --out "$OUT/$label" \
+        > "$OUT/$label.log" 2>&1 || echo "$label FAILED (see $OUT/$label.log)"
+    echo "$label,$((SECONDS - t0))" | tee -a "$OUT/wall_times.csv"
+}
+
+echo "label,wall_s" > "$OUT/wall_times.csv"
+
+run cpu         JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES=1
+run cpu_sharded JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES="$SHARDS"
+run gpu         JAX_PLATFORMS=cuda
+
+grep -h "Devices" "$OUT"/*.log | sort | uniq -c
+cat "$OUT/wall_times.csv"

@@ -25,6 +25,8 @@ Usage
     python benchmark/benchmark_2/elastic_random_periodic.py
     python benchmark/benchmark_2/elastic_random_periodic.py --phi 0.35
     python benchmark/benchmark_2/elastic_random_periodic.py --loading tension_x --realizations 5
+    python benchmark/benchmark_2/elastic_random_periodic.py --seed 0 --grid-multiple 6 --out output_/b2
+    slurm/submit.sh benchmark/benchmark_2/benchmark_2.slurm   # CPU, CPU-sharded and GPU runs
 """
 
 import os
@@ -48,6 +50,7 @@ from problems.elastic         import solve_elastic
 from problems.utils.loadcases import free_surface_control
 from problems.elastic         import ElasticIncrement
 from utils.io.xdmf_writer     import IncrementalWriter
+from utils.devices            import describe
 
 jax.config.update("jax_enable_x64", True)
 
@@ -97,17 +100,18 @@ def eps_bar_for(i: int, j: int, gamma: float, is_shear: bool) -> jnp.ndarray:
     return eps
 
 
-def build_rve_realizations(phi: float, n_realizations: int = N_REALIZATIONS):
+def build_rve_realizations(phi: float, n_realizations: int = N_REALIZATIONS,
+                           seed: int | None = SEED, grid_multiple: int = 1):
     """Same n_realizations-independent-RVEs-at-fixed-phi pattern as
     archiv/pff_random_periodic.py's own build_rve_realizations, minus the interphase
     this script never uses."""
     phase_raw_list, phi_acts = [], []
     n = L = None
     for i in range(n_realizations):
-        seed_i = None if SEED is None else SEED + i
+        seed_i = None if seed is None else seed + i
         phase_raw, n_i, L_i, phi_act, _centres = make_random_composite_rve(
             phi=phi, r_fiber=R_FIBER, dx=VOX, size_in_r=SIZE_IN_R, nz=20,
-            K=K_PERTURB, seed=seed_i,
+            K=K_PERTURB, seed=seed_i, grid_multiple=grid_multiple,
         )
         if n is None:
             n, L = n_i, L_i
@@ -174,6 +178,7 @@ def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str) -> list[d
 
 
 def main():
+    global output
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--phi", type=float, default=None,
                          help=f"single fibre volume fraction to run (default: sweep {PHI_SWEEP})")
@@ -181,14 +186,22 @@ def main():
                          help="which load case(s) to run (default: all)")
     parser.add_argument("--realizations", type=int, default=N_REALIZATIONS,
                          help=f"random-seed realizations per (loading case, phi) (default: {N_REALIZATIONS})")
+    parser.add_argument("--seed", type=int, default=SEED,
+                         help="seed of realization 0, realization k uses seed + k (default: random)")
+    parser.add_argument("--grid-multiple", type=int, default=1,
+                         help="round Nx, Ny up to a multiple of this, so the grid splits over that many devices")
+    parser.add_argument("--out", default=output, help=f"output folder (default: {output})")
     args = parser.parse_args()
 
+    output = args.out
     os.makedirs(output, exist_ok=True)
     names = list(LOAD_CASES) if args.loading == "all" else [args.loading]
     phis = [args.phi] if args.phi is not None else PHI_SWEEP
 
     for phi in phis:
-        phase_raw_list, n, L, phi_acts = build_rve_realizations(phi, args.realizations)
+        phase_raw_list, n, L, phi_acts = build_rve_realizations(
+            phi, args.realizations, args.seed, args.grid_multiple)
+        print(f"\nDevices: {describe(n)}")
         case_dir = os.path.join(output, f"phi_{phi:.2f}")
         os.makedirs(case_dir, exist_ok=True)
         for name in names:

@@ -69,6 +69,8 @@ Usage
 -----
     python benchmark/benchmark_3/elastic_solve.py --data-dir data/texgen_exports
     python benchmark/benchmark_3/elastic_solve.py --data-dir data/texgen_exports --write-fields
+    python benchmark/benchmark_3/elastic_solve.py --data-dir data/benchmark_3 --solvers ls_rotated --out output_/b3
+    slurm/submit.sh --gres=gpu:4 benchmark/benchmark_3/benchmark_3.slurm   # GPU scaling 1, 2, 4
 
 Prints a summary table (one row per file x solver combination) and writes
 one combined output/benchmark/benchmark_3/results_<date>.json; with
@@ -398,6 +400,7 @@ def print_row(r: dict) -> None:
 
 
 def main():
+    global OUT_DIR
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", required=True,
                          help="directory to scan for *.vtu TexGen exports")
@@ -406,11 +409,16 @@ def main():
                               "(phase, strain, stress, von Mises, displacement); off by "
                               "default, since the write itself costs real time/device "
                               "memory on top of the solve at these grid sizes")
+    parser.add_argument("--solvers", default="all",
+                         help="comma-separated SOLVER_CONFIGS labels, or 'all' (default): "
+                              + ", ".join(c[0] for c in SOLVER_CONFIGS))
+    parser.add_argument("--out", default=OUT_DIR, help=f"output folder (default: {OUT_DIR})")
     parser.add_argument("--single", default=None,
                          help=argparse.SUPPRESS)  # internal: one-run subprocess worker mode
     parser.add_argument("--solver-label", default=None,
                          help=argparse.SUPPRESS)  # internal: paired with --single
     args = parser.parse_args()
+    OUT_DIR = args.out
 
     if args.single is not None:
         # Worker invocation from the subprocess loop below: benchmark
@@ -422,17 +430,24 @@ def main():
         print(json.dumps(bench_one(args.single, label, formulation, scheme, write_fields=args.write_fields)))
         return
 
+    configs = SOLVER_CONFIGS
+    if args.solvers != "all":
+        wanted = {s.strip() for s in args.solvers.split(",")}
+        configs = [c for c in SOLVER_CONFIGS if c[0] in wanted]
+        if missing := wanted - {c[0] for c in configs}:
+            raise SystemExit(f"unknown --solvers {sorted(missing)}, expected {[c[0] for c in SOLVER_CONFIGS]}")
+
     paths = find_vtu_files(args.data_dir)
     if not paths:
         raise SystemExit(f"No .vtu files found in {args.data_dir!r}.")
 
-    print(f"JAX backend: {jax.default_backend()}   device: {jax.devices()[0]}")
+    print(f"JAX backend: {jax.default_backend()} x{jax.local_device_count()}   device: {jax.devices()[0]}")
     dev = device_mem_mb()
     if dev is not None and dev["limit"] is not None:
         print(f"Device allocator limit: {dev['limit'] / 1024:.2f} GiB "
               f"(XLA_PYTHON_CLIENT_MEM_FRACTION={os.environ.get('XLA_PYTHON_CLIENT_MEM_FRACTION', 'default 0.75')})")
     print(f"Found {len(paths)} .vtu file(s) in {args.data_dir}, "
-          f"{len(SOLVER_CONFIGS)} solver config(s) each (one subprocess per run)")
+          f"{len(configs)} solver config(s) each (one subprocess per run)")
     print(f"{'file':<34} {'solver':<13} {'grid':>14} {'read [s]':>9} {'jit [s]':>9} "
           f"{'solve [s]':>9} {'host RSS [MB]':>13} {'device [MB]':>11} "
           f"{'C asm [MB]':>12} {'solve [MB]':>12} {'problem[MB]':>12} "
@@ -441,8 +456,8 @@ def main():
 
     results = []
     for path in paths:
-        for label, formulation, scheme in SOLVER_CONFIGS:
-            cmd = [sys.executable, __file__, "--data-dir", args.data_dir,
+        for label, formulation, scheme in configs:
+            cmd = [sys.executable, __file__, "--data-dir", args.data_dir, "--out", OUT_DIR,
                    "--single", path, "--solver-label", label]
             if args.write_fields:
                 cmd.append("--write-fields")
@@ -474,7 +489,8 @@ def main():
         "materials": {"matrix": {**MATRIX, "name": MATRIX_NAME},
                       "yarn": {**YARN, "name": YARN_NAME, "fiber_dir": "per-voxel, from each .vtu"}},
         "eps_bar": EPS_BAR.tolist(),
-        "solver": {"toler_lin": TOLER_LIN, "maxiter": MAXITER, "configs": SOLVER_CONFIGS},
+        "device_count": jax.local_device_count(),
+        "solver": {"toler_lin": TOLER_LIN, "maxiter": MAXITER, "configs": configs},
         "results": results,
     }
 
