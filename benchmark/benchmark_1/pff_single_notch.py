@@ -60,6 +60,8 @@ Usage
     python benchmark/benchmark_1/pff_single_notch.py --loading tension
     python benchmark/benchmark_1/pff_single_notch.py --loading shear
     python benchmark/benchmark_1/pff_single_notch.py --solvers ls_rotated,galerkin
+    python benchmark/benchmark_1/pff_single_notch.py --out output_/benchmark/benchmark_1/gpu
+    sbatch benchmark/benchmark_1/benchmark_1.slurm     # CPU, CPU-sharded and GPU runs
 """
 
 import os
@@ -86,6 +88,7 @@ from materialmodels.phasefield.isotropic    import PhaseFieldIsotropic
 from post.fields                            import homogenize
 from utils.io.xdmf_writer                   import IncrementalWriter
 from problems.phasefield_fracture           import solve_phasefield_fracture_incremental
+from utils.devices                          import describe
 
 jax.config.update("jax_enable_x64", True)
 
@@ -305,15 +308,19 @@ def print_summary(rows: list[dict]) -> None:
 
 
 def main():
+    global output
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--loading", choices=["tension", "shear", "both"], default="both",
                          help="which loading case(s) to run (default: both, run sequentially)")
     parser.add_argument("--solvers", default="all",
                          help="comma-separated SOLVER_CONFIGS labels to run, or 'all' (default): "
                               + ", ".join(label for label, _, _ in SOLVER_CONFIGS))
+    parser.add_argument("--out", default=output, help=f"output folder (default: {output})")
     args = parser.parse_args()
 
+    output = args.out
     os.makedirs(output, exist_ok=True)
+    print(f"Devices  : {describe(n)}")
     loading_names = list(LOADING_CASES) if args.loading == "both" else [args.loading]
 
     if args.solvers == "all":
