@@ -187,6 +187,20 @@ def solve_mixed_bc_dc_identity(
             float(toler_lin), int(maxiter), resolved_n_devices,
         )
 
+    return _solve_mixed_bc_dc_identity_local(
+        C, elastic_op, jnp.asarray(eps_bar), jnp.asarray(macro_stress_goal), toler_lin,
+        tuple(int(v) for v in n), tuple(tuple(int(c) for c in row) for row in control),
+        int(maxiter),
+    )
+
+
+# Jitted for the same reason as the sharded body below: run eagerly, the CG
+# while_loop is retraced and recompiled on every call (FG slower on GPU than CPU,
+# benchmark_1 job 4657146). toler_lin stays traced.
+@partial(jax.jit, static_argnames=("n", "control", "maxiter"))
+def _solve_mixed_bc_dc_identity_local(C, elastic_op, eps_bar, macro_stress_goal, toler_lin,
+                                      n, control, maxiter):
+    """Single-device body of ``solve_mixed_bc_dc_identity``."""
     Nv = prod(n)
     control_arr = jnp.asarray(control, dtype=eps_bar.dtype)
 

@@ -60,7 +60,7 @@ Usage
     python benchmark/benchmark_1/pff_single_notch.py --loading tension
     python benchmark/benchmark_1/pff_single_notch.py --loading shear
     python benchmark/benchmark_1/pff_single_notch.py --solvers ls_rotated,galerkin
-    python benchmark/benchmark_1/pff_single_notch.py --out output_/benchmark/benchmark_1/gpu
+    python benchmark/benchmark_1/pff_single_notch.py --out output/benchmark/benchmark_1/gpu
     sbatch benchmark/benchmark_1/benchmark_1.slurm     # CPU, CPU-sharded and GPU runs
 """
 
@@ -120,13 +120,23 @@ l0 = 1.0        # mm  — phase-field length scale
 Gc = 2.7        # MPa·mm  (= 2.7 N/mm, AT2 convention from reference)
 d_thres = 0.95  # hybrid irreversibility threshold (Steinke & Kaliske 2019)
 
-toler_lin, maxiter_cg     = 1e-2, 500
-toler_helm, maxiter_helm  = 1e-3, 300
+# Inner solves: relative CG residual |r|/|b| (solvers.krylov.cg). Schneider &
+# Kaestner (2025) give no numeric tolerance for the mechanics or phase-field
+# solve ("standard routines of PETSc"): DAMASK spectral solver (PETSc NGMRES,
+# defaults abs 1e-4 / rel 5e-4 on div(P)) with the iteration cap raised to 2000
+# (Sec. 4.3); phase field by PETSc Anderson mixing at PETSc defaults. They state
+# only the staggered tolerances, eps_a = 1e-2 and eps_r = 1e-3 for the FEM
+# comparison (Sec. 4.1), matched by toler_st_* below. The inner solves are set
+# two orders below toler_st_rel so their error does not pollute the staggered
+# max|delta d| test. Was 1e-2 / 1e-3 (500 / 300 iterations) up to job 4657146.
+# Override with --toler-lin / --toler-helm.
+toler_lin, maxiter_cg     = 1e-5, 2000
+toler_helm, maxiter_helm  = 1e-5, 1000
 dt_step                   = 0.01   # 100 equal steps — see module docstring
 toler_st_abs, toler_st_rel, maxiter_st = 1e-2, 1e-3, 200
 eta = 1e-6   # damage-equation viscous regularisation (Fig. 3b, Schneider & Kästner 2025)
 
-out_root_path = "output_"
+out_root_path = "output"
 output = f"{out_root_path}/benchmark/benchmark_1"
 here   = os.path.dirname(os.path.abspath(__file__))
 
@@ -299,16 +309,21 @@ def print_summary(rows: list[dict]) -> None:
               f"{r['peak_stress_MPa']:>18.2f} {r['eps_at_peak_stress']:>12.2e} "
               f"{r['n_mech_fail']:>10} {r['n_helm_fail']:>10}")
 
+    print(f"\nWritten → {write_summary_csv(rows)}")
+
+
+def write_summary_csv(rows: list[dict]) -> str:
+    """{output}/solver_comparison_summary.csv, read by collect_table.py."""
     summary_path = f"{output}/solver_comparison_summary.csv"
     with open(summary_path, "w", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=rows[0].keys())
         writer.writeheader()
         writer.writerows(rows)
-    print(f"\nWritten → {summary_path}")
+    return summary_path
 
 
 def main():
-    global output
+    global output, toler_lin, toler_helm
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--loading", choices=["tension", "shear", "both"], default="both",
                          help="which loading case(s) to run (default: both, run sequentially)")
@@ -316,9 +331,17 @@ def main():
                          help="comma-separated SOLVER_CONFIGS labels to run, or 'all' (default): "
                               + ", ".join(label for label, _, _ in SOLVER_CONFIGS))
     parser.add_argument("--out", default=output, help=f"output folder (default: {output})")
+    parser.add_argument("--toler-lin", type=float, default=toler_lin,
+                         help=f"mechanics CG relative tolerance (default: {toler_lin:g})")
+    parser.add_argument("--toler-helm", type=float, default=toler_helm,
+                         help=f"damage (Helmholtz) CG relative tolerance (default: {toler_helm:g})")
     args = parser.parse_args()
 
     output = args.out
+    toler_lin, toler_helm = args.toler_lin, args.toler_helm
+    print(f"Tolerances: lin={toler_lin:g} (maxiter {maxiter_cg}), helm={toler_helm:g} "
+          f"(maxiter {maxiter_helm}), staggered abs={toler_st_abs:g} rel={toler_st_rel:g} "
+          f"(maxiter {maxiter_st})")
     os.makedirs(output, exist_ok=True)
     print(f"Devices  : {describe(n)}")
     loading_names = list(LOADING_CASES) if args.loading == "both" else [args.loading]
@@ -356,7 +379,11 @@ def main():
                 "eps_at_peak_stress": peak[eps_key],
                 "n_mech_fail": sum(not h["converged_mech"] for h in history),
                 "n_helm_fail": sum(not h["converged_helm"] for h in history),
+                "toler_lin": toler_lin, "toler_helm": toler_helm,
+                "toler_st_abs": toler_st_abs, "toler_st_rel": toler_st_rel,
             })
+            # Rewritten after every solver: a run that dies later keeps the finished rows.
+            write_summary_csv(summary_rows)
 
         plot_combined(loading_name, case, results)
 

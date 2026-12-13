@@ -67,6 +67,12 @@ def solve_displacement_based(
     C = as_stiffness(C_field)
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
+        # Mean of the unsplit field, before sharding: inside the sharded jit it is
+        # a GSPMD all-reduce independent of the first FFT all-to-all, and XLA CPU
+        # may run the two in a different order per device -> rendezvous deadlock
+        # (40 s timeout) on virtual CPU devices with few threads.
+        if C0 is None:
+            C0 = C.mean()
         return _solve_displacement_based_sharded(
             n, C.shard(resolved_n_devices), shard_x_slabs(xi_flat, resolved_n_devices),
             eps_bar, control, stress_goal, toler_lin, maxiter, C0, resolved_n_devices,
