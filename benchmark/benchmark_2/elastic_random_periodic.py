@@ -25,7 +25,7 @@ Usage
     python benchmark/benchmark_2/elastic_random_periodic.py
     python benchmark/benchmark_2/elastic_random_periodic.py --phi 0.35
     python benchmark/benchmark_2/elastic_random_periodic.py --loading tension_x --realizations 5
-    python benchmark/benchmark_2/elastic_random_periodic.py --seed 0 --grid-multiple 6 --out output_/b2
+    python benchmark/benchmark_2/elastic_random_periodic.py --seed 0 --grid-multiple 6 --out output/b2
     slurm/submit.sh benchmark/benchmark_2/benchmark_2.slurm   # CPU, CPU-sharded and GPU runs
 """
 

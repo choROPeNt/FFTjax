@@ -22,7 +22,7 @@ SEED=${SEED:-0}
 # grids are rounded up to a multiple of SHARDS (< 1.5 % voxel size change) so
 # the sharded run splits fully; the other runs use the same grid
 SHARDS=${SHARDS:-6}
-OUT=output_/benchmark/benchmark_2/slurm_${SLURM_JOB_ID:-local}
+OUT=output/benchmark/benchmark_2/slurm_${SLURM_JOB_ID:-local}
 mkdir -p "$OUT"
 args=(--loading "$LOADING" --realizations "$REALIZATIONS" --seed "$SEED" --grid-multiple "$SHARDS")
 [[ -n "${PHI:-}" ]] && args+=(--phi "$PHI")

@@ -21,7 +21,7 @@ source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
 DATA_DIR=${DATA_DIR:-data/benchmark_3}
 SOLVERS=${SOLVERS:-all}
 SWEEP=${SWEEP:-1}
-OUT=output_/benchmark/benchmark_3/slurm_${SLURM_JOB_ID:-local}
+OUT=output/benchmark/benchmark_3/slurm_${SLURM_JOB_ID:-local}
 mkdir -p "$OUT"
 
 # the GPUs Slurm handed us, as listed in CUDA_VISIBLE_DEVICES

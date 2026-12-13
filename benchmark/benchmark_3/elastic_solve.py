@@ -69,7 +69,7 @@ Usage
 -----
     python benchmark/benchmark_3/elastic_solve.py --data-dir data/texgen_exports
     python benchmark/benchmark_3/elastic_solve.py --data-dir data/texgen_exports --write-fields
-    python benchmark/benchmark_3/elastic_solve.py --data-dir data/benchmark_3 --solvers ls_rotated --out output_/b3
+    python benchmark/benchmark_3/elastic_solve.py --data-dir data/benchmark_3 --solvers ls_rotated --out output/b3
     slurm/submit.sh --gres=gpu:4 benchmark/benchmark_3/benchmark_3.slurm   # GPU scaling 1, 2, 4
 
 Prints a summary table (one row per file x solver combination) and writes
