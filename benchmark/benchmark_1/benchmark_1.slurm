@@ -43,9 +43,10 @@ run() {   # run <label> <env...>
 
 echo "label,wall_s" > "$OUT/wall_times.csv"
 
-run cpu         JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES=1
-run cpu_sharded JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES="$SHARDS"
 run gpu         JAX_PLATFORMS=cuda
+run cpu         JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES=1
+# run cpu_sharded JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES="$SHARDS"
+
 
 grep -h "Devices\|Tolerances" "$OUT"/*.log || true
 cat "$OUT/wall_times.csv"
