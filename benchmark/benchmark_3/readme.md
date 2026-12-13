@@ -1,74 +1,52 @@
-# TexGen VTU Elastic Solve Benchmark
+# Benchmark 3: TexGen weave elastic solves
 
-`elastic_solve.py` runs `problems.elastic.solve_elastic` on every `*.vtu` file in a given
-directory -- TexGen exports of the same geometry family (e.g. different fabric weights or export
-resolutions), each carrying its own per-voxel fiber orientation field (`YarnTangent` or
-`Orientation`, depending on TexGen export version) read via `utils.io.reader.SimulationReader`.
-The yarn phase is `TransverseIsotropic` with
-`fiber_dir` set to that orientation field, so it drives the material automatically -- no
-per-file material config needed.
-
-No `.vtu` data is bundled here (unlike `benchmark_2/assets/`) -- TexGen output is generated
-externally and is typically too large/site-specific to commit. Point `--data-dir` at your own
-export directory.
+`elastic_solve.py` runs `problems.elastic.solve_elastic` on every `*.vtu` TexGen export in a
+directory (smallest first). Each file carries a per-voxel yarn orientation (`YarnTangent` or
+`Orientation`) that orients the transversely isotropic yarn phase in the epoxy matrix. Material
+constants and the load case are `MATRIX`, `YARN` and `EPS_BAR` at the top of the script
+(illustrative carbon/epoxy, yarn at fibre volume fraction 0.75). The `.vtu` data is not in the repo:
+`texgen_creation.py` regenerates it (2-layer nested plain weave, needs TexGen's Python bindings).
+`estimate_memory.py` gives each solver's device memory at a target grid without running a solve.
 
 ```bash
-python benchmark/benchmark_3/elastic_solve.py --data-dir /path/to/texgen/exports
+python benchmark/benchmark_3/elastic_solve.py --data-dir data/benchmark_3
+python benchmark/benchmark_3/elastic_solve.py --data-dir data/benchmark_3 --solvers ls_rotated --max-voxels 1200000
+slurm/submit.sh benchmark/benchmark_3/benchmark_3.slurm
 ```
 
-Every solver config (`ls_rotated`, `ls_standard`, `displacement`, `galerkin`) automatically
-domain-decomposes across `jax.local_device_count()` devices -- genuinely memory-scaling: `C_field`,
-`G` and every CG state vector are built and kept as x-slab shards, never gathered onto one device.
-On a single-device machine it's exactly the original single-device solve (verified in
-`test/test_problems_elastic_distributed.py`); each row's `n_devices_pmap` field shows how many
-devices it used. Device memory columns report device 0 (each device holds ~1/`n_devices`).
+Solvers: `ls_rotated`, `ls_standard`, `displacement`, `galerkin`. Each one splits the grid over
+all local devices (x-slabs, nothing gathered on one device). The device count must divide Nx and
+Ny; the `n_devices_pmap` field reports how many devices a run used.
 
-Tracks wall-clock read/jit/solve/write time, peak memory (host RSS via `resource`, plus JAX device
-memory via `jax.devices()[0].memory_stats()` on GPU/TPU), and the homogenized modulus per file,
-prints a summary table, and writes `output/benchmark/benchmark_3/results_<date>.json`.
+## Slurm runs (`benchmark_3.slurm`)
 
-GPU memory columns (`n/a` on CPU/TPU). A small einsum/FFT warm-up runs before any problem data is
-on the device, so the fixed CUDA/cuBLAS/cuFFT runtime cost (~130 MB) lands in `baseline_device_mb`
-instead of being charged to the first stage:
+| Run | Grids | Devices |
+|---|---|---|
+| `gpu<N>` | all | all N GPUs of the allocation |
+| `cpu` | at most `CPU_MAX_VOXELS` (default 1.2 M: 25² to 200²) | 1 CPU device |
+| `cpu_sharded` | same | `CPU_SHARDS` virtual CPU devices (default 5) |
 
-- `C asm [MB]` (`c_assemble_device_mb`) / `solve [MB]` (`solve_device_mb`): each stage's own peak
-  on top of what was already live when it started. `solve` is XLA compile + the first solve. A
-  `<=` prefix (`*_exact: false` in the JSON) means the stage stayed under an earlier peak, so only
-  an upper bound is known -- `peak_bytes_in_use` is a running maximum.
-- `problem[MB]` (`problem_device_mb`): everything the first `solve_elastic` call needs for this
-  grid, i.e. its peak minus the baseline -- the number to report.
-- `B/voxel` (`bytes_per_voxel`) and `max Nv` (`max_voxels_at_limit`): `problem_device_mb / Nv`,
-  and the linear extrapolation of how many voxels fit under the allocator limit
-  (`device_limit_mb`, i.e. `XLA_PYTHON_CLIENT_MEM_FRACTION` x device total).
+`CPU=0` skips the CPU runs. At the end, all runs are merged into `scaling.csv`: per solver, grid
+and run, the compile and solve time, the device memory and the convergence flag.
 
-On OOM, the printed failure shows the per-stage snapshots plus XLA's own "trying to allocate N
-bytes" line -- in use at the crash plus that request is what the run actually needed. The full
-per-stage breakdown is in each result's `mem_mb` dict in the JSON.
+## Output
 
-`jit_time_s` vs. `solve_time_s`: `solve_elastic` is called twice per file with identical inputs
--- the first call's time includes XLA trace + compile (`lax.while_loop` inside the CG solve always
-compiles to XLA on first use for a given grid shape, even with no explicit `jax.jit` on
-`solve_elastic` itself), the second hits the now-warm compilation cache, giving a steady-state
-solve time with the one-off compile cost no longer in it.
+`<out>/results_<date>.json` and a printed table per run, with one row per (file, solver):
 
-`E_eff_MPa` is the homogenized modulus at `LOADED_COMPONENT` (default `(0, 0)`, matching
-`EPS_BAR`'s loaded direction), computed from the actual volume-averaged response
-(`post.fields.homogenize`) rather than just the prescribed load -- no second solve needed. This is
-the constrained (pure-strain-BC) modulus, not a free-surface engineering modulus; the latter (with
-transverse Poisson's ratios) is `learning.extractors.effective_modulus`, which needs its own
-separate mixed-BC solve and isn't reusable here.
+- `jit_time_s` / `solve_time_s`: each pair is solved twice. The first time includes XLA
+  compilation; the second is the steady-state solve.
+- `host_peak_rss_mb`: every pair runs in its own subprocess, so this is a true per-run peak and
+  the GPU allocator starts clean.
+- `problem_device_mb`: GPU memory the solve needs above the fixed CUDA runtime cost, which is
+  measured after a warm-up as `baseline_device_mb`. This is the number to report.
+  - `bytes_per_voxel` divides it by the voxel count.
+  - `max_voxels_at_limit` extrapolates it to the allocator limit
+    (`XLA_PYTHON_CLIENT_MEM_FRACTION` × device memory).
+  - A `<=` prefix means only an upper bound is known.
+  - On out-of-memory, the failure line shows XLA's "trying to allocate" request.
+- `E_eff_MPa`: homogenized modulus at `LOADED_COMPONENT` (default 11). It is constrained, because
+  the boundary conditions prescribe strain only.
 
-Each file's solved fields -- `phase`, `yarn_index`, `orientation`, `strain`/`stress` (Voigt),
-`von_mises`, `displacement` -- are also written to XDMF/HDF5 via
-`utils.io.xdmf_writer.IncrementalWriter` -- this project's standard field-data output -- as
-`output/benchmark/benchmark_3/<stem>.h5`/`.xdmf`, openable in ParaView with the `Xdmf3ReaderT`
-reader.
-
-Every `(file, solver)` pair runs in its own subprocess, so `host_peak_rss_mb` is always a true
-per-run peak (via `resource`) rather than a cumulative process-wide one, and JAX's GPU allocator
-arena starts clean for every run instead of getting fragmented by earlier, differently-shaped
-solves.
-
-Edit `MATRIX`/`YARN`/`EPS_BAR` at the top of `elastic_solve.py` for your actual fiber/matrix
-constants and load case -- the defaults are illustrative carbon/epoxy values (yarn homogenized
-at fiber volume fraction 0.75).
+`--write-fields` also writes the solved fields to `<stem>.h5` / `.xdmf` for ParaView: phase, yarn
+index, orientation, strain, stress, von Mises and displacement. It is off by default, because the
+write costs time and memory on top of the solve.
