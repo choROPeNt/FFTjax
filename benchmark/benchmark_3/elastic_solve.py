@@ -82,6 +82,7 @@ sys.path.insert(0, "src")
 import argparse
 import datetime
 import glob
+import re
 import json
 import os
 import resource
@@ -372,10 +373,26 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
     }
 
 
-def find_vtu_files(data_dir: str) -> list[str]:
+def voxels_from_name(path: str) -> int | None:
+    """Voxel count from a TexGen export name like weave_n2_100x100x14.vtu (None if absent)."""
+    m = re.search(r"(\d+)x(\d+)x(\d+)", os.path.basename(path))
+    return None if m is None else int(m[1]) * int(m[2]) * int(m[3])
+
+
+def find_vtu_files(data_dir: str, max_voxels: int | None = None) -> list[str]:
     # Smallest first -- cheapest solves run (and fail, if something's wrong)
     # before the expensive ones burn any time.
-    return sorted(glob.glob(os.path.join(data_dir, "*.vtu")), key=os.path.getsize)
+    paths = sorted(glob.glob(os.path.join(data_dir, "*.vtu")), key=os.path.getsize)
+    if max_voxels is None:
+        return paths
+    kept = []
+    for path in paths:
+        nv = voxels_from_name(path)
+        if nv is None:
+            print(f"  --max-voxels: no NXxNYxNZ in {os.path.basename(path)!r}, kept")
+        if nv is None or nv <= max_voxels:
+            kept.append(path)
+    return kept
 
 
 def _mb(value: float | None, exact: bool = True) -> str:
@@ -413,6 +430,9 @@ def main():
                          help="comma-separated SOLVER_CONFIGS labels, or 'all' (default): "
                               + ", ".join(c[0] for c in SOLVER_CONFIGS))
     parser.add_argument("--out", default=OUT_DIR, help=f"output folder (default: {OUT_DIR})")
+    parser.add_argument("--max-voxels", type=int, default=None,
+                         help="only files whose NXxNYxNZ name has at most this many voxels "
+                              "(e.g. small CPU runs); default: all files")
     parser.add_argument("--single", default=None,
                          help=argparse.SUPPRESS)  # internal: one-run subprocess worker mode
     parser.add_argument("--solver-label", default=None,
@@ -437,7 +457,7 @@ def main():
         if missing := wanted - {c[0] for c in configs}:
             raise SystemExit(f"unknown --solvers {sorted(missing)}, expected {[c[0] for c in SOLVER_CONFIGS]}")
 
-    paths = find_vtu_files(args.data_dir)
+    paths = find_vtu_files(args.data_dir, args.max_voxels)
     if not paths:
         raise SystemExit(f"No .vtu files found in {args.data_dir!r}.")
 
