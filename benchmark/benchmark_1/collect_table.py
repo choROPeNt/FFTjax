@@ -7,6 +7,7 @@ Reads   <out>/<label>/solver_comparison_summary.csv   (written by pff_single_not
 Writes  <out>/t_wall.csv   one row per (loading, solver), plain numbers
         <out>/t_wall.tex   the table body rows, ready to paste into the paper
 
+t_wall_* excludes the untimed warm-up increment (t_warmup_*).
 Stress and strain come from the cpu run (else gpu, else cpu_sharded);
 peak_stress_spread_MPa is max - min over the runs that finished, a check that
 all platforms agree. A missing run (failed or not run) is empty in the CSV and
@@ -73,6 +74,8 @@ def main(out: str) -> None:
             "loading": loading,
             "solver": solver,
             **{f"t_wall_{lab}_s": (f"{float(found[lab]['total_time_s']):.2f}" if lab in found else "")
+               for lab in RUNS},
+            **{f"t_warmup_{lab}_s": (f"{float(found[lab].get('warmup_s') or 0):.2f}" if lab in found else "")
                for lab in RUNS},
             "peak_stress_MPa": f"{float(ref['peak_stress_MPa']):.2f}",
             "eps_at_peak_1e-3": f"{1e3 * float(ref['eps_at_peak_stress']):#.3g}",

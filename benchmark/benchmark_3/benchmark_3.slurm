@@ -15,7 +15,7 @@
 #SBATCH --cpus-per-task=24
 #SBATCH --mem-per-cpu=10G
 #SBATCH --time=6:00:00
-#SBATCH --output=fftjax_b3_%j.log
+#SBATCH --output=out/fftjax_b3_%j.log
 
 set -euo pipefail
 source "$SLURM_SUBMIT_DIR/slurm/setup.sh"

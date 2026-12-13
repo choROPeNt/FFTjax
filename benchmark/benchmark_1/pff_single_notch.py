@@ -177,6 +177,29 @@ SOLVER_CONFIGS: list[tuple[str, str, str]] = [
 _AXIS = "xyz"
 
 
+def warm_up(case: dict, formulation: str, scheme: str) -> float:
+    """
+    One untimed increment at the first load step (eps_goal * dt_step), same
+    solver path and settings as run_case, no output. Pays CUDA/cuFFT start-up
+    and XLA compilation before the timed run; with the persistent compilation
+    cache (main) that also covers the per-run jax.jit closures of the material
+    kernels. Returns its wall time.
+    """
+    t0 = time.perf_counter()
+    solve_phasefield_fracture_incremental(
+        n, L, phase, materials, dt_step * case["eps_goal"], l0, Gc,
+        jnp.zeros((Nv,)), jnp.zeros((Nv,)),
+        stepping     = "single",
+        formulation  = formulation,
+        scheme       = scheme,
+        toler_lin    = toler_lin, maxiter_cg=maxiter_cg,
+        toler_helm   = toler_helm, maxiter_helm=maxiter_helm,
+        eta          = eta, d_thres=d_thres,
+        toler_st_abs = toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
+    )
+    return time.perf_counter() - t0
+
+
 def run_case(name: str, case: dict, solver_label: str, formulation: str, scheme: str) -> list[dict]:
     print(f"\n=== {name}  [{solver_label}: formulation={formulation}, scheme={scheme}] ===")
     print(f"Grid     : {n}  (Nv = {Nv})   Domain: {L} mm")
@@ -335,9 +358,17 @@ def main():
                          help=f"mechanics CG relative tolerance (default: {toler_lin:g})")
     parser.add_argument("--toler-helm", type=float, default=toler_helm,
                          help=f"damage (Helmholtz) CG relative tolerance (default: {toler_helm:g})")
+    parser.add_argument("--no-warmup", action="store_true",
+                         help="skip the untimed warm-up increment before each solver")
     args = parser.parse_args()
 
     output = args.out
+    # Persistent compilation cache: the material kernels are fresh jax.jit closures
+    # in every run, so without it the timed run would recompile what the warm-up
+    # already compiled. Keyed by the compiled program, shared by all runs in --out.
+    jax.config.update("jax_compilation_cache_dir", os.path.join(output, ".jax_cache"))
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
+    jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
     toler_lin, toler_helm = args.toler_lin, args.toler_helm
     print(f"Tolerances: lin={toler_lin:g} (maxiter {maxiter_cg}), helm={toler_helm:g} "
           f"(maxiter {maxiter_helm}), staggered abs={toler_st_abs:g} rel={toler_st_rel:g} "
@@ -361,6 +392,9 @@ def main():
         case = LOADING_CASES[loading_name]
         results: dict[str, list[dict]] = {}
         for solver_label, formulation, scheme in solver_configs:
+            warmup_s = 0.0 if args.no_warmup else warm_up(case, formulation, scheme)
+            if not args.no_warmup:
+                print(f"\nWarm-up  : {loading_name} [{solver_label}] {warmup_s:.1f} s (untimed)")
             t0 = time.perf_counter()
             history = run_case(loading_name, case, solver_label, formulation, scheme)
             total_time_s = time.perf_counter() - t0
@@ -373,7 +407,7 @@ def main():
             summary_rows.append({
                 "loading": loading_name, "solver_label": solver_label,
                 "formulation": formulation, "scheme": scheme,
-                "n_steps": len(history), "total_time_s": total_time_s,
+                "n_steps": len(history), "total_time_s": total_time_s, "warmup_s": warmup_s,
                 "final_max_d": history[-1]["max_d"],
                 "peak_stress_MPa": peak[sig_key],
                 "eps_at_peak_stress": peak[eps_key],

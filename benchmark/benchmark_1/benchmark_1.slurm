@@ -13,7 +13,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --mem=16G
 #SBATCH --time=6:00:00
-#SBATCH --output=fftjax_b1_%j.log
+#SBATCH --output=out/fftjax_b1_%j.log
 
 set -euo pipefail
 source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
