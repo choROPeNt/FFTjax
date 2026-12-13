@@ -5,8 +5,8 @@ permeation.
 
 1. Geometry: SVE windows of ``spr_active_learning.py`` (ensemble.npz, fiber
    instance labels), block-coarsened by ``coarsen``, fibers pulled apart to at
-   least ``fiber_gap`` matrix voxels between different instances (contacts left
-   by segmentation and coarsening), optionally mirrored to a periodic cell, and an
+   least ``fiber_gap_um`` of matrix between different instances (rounded up to
+   voxels; contacts left by segmentation and coarsening), optionally mirrored to a periodic cell, and an
    interphase shell of ``interphase_um`` around each fiber (phase 2). One voxel
    layer along the fibers (z).
 2. Cure (``cure.enabled``, or --cure / --no-cure): problems.cure along the card's
@@ -80,6 +80,11 @@ MATRIX, FIBER, INTERPHASE = 0, 1, 2
 
 # ---- geometry ---------------------------------------------------------------
 
+def gap_voxels(gcfg: dict, dx: float) -> int:
+    """Minimum matrix voxels between fibers from ``fiber_gap_um`` (rounded up), dx in mm."""
+    return int(np.ceil(float(gcfg.get("fiber_gap_um", 0.0)) * 1e-3 / dx - 1e-9))
+
+
 def sve_geometry(labels: np.ndarray, gcfg: dict) -> tuple[np.ndarray, tuple, tuple]:
     """(phase (nx, ny) int, n, L [mm]) of one SVE window of fiber instance labels, see the
     module docstring."""
@@ -87,17 +92,17 @@ def sve_geometry(labels: np.ndarray, gcfg: dict) -> tuple[np.ndarray, tuple, tup
     w = labels.shape[0]
     if w % f:
         raise ValueError(f"coarsen {f} does not divide the window of {w} px")
+    dx = float(gcfg["window_um"]) * 1e-3 / (w // f)          # mm
     boundary = gcfg.get("boundary", "periodic")
     if boundary not in ("periodic", "mirrored"):
         raise ValueError(f"boundary must be periodic or mirrored, got {boundary!r}")
     # Mirrored: the copies only meet themselves at the mirror planes, so the window's
     # own (non-periodic) gaps carry over.
-    labels = separate_instances(coarsen_labels(labels, f), int(gcfg.get("fiber_gap", 0)),
+    labels = separate_instances(coarsen_labels(labels, f), gap_voxels(gcfg, dx),
                                 periodic=boundary == "periodic")
     fiber = labels > 0
     if boundary == "mirrored":
         fiber = np.block([[fiber, fiber[:, ::-1]], [fiber[::-1, :], fiber[::-1, ::-1]]])
-    dx = float(gcfg["window_um"]) * 1e-3 / (w // f)          # mm
     phase = np.where(fiber, FIBER, MATRIX)
     t = float(gcfg.get("interphase_um", 0.0)) * 1e-3
     if t > 0:
@@ -336,7 +341,7 @@ def main() -> int:
     print(f"Config : {args.config}")
     print(f"Grid   : {n}  dx = {1e3 * dx:.3f} um  L = {1e3 * L[0]:.1f} um  l0 = {1e3 * l0:.3f} um "
           f"({l0 / dx:.2f} dx)  boundary {gcfg.get('boundary', 'periodic')}  "
-          f"fiber gap {int(gcfg.get('fiber_gap', 0))} voxels")
+          f"fiber gap {float(gcfg.get('fiber_gap_um', 0.0))} um = {gap_voxels(gcfg, dx)} voxels")
     for i, m in enumerate(materials):
         print(f"  phase {i}: {m}  Gc = {m.Gc:.4g} N/mm  k_res = {m.k_res}")
     print(f"Cure   : {'on, ' + str(ccfg['card']) if with_cure else 'off'}   "
