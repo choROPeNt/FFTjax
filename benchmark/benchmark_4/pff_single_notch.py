@@ -56,12 +56,12 @@ this script just runs every combination sequentially in one invocation.
 
 Usage
 -----
-    python benchmark/benchmark_1/pff_single_notch.py
-    python benchmark/benchmark_1/pff_single_notch.py --loading tension
-    python benchmark/benchmark_1/pff_single_notch.py --loading shear
-    python benchmark/benchmark_1/pff_single_notch.py --solvers ls_rotated,galerkin
-    python benchmark/benchmark_1/pff_single_notch.py --out output/benchmark/benchmark_1/gpu
-    sbatch benchmark/benchmark_1/benchmark_1.slurm     # CPU, CPU-sharded and GPU runs
+    python benchmark/benchmark_4/pff_single_notch.py
+    python benchmark/benchmark_4/pff_single_notch.py --loading tension
+    python benchmark/benchmark_4/pff_single_notch.py --loading shear
+    python benchmark/benchmark_4/pff_single_notch.py --solvers ls_rotated,galerkin
+    python benchmark/benchmark_4/pff_single_notch.py --out output/benchmark/benchmark_4/gpu
+    sbatch benchmark/benchmark_4/benchmark_4.slurm     # CPU, CPU-sharded and GPU runs
 """
 
 import os
@@ -137,7 +137,7 @@ toler_st_abs, toler_st_rel, maxiter_st = 1e-2, 1e-3, 200
 eta = 1e-6   # damage-equation viscous regularisation (Fig. 3b, Schneider & Kästner 2025)
 
 out_root_path = "output"
-output = f"{out_root_path}/benchmark/benchmark_1"
+output = f"{out_root_path}/benchmark/benchmark_4"
 here   = os.path.dirname(os.path.abspath(__file__))
 
 LOADING_CASES = {

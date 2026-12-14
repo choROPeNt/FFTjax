@@ -26,12 +26,12 @@ Boundary  : mixed strain/stress via ``control`` (problems.utils.loadcases.
 
 Usage
 -----
-    python benchmark/benchmark_2/elastic_random_periodic.py
-    python benchmark/benchmark_2/elastic_random_periodic.py --phi 0.35
-    python benchmark/benchmark_2/elastic_random_periodic.py --loading tension_x --realizations 5
-    python benchmark/benchmark_2/elastic_random_periodic.py --seed 0 --grid-multiple 6 --out output/b2
-    python benchmark/benchmark_2/elastic_random_periodic.py --batch 1   # one by one, domain-decomposed
-    slurm/submit.sh benchmark/benchmark_2/benchmark_2.slurm   # CPU, CPU-sharded and GPU runs
+    python benchmark/benchmark_1/elastic_random_periodic.py
+    python benchmark/benchmark_1/elastic_random_periodic.py --phi 0.35
+    python benchmark/benchmark_1/elastic_random_periodic.py --loading tension_x --realizations 5
+    python benchmark/benchmark_1/elastic_random_periodic.py --seed 0 --grid-multiple 6 --out output/b1
+    python benchmark/benchmark_1/elastic_random_periodic.py --batch 1   # one by one, domain-decomposed
+    slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm   # CPU, CPU-sharded and GPU runs
 """
 
 import os
@@ -82,7 +82,7 @@ MATERIALS = [MATRIX, FIBER]
 
 toler_lin, maxiter_cg = 1e-6, 2000
 
-output = "output/benchmark/benchmark_2_elastic"
+output = "output/benchmark/benchmark_1_elastic"
 
 # name -> (i, j, sign, is_shear) -- sign flips tension_x into compression_x;
 # is_shear picks the engineering-shear-consistent eps_bar (gamma/2 off-diagonal).

@@ -196,7 +196,7 @@ def solve_mixed_bc_dc_identity(
 
 # Jitted for the same reason as the sharded body below: run eagerly, the CG
 # while_loop is retraced and recompiled on every call (FG slower on GPU than CPU,
-# benchmark_1 job 4657146). toler_lin stays traced.
+# benchmark_4 job 4657146). toler_lin stays traced.
 @partial(jax.jit, static_argnames=("n", "control", "maxiter"))
 def _solve_mixed_bc_dc_identity_local(C, elastic_op, eps_bar, macro_stress_goal, toler_lin,
                                       n, control, maxiter):
