@@ -1,48 +1,20 @@
 #!/usr/bin/env bash
+# Interactive GPU shell; account and partition from the repo-root .env.
 set -euo pipefail
-
-# Site-/account-specific settings -- not committed, see slurm/.env.example
-ENV_FILE="$(dirname "${BASH_SOURCE[0]}")/.env"
-if [[ ! -f "$ENV_FILE" ]]; then
-    echo "Missing $ENV_FILE -- copy slurm/.env.example to slurm/.env and fill in your own values." >&2
-    exit 1
-fi
-source "$ENV_FILE"
-: "${ACCOUNT:?Set ACCOUNT in $ENV_FILE}"
-: "${PROJECT_DIR:?Set PROJECT_DIR in $ENV_FILE}"
-
-PARTITION="${PARTITION:-capella}"
-TIME="${TIME:-06:00:00}"
-CPUS="${CPUS:-6}"
-MEM_PER_CPU="${MEM_PER_CPU:-10G}"
-GPUS="${GPUS:-1}"
-NODES="${NODES:-1}"
-NTASKS="${NTASKS:-1}"
-VENV_PATH="${VENV_PATH:-.venv}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[[ -f "$root/.env" ]] || { echo "Missing $root/.env -- copy .env.example and set SBATCH_ACCOUNT" >&2; exit 1; }
+set -a; source "$root/.env"; set +a
+: "${SBATCH_ACCOUNT:?Set SBATCH_ACCOUNT in $root/.env}"
+cd "$root"
 
 srun \
-  -p "$PARTITION" \
-  -N "$NODES" \
-  -n "$NTASKS" \
-  --gres="gpu:${GPUS}" \
-  --gpus-per-task="$GPUS" \
-  -c "$CPUS" \
-  --mem-per-cpu="$MEM_PER_CPU" \
-  -t "$TIME" \
-  --account="$ACCOUNT" \
-  --pty bash -lc "
-    cd '$PROJECT_DIR'
-
-    ml release/2026  GCC/14.3.0 Python/3.13.5 OpenMPI/5.0.8 CUDA/13.2.0
-    source '$VENV_PATH/bin/activate'
-
-    echo '--- Capella interactive session ready ---'
-    echo Host: \$(hostname)
-    echo Project: \$(pwd)
-    echo Python: \$(command -v python)
-
-    echo 'CUDA:'
-    nvidia-smi || true
-
-    exec bash -i
-  "
+  -p "${SBATCH_PARTITION:-capella}" \
+  -N "${NODES:-1}" \
+  -n "${NTASKS:-1}" \
+  --gres="gpu:${GPUS:-1}" \
+  --gpus-per-task="${GPUS:-1}" \
+  -c "${CPUS:-6}" \
+  --mem-per-cpu="${MEM_PER_CPU:-10G}" \
+  -t "${TIME:-06:00:00}" \
+  --account="$SBATCH_ACCOUNT" \
+  --pty bash -lc "source slurm/setup.sh && exec bash -i"

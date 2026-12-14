@@ -66,6 +66,17 @@ def solve_lippmann_schwinger(
             n, C, green_op, eps_bar, stress_goal, toler_lin, maxiter, resolved_n_devices,
         )
 
+    return _ls_local_jit(C, green_op, jnp.asarray(eps_bar), stress_goal, toler_lin,
+                         tuple(int(v) for v in n), int(maxiter))
+
+
+# Jitted like _ls_sharded_jit: run eagerly, the CG while_loop is retraced and
+# recompiled on every call, which made LS slower on GPU than on CPU
+# (benchmark_1, job 4657146). toler_lin stays traced: no recompile per tolerance.
+@partial(jax.jit, static_argnames=("n", "maxiter"))
+def _ls_local_jit(C, green_op, eps_bar, stress_goal, toler_lin, n, maxiter):
+    """Single-device body of ``solve_lippmann_schwinger``."""
+    Nv = prod(n)
     gamma0 = Gamma0Operator(n, green_op)
 
     def A_op(v_flat):

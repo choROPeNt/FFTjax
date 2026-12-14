@@ -3,14 +3,15 @@
 # per micrograph SVE of scripts/paper/spr_active_learning.py.
 # Units: mm, MPa, N/mm. Values marked TBD are placeholders still to be fixed for the paper.
 
-ensemble: output/paper/spr_active_learning/ensemble.npz
+ensemble: output/paper/spr_active_learning_480/ensemble.npz   # 40 px/d: 480 px windows
 select: all                 # all | [0, 17, 401] | a text file of indices (--indices overrides)
 
 geometry:
-  window_um: 84.1           # SVE edge of the windows (12 d at 0.292 um/px)
-  coarsen: 2                # block-average factor of the 288 px windows: 144^2, dx = 0.584 um (TBD)
+  window_um: 84.1           # SVE edge of the windows (12 d, 480 px at 0.175 um/px)
+  coarsen: 1                # block-average factor of the 480 px windows (1: 480^2, dx = 0.175 um)
   boundary: periodic        # periodic | mirrored (doubles the grid)
-  fiber_gap: 1              # min matrix voxels between fibers (instances); 0 = as segmented
+  fiber_gap_um: 0.5         # min matrix between fibers (instances), rounded up to voxels (3 at 480^2,
+                            # -2 % phi); measured nearest gaps are 0.23-0.27 um median; 0 = as segmented
   interphase_um: 0.2        # shell around each fiber, at least one voxel; 0 = none
 
 cure:
@@ -26,7 +27,7 @@ cure:
 
 fracture:
   l0_dx: 2.0                # l0 = l0_dx * dx (or l0: in mm)  TBD
-  eps_xx: 0.04              # transverse strain at t = 1 (from the cured state); a ceiling
+  eps_xx: 0.015             # transverse strain at t = 1 (from the cured state); a ceiling
   stop_ratio: 0.1           # stop once <sigma_xx> < stop_ratio * peak (failed); 0 = run to eps_xx
   materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
     - model: isotropic_elastic
@@ -60,10 +61,11 @@ fracture:
   maxiter_st: 200
   stepping:
     mode: automatic
-    dt_init: 0.025
-    dt_max: 0.025           # load fraction: 1e-3 strain per increment at most
+    dt_init: 0.005
+    dt_max: 0.005           # load fraction: 200 increments, 7.5e-5 strain each at most
     dt_min: 1.0e-4
     max_cutbacks: 5
+    max_steps: 200
 
 permeation:
   enabled: true
@@ -77,5 +79,5 @@ permeation:
 
 devices:
   decompose: auto
-output: output/paper/spr_simulate
+output: output/paper/spr_simulate_480
 log_level: increment
