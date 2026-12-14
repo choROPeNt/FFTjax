@@ -98,6 +98,7 @@ import numpy as np
 from materialmodels.assembly    import assemble_C_field
 from materialmodels.elastic     import LinearElasticIsotropic, TransverseIsotropic
 from operators.fft_distributed  import choose_device_count
+from utils.devices              import device_cap
 from post.fields                import homogenize
 from problems.elastic           import solve_elastic
 from problems.elastic           import ElasticIncrement
@@ -112,11 +113,60 @@ YARN   = dict(E_L=176.905e3, E_T=10.814e3, G_LT=6.9e3, nu_LT=0.245, G_TT=4.245e3
 MATRIX_NAME, YARN_NAME = "epoxy matrix", "carbon fiber yarn fvc75"
 
 
-def build_materials(orientations: jnp.ndarray) -> list:
-    """[matrix, yarn], the yarn along ``orientations`` (3, Nv). Phase 0 = matrix,
-    phase 1 = yarn, read_vtu's convention: the order must not change."""
-    return [LinearElasticIsotropic(**MATRIX, name=MATRIX_NAME),
+def build_materials(orientations: jnp.ndarray, bulk: LinearElasticIsotropic | None = None) -> list:
+    """[matrix, yarn(, bulk)], the yarn along ``orientations`` (3, Nv). Phase 0 =
+    matrix, phase 1 = yarn, read_vtu's convention: the order must not change.
+    Phase 2 = the homogenized bulk of padded voxels (pad_grid), if any."""
+    mats = [LinearElasticIsotropic(**MATRIX, name=MATRIX_NAME),
             TransverseIsotropic(**YARN, fiber_dir=orientations, name=YARN_NAME)]
+    return mats + ([bulk] if bulk is not None else [])
+
+
+_VOIGT_PAIRS = ((0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1))
+
+
+def _voigt_hill(C: np.ndarray) -> tuple[float, float]:
+    """Hill (K, G) of a (3, 3, 3, 3) stiffness: mean of the Voigt and Reuss
+    bounds of its orientation average (rotation invariant)."""
+    c = np.array([[C[i, j, k, l] for (k, l) in _VOIGT_PAIRS] for (i, j) in _VOIGT_PAIRS])
+    s = np.linalg.inv(c)                                   # engineering-shear compliance
+    d, o, g = np.trace(c[:3, :3]), c[0, 1] + c[0, 2] + c[1, 2], np.trace(c[3:, 3:])
+    K_V, G_V = (d + 2 * o) / 9.0, (d - o + 3 * g) / 15.0
+    d, o, g = np.trace(s[:3, :3]), s[0, 1] + s[0, 2] + s[1, 2], np.trace(s[3:, 3:])
+    K_R, G_R = 1.0 / (d + 2 * o), 15.0 / (4 * d - 4 * o + 3 * g)
+    return 0.5 * (K_V + K_R), 0.5 * (G_V + G_R)
+
+
+def bulk_material(yarn_fraction: float) -> LinearElasticIsotropic:
+    """Isotropic stand-in for the composite in padded voxels: the Hill moduli of
+    matrix and yarn (each orientation-averaged, so no per-voxel work), mixed
+    linearly at the file's yarn volume fraction."""
+    f = float(yarn_fraction)
+    Km, Gm = _voigt_hill(np.asarray(LinearElasticIsotropic(**MATRIX).elastic_stiffness_tensor()))
+    yarn = TransverseIsotropic(**YARN, fiber_dir=jnp.array([0.0, 0.0, 1.0]))
+    Ky, Gy = _voigt_hill(np.asarray(yarn.reference_stiffness_tensor()))
+    K, G = (1 - f) * Km + f * Ky, (1 - f) * Gm + f * Gy
+    E, nu = 9 * K * G / (3 * K + G), (3 * K - 2 * G) / (2 * (3 * K + G))
+    return LinearElasticIsotropic(E=E, nu=nu, name="homogenized bulk (padding)")
+
+
+def pad_grid(n, L, phase, orientations, yarn_index, multiple: int):
+    """Pad Nx, Ny at the high end up to a multiple of ``multiple`` with phase-2
+    (homogenized bulk) voxels, so every device count up to ``multiple`` that
+    divides it splits the grid fully. Voxel size stays the same (L grows).
+    Returns the padded arrays plus an (Nv_padded,) mask of the original voxels."""
+    nx, ny, nz = n
+    px, py = -nx % multiple, -ny % multiple
+    n_new = (nx + px, ny + py, nz)
+    L_new = (L[0] * n_new[0] / nx, L[1] * n_new[1] / ny, L[2])
+    widths = ((0, px), (0, py), (0, 0))
+    phase_p = np.pad(np.asarray(phase).reshape(n), widths, constant_values=2).ravel()
+    yi_p = np.pad(np.asarray(yarn_index).reshape(n), widths, constant_values=-1).ravel()
+    ori = np.asarray(orientations).reshape(3, *n)
+    ori_p = np.pad(ori, ((0, 0),) + widths)
+    ori_p[0][phase_p.reshape(n_new) == 2] = 1.0          # any unit vector; bulk is isotropic
+    mask = np.pad(np.ones(n, dtype=bool), widths, constant_values=False).ravel()
+    return n_new, L_new, phase_p, ori_p.reshape(3, -1), yi_p, mask
 
 
 EPS_BAR = jnp.array([
@@ -222,10 +272,23 @@ def mem_snapshot(path: str, label: str, n, stage: str) -> dict:
             "device_peak_mb": dev["peak"] if dev is not None else None}
 
 
-def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields: bool = False) -> dict:
+def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields: bool = False,
+              pad: bool = False) -> dict:
     t0 = time.perf_counter()
     n, L, phase_np, orientations_np, yarn_index_np, vf_np, _, _ = SimulationReader(path).read()
     read_time_s = time.perf_counter() - t0
+    n_file = tuple(int(v) for v in n)
+    # --pad: grow Nx, Ny with homogenized bulk voxels to a multiple of the
+    # devices the policy allows, so the grid splits over all of them
+    # (otherwise choose_device_count falls back to the largest divisor).
+    mask_np, bulk = None, None
+    if pad:
+        m = device_cap(n_file)
+        if n_file[0] % m or n_file[1] % m:
+            bulk = bulk_material(float(np.mean(np.asarray(phase_np) == 1)))
+            n, L, phase_np, orientations_np, yarn_index_np, mask_np = pad_grid(
+                n_file, L, phase_np, orientations_np, yarn_index_np, m)
+    n = tuple(int(v) for v in n)
     Nv = int(np.prod(n))
 
     # Warm the device up *before* any problem data is on it -- see
@@ -237,7 +300,7 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
 
     phase = jnp.array(phase_np)
     orientations = jnp.array(orientations_np)
-    materials = build_materials(orientations)
+    materials = build_materials(orientations, bulk)
 
     # The material model's own memory: assemble_C_field gives a PhaseStiffness,
     # one Mandel matrix per phase plus a phase index and fiber direction per
@@ -285,6 +348,9 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
                 "phase":        np.asarray(phase_np).reshape(n).astype(np.float32),
                 "yarn_index":   np.asarray(yarn_index_np).reshape(n).astype(np.int32),
                 "orientation":  np.asarray(orientations_np).T.reshape(*n, 3).astype(np.float64),
+                # 1 where --pad added homogenized bulk voxels, 0 in the file's own grid
+                "padding":      (np.zeros(n, np.int32) if mask_np is None
+                                 else (~mask_np).reshape(n).astype(np.int32)),
                 **sol.fields(n, L),
             }, time=0.0)
         write_time_s = time.perf_counter() - t0
@@ -300,7 +366,14 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
     # learning.extractors.effective_modulus, which needs its own separate
     # mixed-BC solve and isn't reusable here.
     i, j = LOADED_COMPONENT
-    eps_bar_h, sigma_bar_h = homogenize(sol.eps, sol.sigma)
+    # With --pad: averaged over the file's own voxels only, never the padding.
+    if mask_np is None:
+        eps_bar_h, sigma_bar_h = homogenize(sol.eps, sol.sigma)
+    else:
+        w = jnp.asarray(mask_np, dtype=sol.sigma.dtype)
+        n_own = float(np.count_nonzero(mask_np))
+        eps_bar_h = jnp.einsum("ijm,m->ij", sol.eps, w) / n_own
+        sigma_bar_h = jnp.einsum("ijm,m->ij", sol.sigma, w) / n_own
     E_eff_MPa = float(sigma_bar_h[i, j] / eps_bar_h[i, j])
 
     # Per-stage device memory: each stage's own peak on top of what was
@@ -339,7 +412,11 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
         "formulation": formulation,
         "scheme": scheme,
         "n": list(n),
+        "n_file": list(n_file),
+        "padded": mask_np is not None,
         "Nv": int(phase.shape[0]),
+        "Nv_file": int(np.prod(n_file)),
+        "bulk": None if bulk is None else {"E": bulk.E, "nu": bulk.nu},
         "n_devices_pmap": n_devices_pmap,
         "converged": bool(sol.converged),
         "E_eff_MPa": E_eff_MPa,
@@ -433,6 +510,14 @@ def main():
     parser.add_argument("--max-voxels", type=int, default=None,
                          help="only files whose NXxNYxNZ name has at most this many voxels "
                               "(e.g. small CPU runs); default: all files")
+    parser.add_argument("--write-max-voxels", type=int, default=None,
+                         help="with --write-fields: write only grids with at most this many "
+                              "voxels (the file's own count); default: every grid")
+    parser.add_argument("--pad", action="store_true",
+                         help="pad Nx, Ny with homogenized isotropic bulk voxels (Hill average of "
+                              "matrix and yarn) up to a multiple of the device count, so every "
+                              "grid splits over all devices; E_eff and the averaged strain and "
+                              "stress cover the file's own voxels only")
     parser.add_argument("--single", default=None,
                          help=argparse.SUPPRESS)  # internal: one-run subprocess worker mode
     parser.add_argument("--solver-label", default=None,
@@ -447,7 +532,8 @@ def main():
         label, formulation, scheme = next(
             c for c in SOLVER_CONFIGS if c[0] == args.solver_label
         )
-        print(json.dumps(bench_one(args.single, label, formulation, scheme, write_fields=args.write_fields)))
+        print(json.dumps(bench_one(args.single, label, formulation, scheme,
+                                   write_fields=args.write_fields, pad=args.pad)))
         return
 
     configs = SOLVER_CONFIGS
@@ -479,8 +565,12 @@ def main():
         for label, formulation, scheme in configs:
             cmd = [sys.executable, __file__, "--data-dir", args.data_dir, "--out", OUT_DIR,
                    "--single", path, "--solver-label", label]
-            if args.write_fields:
+            nv = voxels_from_name(path)
+            if args.write_fields and (args.write_max_voxels is None or nv is None
+                                      or nv <= args.write_max_voxels):
                 cmd.append("--write-fields")
+            if args.pad:
+                cmd.append("--pad")
             proc = subprocess.run(cmd, capture_output=True, text=True)
             if proc.returncode != 0:
                 # On OOM, XLA's own message says how much it tried to

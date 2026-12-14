@@ -12,4 +12,25 @@ set -a; source "$root/.env"; set +a
 : "${SBATCH_ACCOUNT:?Set SBATCH_ACCOUNT in $root/.env}"
 cd "$root"
 mkdir -p out
-exec sbatch "$@"
+
+# CPUs follow the GPUs: a --gres=gpu:N (or --gpus=N) on the command line gets
+# --cpus-per-task=N*CPUS_PER_GPU (default 6, settable in .env), unless -c /
+# --cpus-per-task / --cpus-per-gpu is given too. Without either, the job script's #SBATCH lines
+# hold, and they already pair the two (e.g. gpu:4 with 24 CPUs).
+n_gpus="" has_cpus=0 prev=""
+for a in "$@"; do
+    case "$prev|$a" in
+        *"|--gres=gpu:"*) n_gpus=${a##*:} ;;
+        "--gres|gpu:"*)   n_gpus=${a##*:} ;;
+        *"|--gpus="*)     n_gpus=${a#--gpus=} ;;
+        "--gpus|"*)       n_gpus=$a ;;
+        *"|-c"*|*"|--cpus-per-"*) has_cpus=1 ;;   # -c, --cpus-per-task/-gpu
+    esac
+    prev=$a
+done
+extra=()
+if [[ $n_gpus =~ ^[0-9]+$ ]] && (( ! has_cpus )); then
+    extra=(--cpus-per-task=$((n_gpus * ${CPUS_PER_GPU:-6})))
+    echo "submit.sh: $n_gpus GPU(s) -> ${extra[0]}"
+fi
+exec sbatch ${extra[@]+"${extra[@]}"} "$@"
