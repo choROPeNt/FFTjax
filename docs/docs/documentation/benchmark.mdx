@@ -198,6 +198,102 @@ fibers) to 1040² (2688 fibers), same materials and load.
   Nx and Ny must be divisible by the device count (`grid_multiple` in the RVE generator).
 :::
 
+### Plain-weave textile, up to 4 GPUs (Capella, H100)
+
+The scaling benchmark of the FFTjax paper: a maximum-nested 2-layer plain weave generated with
+TexGen (`benchmark/benchmark_3/texgen_creation.py`), a transversely isotropic carbon yarn at
+Vf = 0.75 with a per-voxel fiber orientation in an epoxy matrix, under the macroscopic strain
+ε̄₁₁ = 1e-3. The grid is swept from 25×25×4 to 750×750×107 voxels (2.5e3 to 6.0e7), for all four
+solver formulations on one to four NVIDIA H100 GPUs (94 GB, ZIH Capella, TU Dresden). The
+x-axis is the unpadded voxel count; grids whose Nx, Ny are not divisible by the device count are
+padded with homogenized bulk voxels (at most +25 % for 25² on 4 GPUs, at most +1 % above 1e6
+voxels). The table view (**▤**) lists the padded grid, the device memory on the first GPU, the
+compile time, and the homogenized modulus E₁₁.
+
+<BenchmarkChart
+  src="/data/capella-h100/benchmark_3_texgen_weave.json"
+  xKey="elements"
+  xLabel="voxels (unpadded)"
+  baseline="{f}_gpu1_run_ms"
+  baselineLabel="1 GPU"
+  selectors={[{name: 'f', label: 'Formulation', options: [
+    {value: 'ls_rot', label: 'Lippmann-Schwinger (rotated)'},
+    {value: 'ls_std', label: 'Lippmann-Schwinger (standard)'},
+    {value: 'dbfft', label: 'Displacement-based (DBFFT)'},
+    {value: 'fg', label: 'Fourier-Galerkin'},
+  ]}]}
+  series={[
+    {key: '{f}_gpu1_run_ms', label: '1 GPU', color: '#8a8a8a'},
+    {key: '{f}_gpu2_run_ms', label: '2 GPUs', color: '#fca636'},
+    {key: '{f}_gpu3_run_ms', label: '3 GPUs', color: '#e16462'},
+    {key: '{f}_gpu4_run_ms', label: '4 GPUs', color: '#6a00a8'},
+  ]}
+  extraColumns={[
+    {key: 'n', label: 'grid'},
+    {key: '{f}_gpu4_n_solved', label: 'grid on 4 GPUs (padded)'},
+    {key: '{f}_gpu1_mem_gib', label: 'mem. 1 GPU [GiB]'},
+    {key: '{f}_gpu2_mem_gib', label: 'mem. 2 GPUs [GiB]'},
+    {key: '{f}_gpu3_mem_gib', label: 'mem. 3 GPUs [GiB]'},
+    {key: '{f}_gpu4_mem_gib', label: 'mem. 4 GPUs [GiB]'},
+    {key: '{f}_gpu1_jit_ms', label: 'compile 1 GPU [ms]'},
+    {key: '{f}_E_GPa', label: 'E₁₁ [GPa]'},
+  ]}
+/>
+
+:::note[How to read it]
+- On four GPUs, the largest grid solved on every device count runs 2.2x (DBFFT) to 2.9x
+  (Lippmann-Schwinger) faster than on one GPU, a parallel efficiency of 55-72 %. Two GPUs gain
+  little (1.06-1.43x), since the all-to-all exchange of the distributed FFT then costs about as
+  much as it saves. Below about 1e5 voxels every run is dominated by fixed dispatch overhead.
+- The 3-GPU runs at 500×500×71 (padded to 501×501×71) are faster than the 4-GPU runs for
+  Lippmann-Schwinger and Fourier-Galerkin. This outlier is not yet explained.
+- On one GPU, Lippmann-Schwinger and DBFFT run out of memory at 750×750×107 (a single 32.4 GiB and
+  61.9 GiB allocation); Fourier-Galerkin fits with 48.6 GiB. With two or more GPUs every solver
+  reaches the full grid.
+- Memory is measured on the **first** GPU only. For Fourier-Galerkin it drops with the device
+  count (48.6 to 21.2 GiB at full resolution). For Lippmann-Schwinger it does not drop at all, and
+  for DBFFT only from one to two GPUs. Both computed the mean reference stiffness over the whole
+  oriented field on the first GPU before decomposing the domain, which set their peak. This run
+  predates the fix, which now sums the mean block by block in a few hundred MB.
+- DBFFT is the fastest formulation, 2.1-2.6x faster than the others on one GPU for grids above
+  1e7 voxels. E₁₁ converges to about 65 GPa (within 1 % from 500×500×71 on).
+:::
+
+The same job also runs the sweep on CPU devices of the node (`cpu1` one device, `cpu<k>` k virtual
+devices with k = 6, 12, 18, 24, see `benchmark/benchmark_3/readme.md`), on grids up to 1.2e6
+voxels. Speedup is against the 1-device CPU run.
+
+<BenchmarkChart
+  src="/data/capella-h100/benchmark_3_texgen_weave.json"
+  xKey="elements"
+  xLabel="voxels (unpadded)"
+  baseline="{f}_cpu1_run_ms"
+  baselineLabel="1 CPU device"
+  selectors={[{name: 'f', label: 'Formulation', options: [
+    {value: 'ls_rot', label: 'Lippmann-Schwinger (rotated)'},
+    {value: 'ls_std', label: 'Lippmann-Schwinger (standard)'},
+    {value: 'dbfft', label: 'Displacement-based (DBFFT)'},
+    {value: 'fg', label: 'Fourier-Galerkin'},
+  ]}]}
+  series={[
+    {key: '{f}_cpu1_run_ms', label: '1 CPU device', color: '#8a8a8a'},
+    {key: '{f}_cpu6_run_ms', label: '6 CPU devices', color: '#fca636'},
+    {key: '{f}_cpu12_run_ms', label: '12 CPU devices', color: '#e16462'},
+    {key: '{f}_cpu18_run_ms', label: '18 CPU devices', color: '#b12a90'},
+    {key: '{f}_cpu24_run_ms', label: '24 CPU devices', color: '#6a00a8'},
+  ]}
+  extraColumns={[
+    {key: 'n', label: 'grid'},
+    {key: '{f}_gpu1_run_ms', label: '1 GPU [ms]'},
+  ]}
+/>
+
+Both charts read one file, written from a finished `benchmark_3.slurm` job by
+
+```bash
+python benchmark/benchmark_3/export_docs.py output/benchmark/benchmark_3/slurm_<id>
+```
+
 All three data sets of a machine (FFT sweep and both scaling cases) come from one command, which
 writes them to `docs/static/data/<machine>/` and adds the machine to the checkboxes:
 
