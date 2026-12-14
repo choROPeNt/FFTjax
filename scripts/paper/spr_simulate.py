@@ -54,6 +54,7 @@ from scipy.ndimage import distance_transform_edt
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
 from generation.instances import coarsen_labels, separate_instances  # noqa: E402
@@ -177,8 +178,12 @@ class StopAfterFailure:
         self.ratio, self.peak, self.results = ratio, -np.inf, []
 
     def __call__(self, result) -> None:
+        # Host copy: kept on the device, 200 increments of 480^2 fields (~20 MB
+        # each) filled a 4 GB GPU near the peak (3.9 GB at increment 153) and
+        # slowed every solve ~7x before running out of memory.
+        result = jax.device_get(result)
         self.results.append(result)
-        sig = float(jnp.mean(result.solution.sigma[0, 0]))
+        sig = float(np.mean(result.solution.sigma[0, 0]))
         self.peak = max(self.peak, sig)
         if self.ratio > 0 and sig < self.ratio * self.peak:
             raise _Failed
@@ -197,7 +202,11 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
         maxiter_helm=int(fcfg.get("maxiter_helm", 300)), eta=float(fcfg.get("eta", 0.0)),
         d_thres=float(fcfg.get("d_thres", 0.95)), toler_st_abs=float(fcfg.get("toler_st_abs", 1e-2)),
         toler_st_rel=float(fcfg.get("toler_st_rel", 1e-3)), maxiter_st=int(fcfg.get("maxiter_st", 200)),
-        eps_star=eps_star)
+        d_cap=float(fcfg.get("d_cap", 1.0)), eps_star=eps_star)
+    # Staggered accelerator (solvers.fixed_point.anderson): none | anderson | ngmres.
+    accel_kw: dict[str, Any] = dict(
+        accelerator=fcfg.get("accelerator"), accel_depth=int(fcfg.get("accel_depth", 5)),
+        accel_beta=float(fcfg.get("accel_beta", 1.0)))
     Nv = ph.shape[0]
     # Step 0: the unloaded cell (the residual state, with any damage it causes).
     sol0 = solve_phasefield_fracture(n, L, ph, materials, jnp.zeros((3, 3)), l0, None,
@@ -214,7 +223,8 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
                 dt_init=float(scfg.get("dt_init", 0.05)), dt_min=float(scfg.get("dt_min", 1e-4)),
                 dt_max=float(scfg.get("dt_max", 0.1)), factor_inc=float(scfg.get("factor_inc", 1.5)),
                 factor_dec=float(scfg.get("factor_dec", 0.5)), max_cutbacks=int(scfg.get("max_cutbacks", 5)),
-                max_steps=int(scfg.get("max_steps", 1000)), observers=[w, stats, stop], **solver_kw)
+                max_steps=int(scfg.get("max_steps", 1000)), observers=[w, stats, stop],
+                **accel_kw, **solver_kw)
         except _Failed:
             pass
     stats.write(stem.with_name(stem.name + "_stats.npy"))
@@ -313,6 +323,8 @@ def main() -> int:
                    help="permeation stage (default: the config's permeation.enabled)")
     p.add_argument("--indices", type=int, nargs="+", help="SVE indices (default: the config's select)")
     p.add_argument("--overwrite", action="store_true", help="redo SVEs already in results.csv")
+    p.add_argument("--output", type=Path,
+                   help="output folder (default: the config's output), e.g. for a float32 run")
     add_log_level_argument(p)
     args = p.parse_args()
 
@@ -328,7 +340,7 @@ def main() -> int:
                  "(--recompute)")
     windows, phis = ens["labels"], ens["phi"]
     indices = args.indices if args.indices else select(cfg.get("select", "all"), len(windows))
-    out = Path(cfg["output"]) / ("cure" if with_cure else "nocure")
+    out = (args.output or Path(cfg["output"])) / ("cure" if with_cure else "nocure")
     out.mkdir(parents=True, exist_ok=True)
     results_csv, perm_csv = out / "results.csv", out / "permeation.csv"
     skip = set() if args.overwrite else done_indices(results_csv)

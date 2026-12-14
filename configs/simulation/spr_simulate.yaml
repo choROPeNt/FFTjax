@@ -52,7 +52,13 @@ fracture:
       strength: 50.0        # MPa, below the matrix: debonding  TBD
       k_res: 1.0e-6
       name: interphase
-  eta: 0.0
+  eta: 0.02                 # damage viscosity (eta/dt)(d - d_prev); dt is the LOAD FRACTION, damage
+                            # lags ~eta / (Gc/l0) in it: matrix Gc/l0 = 21.8 MPa at 480^2 -> 1e-3 (1/5 of
+                            # dt_max), interphase 2.5 MPa -> 8e-3. Rescale with l0, Gc and dt. 0 = none
+  accelerator: anderson     # staggered fixed point: none (Picard) | anderson | ngmres
+  accel_depth: 5
+  accel_beta: 1.0
+  d_cap: 1.0                # damage ceiling; < 1 keeps (1 - d_cap)^2 + k_res stiffness (changes the model)
   d_thres: 0.95
   toler_lin: 1.0e-3
   maxiter_cg: 1000
