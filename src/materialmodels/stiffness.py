@@ -151,7 +151,9 @@ class PhaseStiffness(StiffnessField):
 
     def mean(self):
         if self.direction is not None:
-            return mandel_to_tensor4(self._mandel_columns(lambda c: jnp.mean(c, axis=-1)))
+            return mandel_to_tensor4(
+                _blockwise_column_sum(self.C_stack, self.phase, self.scale, self.direction)
+                / self.phase.shape[0])
         n_phase = self.C_stack.shape[0]
         w = self.scale if self.scale is not None else jnp.ones(self.phase.shape, self.C_stack.dtype)
         weight = jax.ops.segment_sum(w, self.phase, num_segments=n_phase) / self.phase.shape[0]
@@ -175,6 +177,37 @@ class PhaseStiffness(StiffnessField):
         return PhaseStiffness(_spec(None), _spec(1),
                               None if self.scale is None else _spec(1),
                               None if self.direction is None else _spec(2))
+
+
+# Voxels per block of the oriented mean: bounds its temporaries (about 30 floats
+# per voxel in apply) to a few hundred MB, independent of the grid size.
+_MEAN_BLOCK = 1 << 20
+
+
+@jax.jit
+def _blockwise_column_sum(C_stack, phase, scale, direction):
+    """
+    Sum over voxels of the rotated Mandel stiffness, (6, 6), block by block.
+
+    Evaluating all voxels at once keeps (3, 3, 3, Nv) temporaries alive on one
+    device. That set the peak memory of the reference-medium solvers before
+    the domain is decomposed, independent of the device count. The last
+    block is shifted back to end at Nv, and its voxels already summed are
+    masked with phase -1, which matches no phase and adds zero.
+    """
+    Nv = phase.shape[0]
+    block = min(_MEAN_BLOCK, Nv)
+    n_blocks = -(-Nv // block)
+
+    def body(i, acc):
+        start = jnp.minimum(i * block, Nv - block)
+        sl = lambda x: jax.lax.dynamic_slice_in_dim(x, start, block, axis=-1)
+        fresh = start + jnp.arange(block) >= i * block
+        part = PhaseStiffness(C_stack, jnp.where(fresh, sl(phase), -1),
+                              None if scale is None else sl(scale), sl(direction))
+        return acc + part._mandel_columns(lambda c: jnp.sum(c, axis=-1))
+
+    return jax.lax.fori_loop(0, n_blocks, body, jnp.zeros((6, 6), C_stack.dtype))
 
 
 @jax.tree_util.register_dataclass
