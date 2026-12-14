@@ -1,6 +1,7 @@
 #!/bin/bash
 # Benchmark 3 (TexGen weave elastic solves, 25^2 .. 700^2 grids) in one allocation:
-#   gpu         every grid, domain-decomposed over all N GPUs of the allocation
+#   gpu         every grid (<= GPU_MAX_VOXELS, if set), domain-decomposed over all
+#               N GPUs of the allocation
 #   cpu         small grids only (<= CPU_MAX_VOXELS), one CPU device
 #   cpu_sharded the same small grids over CPU_SHARDS virtual CPU devices
 # then tabulates solve time and device memory per run in scaling.csv.
@@ -8,6 +9,8 @@
 #   slurm/submit.sh benchmark/benchmark_3/benchmark_3.slurm                  # 4 GPUs
 #   slurm/submit.sh --gres=gpu:2 -c 12 benchmark/benchmark_3/benchmark_3.slurm
 #   SOLVERS=ls_rotated CPU=0 slurm/submit.sh benchmark/benchmark_3/benchmark_3.slurm   # GPU only
+#   GPU_MAX_VOXELS=1200000 slurm/submit.sh --gres=gpu:2 -c 12 --time=2:00:00 \
+#       benchmark/benchmark_3/benchmark_3.slurm             # test: 2 GPUs, 25^2 .. 200^2
 #SBATCH --job-name=fftjax_b3
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -23,6 +26,8 @@ source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
 DATA_DIR=${DATA_DIR:-data/benchmark_3}
 SOLVERS=${SOLVERS:-all}
 CPU=${CPU:-1}                          # 0: skip the CPU runs
+# empty: every grid on the GPUs; e.g. 1200000 stops at 200x200x28 (a test run)
+GPU_MAX_VOXELS=${GPU_MAX_VOXELS:-}
 # 200x200x28 = 1.12M voxels: weave_n2_25 .. weave_n2_200
 CPU_MAX_VOXELS=${CPU_MAX_VOXELS:-1200000}
 # 5 divides 25, 50, 100, 150 and 200, so every small grid splits fully;
@@ -35,7 +40,9 @@ mkdir -p "$OUT"
 GPU_LIST=${CUDA_VISIBLE_DEVICES:-$(nvidia-smi --query-gpu=index --format=csv,noheader | paste -sd,)}
 IFS=, read -ra GPU_IDS <<< "$GPU_LIST"
 N=${#GPU_IDS[@]}
-echo "GPUs: ${GPU_IDS[*]}  (N=$N)   CPU runs: $CPU (<= $CPU_MAX_VOXELS voxels, $CPU_SHARDS shards)"
+gpu_args=()
+[[ -n "$GPU_MAX_VOXELS" ]] && gpu_args=(--max-voxels "$GPU_MAX_VOXELS")
+echo "GPUs: ${GPU_IDS[*]}  (N=$N, <= ${GPU_MAX_VOXELS:-all} voxels)   CPU runs: $CPU (<= $CPU_MAX_VOXELS voxels, $CPU_SHARDS shards)"
 
 run() {   # run <label> <extra args> -- <env...>
     local label=$1; shift
@@ -51,7 +58,7 @@ run() {   # run <label> <extra args> -- <env...>
 
 echo "label,wall_s" > "$OUT/wall_times.csv"
 
-run "gpu$N" -- CUDA_VISIBLE_DEVICES="$GPU_LIST" JAX_PLATFORMS=cuda
+run "gpu$N" ${gpu_args[@]+"${gpu_args[@]}"} -- CUDA_VISIBLE_DEVICES="$GPU_LIST" JAX_PLATFORMS=cuda
 if (( CPU )); then
     run cpu --max-voxels "$CPU_MAX_VOXELS" -- \
         JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES=1
