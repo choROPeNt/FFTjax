@@ -76,6 +76,20 @@ class IncrementResult(Generic[S]):
 Observer = Callable[[IncrementResult], None] | Any
 
 
+def _kept(result: IncrementResult) -> IncrementResult:
+    """
+    ``result`` with its solution copied to host memory, for the returned list.
+
+    Every increment's fields stay referenced until the run returns; on the GPU
+    that ran a 4 GB card out of memory at increment 173 of a 256^2 fracture run
+    (~20 MB of eps/sigma/d/H per increment). Observers still see the device
+    arrays. Left alone under jit/vmap, where the leaves are tracers.
+    """
+    if any(isinstance(x, jax.core.Tracer) for x in jax.tree_util.tree_leaves(result)):
+        return result
+    return jax.device_get(result)
+
+
 @contextmanager
 def _run(observers: Sequence[Observer]) -> Iterator[Monitor]:
     """The run's monitor: the first ``Monitor`` among ``observers``, activated
@@ -154,7 +168,7 @@ def solve_fixed(
                 if not _require_concrete(converged, "fixed"):
                     raise RuntimeError(f"Increment {step}/{n_steps} (t={t:.4f}) did not converge")
                 result = IncrementResult(step, t, dt_actual, sol, wall_time)
-                results.append(result)
+                results.append(_kept(result))
                 _accept(mon, observers, result, converged)
     return results
 
@@ -185,7 +199,7 @@ def solve_path(
             with mon.stage("increment", step):
                 sol, converged, wall_time = _solve_attempt(mon, solve_fn, t, t - t_prev, 1)
                 result = IncrementResult(step, t, t - t_prev, sol, wall_time)
-                results.append(result)
+                results.append(_kept(result))
                 _accept(mon, observers, result, converged)
             if converged is False:
                 break
@@ -258,7 +272,7 @@ def solve_automatic(
 
                 t = t_trial
                 result = IncrementResult(step, t, dt, sol, wall_time)
-                results.append(result)
+                results.append(_kept(result))
                 _accept(mon, observers, result, converged)
             dt = min(dt * factor_inc, dt_max)
 
