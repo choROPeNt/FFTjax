@@ -7,7 +7,7 @@ jax.jacfwd gradients and once with central finite differences, at
 increasingly fine discretizations of the same random-fibre RVE.
 
 Everything physical is the notebook's own setup, unchanged:
-  * reference curve   benchmark/benchmark_2/assets/load_22_tension_phi_0.35_.csv,
+  * reference curve   benchmark/benchmark_1/assets/load_22_tension_phi_0.35_.csv,
                       N_POINTS evenly spaced points up to STRAIN_MAX_LINEAR,
                       plus the first point past it held out for validation
   * forward model     solve_displacement_based, uniaxial tension (xx
@@ -39,8 +39,8 @@ while_loop is only correctly differentiable in forward mode).
 
 Usage
 -----
-    python benchmark/benchmark_4/autodiff_vs_fd_scaling.py
-    python benchmark/benchmark_4/autodiff_vs_fd_scaling.py --n-sweep 32 64 128 --max-steps 30
+    python benchmark/benchmark_2/autodiff_vs_fd_scaling.py
+    python benchmark/benchmark_2/autodiff_vs_fd_scaling.py --n-sweep 32 64 128 --max-steps 30
 
 Writes <OUT_DIR>/results_<date>.json plus calibration_<date>.png (E_m/loss
 histories, fit vs. reference) and scaling_<date>.png (calibrated E_m, cost
@@ -75,7 +75,7 @@ from operators.green import build_freq_grid
 from solvers.elliptic.vector.displacement_based import solve_displacement_based
 
 # -- reference data (notebook: "Configuration") --------------------------------
-REF_CSV           = "benchmark/benchmark_2/assets/load_22_tension_phi_0.35_.csv"
+REF_CSV           = "benchmark/benchmark_1/assets/load_22_tension_phi_0.35_.csv"
 STRAIN_MAX_LINEAR = 0.002   # upper strain cutoff of the range treated as linear-elastic
 N_POINTS          = 5       # calibration points, evenly spaced in that range
 
@@ -102,7 +102,7 @@ MAX_STEPS       = 90
 FD_H            = 1.0       # MPa, central-difference step on E_m
 LOSS_TOL_FACTOR = 3.0       # "same solution quality" = loss < 3x autodiff's final loss
 
-OUT_DIR = "output/benchmark/benchmark_4"
+OUT_DIR = "output/benchmark/benchmark_2"
 
 CONTROL = ((0, 0, 0), (0, 1, 0), (0, 0, 1))   # xx strain-controlled, yy/zz traction-free
 I2 = jnp.eye(3)

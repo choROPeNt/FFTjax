@@ -72,7 +72,7 @@ def solve_lippmann_schwinger(
 
 # Jitted like _ls_sharded_jit: run eagerly, the CG while_loop is retraced and
 # recompiled on every call, which made LS slower on GPU than on CPU
-# (benchmark_1, job 4657146). toler_lin stays traced: no recompile per tolerance.
+# (benchmark_4, job 4657146). toler_lin stays traced: no recompile per tolerance.
 @partial(jax.jit, static_argnames=("n", "maxiter"))
 def _ls_local_jit(C, green_op, eps_bar, stress_goal, toler_lin, n, maxiter):
     """Single-device body of ``solve_lippmann_schwinger``."""

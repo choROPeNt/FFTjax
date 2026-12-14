@@ -1,42 +1,37 @@
 #!/bin/bash
-# Benchmark 1 (single edge notch PFF) three ways in one allocation:
-# CPU single device, CPU sharded over virtual devices, GPU. At the end
-# collect_table.py merges them into $OUT/t_wall.csv and $OUT/t_wall.tex
-# (per solver: t_wall GPU / CPU / CPU-DD, peak stress, strain at peak).
+# Benchmark 1 (elastic random fiber RVE, phi sweep x 5 load cases) three ways in
+# one allocation: CPU single device, CPU sharded over virtual devices, GPU.
+# Same seeds and grid in all three runs, so the results must agree.
 #   slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm
-#   LOADING=tension SOLVERS=ls_rotated slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm
-#   TOLER_LIN=1e-6 TOLER_HELM=1e-6 slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm
+#   PHI=0.55 LOADING=tension_x slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm
 #SBATCH --job-name=fftjax_b1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=6
 #SBATCH --gres=gpu:1
-#SBATCH --mem=16G
+#SBATCH --mem=32G
 #SBATCH --time=6:00:00
 #SBATCH --output=out/fftjax_b1_%j.log
 
 set -euo pipefail
 source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
 
-LOADING=${LOADING:-both}
-SOLVERS=${SOLVERS:-all}
-# inner CG tolerances (mechanics, damage); empty = the script defaults
-TOLER_LIN=${TOLER_LIN:-}
-TOLER_HELM=${TOLER_HELM:-}
-# 250^2 grid: 250 is divisible by 2 and 5 only, so 5 devices is the best split of 6 CPUs
-SHARDS=${SHARDS:-5}
+LOADING=${LOADING:-all}
+REALIZATIONS=${REALIZATIONS:-5}
+SEED=${SEED:-0}
+# grids are rounded up to a multiple of SHARDS (< 1.5 % voxel size change) so
+# the sharded run splits fully; the other runs use the same grid
+SHARDS=${SHARDS:-6}
 OUT=output/benchmark/benchmark_1/slurm_${SLURM_JOB_ID:-local}
 mkdir -p "$OUT"
-extra=()
-[[ -n "$TOLER_LIN" ]] && extra+=(--toler-lin "$TOLER_LIN")
-[[ -n "$TOLER_HELM" ]] && extra+=(--toler-helm "$TOLER_HELM")
+args=(--loading "$LOADING" --realizations "$REALIZATIONS" --seed "$SEED" --grid-multiple "$SHARDS")
+[[ -n "${PHI:-}" ]] && args+=(--phi "$PHI")
 
 run() {   # run <label> <env...>
     local label=$1; shift
     echo "===== $label: $* ====="
     local t0=$SECONDS
-    env "$@" python -u benchmark/benchmark_1/pff_single_notch.py \
-        --loading "$LOADING" --solvers "$SOLVERS" --out "$OUT/$label" ${extra[@]+"${extra[@]}"} \
+    env "$@" python -u benchmark/benchmark_1/elastic_random_periodic.py "${args[@]}" --out "$OUT/$label" \
         > "$OUT/$label.log" 2>&1 || echo "$label FAILED (see $OUT/$label.log)"
     echo "$label,$((SECONDS - t0))" | tee -a "$OUT/wall_times.csv"
 }
@@ -48,6 +43,5 @@ run cpu         JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES=1
 # run cpu_sharded JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= FFTJAX_CPU_DEVICES="$SHARDS"
 
 
-grep -h "Devices\|Tolerances" "$OUT"/*.log || true
+grep -h "Devices" "$OUT"/*.log | sort | uniq -c
 cat "$OUT/wall_times.csv"
-python benchmark/benchmark_1/collect_table.py "$OUT" || echo "collect_table FAILED"

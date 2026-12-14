@@ -15,6 +15,10 @@ Materials : carbon fibre (transversely isotropic, E_L=234 GPa/E_T=15 GPa) in
             an epoxy matrix (isotropic, E=3.76 GPa, nu=0.39) -- same elastic
             constants as archiv/pff_random_periodic.py, without the phase-field
             (Gc/k_res) arguments, which this script never uses.
+Batching  : realizations are solved --batch at a time, spread over the local
+            devices (one or more whole realizations each, vmapped within a
+            device; problems.elastic.solve_elastic_batch); --batch 1 solves
+            them one by one, each domain-decomposed over the devices.
 Boundary  : mixed strain/stress via ``control`` (problems.utils.loadcases.
             free_surface_control) -- the loaded component is strain-
             controlled, every other surface traction-free, same convention
@@ -22,11 +26,12 @@ Boundary  : mixed strain/stress via ``control`` (problems.utils.loadcases.
 
 Usage
 -----
-    python benchmark/benchmark_2/elastic_random_periodic.py
-    python benchmark/benchmark_2/elastic_random_periodic.py --phi 0.35
-    python benchmark/benchmark_2/elastic_random_periodic.py --loading tension_x --realizations 5
-    python benchmark/benchmark_2/elastic_random_periodic.py --seed 0 --grid-multiple 6 --out output/b2
-    slurm/submit.sh benchmark/benchmark_2/benchmark_2.slurm   # CPU, CPU-sharded and GPU runs
+    python benchmark/benchmark_1/elastic_random_periodic.py
+    python benchmark/benchmark_1/elastic_random_periodic.py --phi 0.35
+    python benchmark/benchmark_1/elastic_random_periodic.py --loading tension_x --realizations 5
+    python benchmark/benchmark_1/elastic_random_periodic.py --seed 0 --grid-multiple 6 --out output/b1
+    python benchmark/benchmark_1/elastic_random_periodic.py --batch 1   # one by one, domain-decomposed
+    slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm   # CPU, CPU-sharded and GPU runs
 """
 
 import os
@@ -37,6 +42,7 @@ sys.path.insert(0, "src")
 
 import argparse
 import csv
+import time
 from typing import cast
 
 import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
@@ -46,10 +52,12 @@ import numpy as np
 
 from generation.rve           import make_random_composite_rve
 from materialmodels.elastic   import LinearElasticIsotropic, TransverseIsotropic
-from problems.elastic         import solve_elastic
+from problems.elastic         import solve_elastic, solve_elastic_batch
+from problems.utils.incremental import IncrementResult
 from problems.utils.loadcases import free_surface_control
 from problems.elastic         import ElasticIncrement
 from utils.io.xdmf_writer     import IncrementalWriter
+from solvers.batch            import batch_layout
 from utils.devices            import describe
 
 jax.config.update("jax_enable_x64", True)
@@ -74,7 +82,7 @@ MATERIALS = [MATRIX, FIBER]
 
 toler_lin, maxiter_cg = 1e-6, 2000
 
-output = "output/benchmark/benchmark_2_elastic"
+output = "output/benchmark/benchmark_1_elastic"
 
 # name -> (i, j, sign, is_shear) -- sign flips tension_x into compression_x;
 # is_shear picks the engineering-shear-consistent eps_bar (gamma/2 off-diagonal).
@@ -125,7 +133,30 @@ def build_rve_realizations(phi: float, n_realizations: int = N_REALIZATIONS,
     return phase_raw_list, n, L, phi_acts
 
 
-def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str) -> list[dict]:
+def solve_realizations(n, L, phase_raw_list, eps_bar, control, batch: int):
+    """(ElasticIncrement, wall s per realization) per realization, ``batch`` at a time."""
+    out = []
+    for k0 in range(0, len(phase_raw_list), batch):
+        chunk = phase_raw_list[k0:k0 + batch]
+        t0 = time.perf_counter()
+        if batch == 1:
+            sols = [cast(ElasticIncrement, solve_elastic(
+                n, L, jnp.array(chunk[0].reshape(-1)), MATERIALS, eps_bar,
+                formulation="displacement", control=control,
+                toler_lin=toler_lin, maxiter=maxiter_cg)[0].solution)]
+        else:
+            b = solve_elastic_batch(
+                n, L, jnp.stack([jnp.array(p.reshape(-1)) for p in chunk]), MATERIALS, eps_bar,
+                formulation="displacement", control=control, toler_lin=toler_lin, maxiter=maxiter_cg)
+            jax.block_until_ready(b)
+            sols = [ElasticIncrement(jax.tree_util.tree_map(lambda x, k=k: x[k], b.solution))
+                    for k in range(len(chunk))]
+        wall = (time.perf_counter() - t0) / len(chunk)
+        out += [(sol, wall) for sol in sols]
+    return out
+
+
+def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str, batch: int) -> list[dict]:
     i, j, sign, is_shear = LOAD_CASES[name]
     eps_bar = eps_bar_for(i, j, sign * EPS_MAX, is_shear)
     control = free_surface_control(i, j)
@@ -136,18 +167,11 @@ def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str) -> list[d
     print(f"Grid: {n}   Domain: {tuple(f'{v:.4g}' for v in L)} mm")
 
     rows: list[dict] = []
-    for k in range(n_real):
-        phase_k = jnp.array(phase_raw_list[k].reshape(-1))
+    for k, (sol, wall) in enumerate(solve_realizations(n, L, phase_raw_list, eps_bar, control, batch)):
         real_path = f"{case_dir}/{name}_real{k}"
-        static = {"phase": np.asarray(phase_k).reshape(n).astype(np.float32)}
+        static = {"phase": np.asarray(phase_raw_list[k]).reshape(n).astype(np.float32)}
         with IncrementalWriter(real_path, grid_shape=n, grid_length=L, static_fields=static) as w:
-            results = solve_elastic(
-                n, L, phase_k, MATERIALS, eps_bar,
-                formulation="displacement", control=control,
-                toler_lin=toler_lin, maxiter=maxiter_cg,
-                observers=[w],   # phase/strain/stress/von_mises/displacement -> {real_path}.h5/.xdmf
-            )
-        sol = cast(ElasticIncrement, results[0].solution)
+            w.on_increment(IncrementResult(1, 1.0, 1.0, sol, wall))   # -> {real_path}.h5/.xdmf
         eps_bar_out = sol.eps_bar
         sigma_bar = jnp.mean(sol.sigma, axis=-1)
 
@@ -157,11 +181,13 @@ def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str) -> list[d
         label = "G_eff" if is_shear else "E_eff"
 
         print(f"  realization {k}: eps={driven_eps:.4e}  sigma={driven_sig:8.3f} MPa  "
-              f"{label}={modulus:9.2f} MPa  converged={bool(sol.converged)}")
+              f"{label}={modulus:9.2f} MPa  converged={bool(sol.converged)}  "
+              f"CG {int(sol.solution.status.iterations)}  {wall:.1f} s")
         rows.append({
             "realization": k, "phi_actual": phi_acts[k],
             "eps": driven_eps, "sigma": driven_sig, "modulus": modulus,
             "converged": bool(sol.converged),
+            "cg_iterations": int(sol.solution.status.iterations), "wall_s": wall,
         })
 
     moduli = [r["modulus"] for r in rows]
@@ -190,6 +216,9 @@ def main():
                          help="seed of realization 0, realization k uses seed + k (default: random)")
     parser.add_argument("--grid-multiple", type=int, default=1,
                          help="round Nx, Ny up to a multiple of this, so the grid splits over that many devices")
+    parser.add_argument("--batch", type=int, default=None,
+                         help="realizations per batched call, spread over the devices "
+                              "(default: all; 1 = one by one, domain-decomposed)")
     parser.add_argument("--out", default=output, help=f"output folder (default: {output})")
     args = parser.parse_args()
 
@@ -201,11 +230,17 @@ def main():
     for phi in phis:
         phase_raw_list, n, L, phi_acts = build_rve_realizations(
             phi, args.realizations, args.seed, args.grid_multiple)
-        print(f"\nDevices: {describe(n)}")
+        batch = min(args.batch or args.realizations, args.realizations)
+        if batch == 1:
+            print(f"\nDevices: {describe(n)}")
+        else:
+            nd, per = batch_layout(batch)
+            print(f"\nDevices: {jax.default_backend()} x{jax.local_device_count()}: "
+                  f"{batch} realizations per call on {nd} device(s), {per} each (vmapped)")
         case_dir = os.path.join(output, f"phi_{phi:.2f}")
         os.makedirs(case_dir, exist_ok=True)
         for name in names:
-            run_case(name, phase_raw_list, n, L, phi_acts, case_dir)
+            run_case(name, phase_raw_list, n, L, phi_acts, case_dir, batch)
 
 
 if __name__ == "__main__":

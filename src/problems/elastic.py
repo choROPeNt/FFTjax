@@ -18,6 +18,7 @@ from operators.galerkin import build_galerkin_projector
 from operators.green import build_freq_grid, build_reference_green_operator
 from post.fields import homogenize, macroscopic_response, mechanical_fields
 from problems.utils.incremental import IncrementResult, Observer, solve_stepping
+from solvers.batch import run_batched
 from solvers.elliptic.base import EllipticSolver
 from solvers.elliptic.vector.displacement_based import DisplacementBasedSolver
 from solvers.elliptic.vector.fourier_galerkin import FourierGalerkinSolver
@@ -135,6 +136,47 @@ def _solve_elastic_step(
                                   toler_lin, maxiter, n_devices)
     C_field = assemble_C_field(materials, phase)
     return ElasticIncrement(solver.solve(C_field, eps_bar, stress_goal))
+
+
+def solve_elastic_batch(
+    n:           Tuple[int, ...],
+    L:           Tuple[float, ...],
+    phases:      jnp.ndarray,
+    materials:   list,
+    eps_bar:     jnp.ndarray,
+    formulation: str = "displacement",
+    scheme:      str = "rotated",
+    control:     Tuple[Tuple[int, ...], ...] | None = None,
+    stress_goal: jnp.ndarray | None = None,
+    toler_lin:   float = 1e-6,
+    maxiter:     int = 1000,
+    n_devices:   int | None = None,
+) -> ElasticIncrement:
+    """
+    One solve per microstructure of a batch on one grid; parameters as
+    ``solve_elastic``, with ``phases`` (B, Nv). The members are spread over
+    ``n_devices`` devices and vmapped within each (solvers.batch.run_batched);
+    every member is solved on one device, never domain-decomposed.
+
+    Returns one ElasticIncrement whose fields carry a leading batch axis B.
+    """
+    control = control if control is not None else _ZERO_CONTROL
+    if formulation == "lippmann_schwinger" and any(map(any, control)):
+        # Its outer stress correction is a Python loop on a concrete residual.
+        raise ValueError("mixed-BC lippmann_schwinger cannot be batched; use displacement "
+                         "or fourier_galerkin")
+    sg = jnp.zeros((3, 3)) if stress_goal is None else jnp.asarray(stress_goal)
+
+    def one(phase, eps_bar, sg):
+        # Built under the trace, so the frequency grid / Green operator are
+        # computed in-graph instead of captured as constants. Within a device
+        # the batched CG runs until its slowest member converges.
+        solver = build_elastic_solver(formulation, n, L, materials, scheme, control,
+                                      toler_lin, maxiter, n_devices=1)
+        return solver.solve(assemble_C_field(materials, phase), eps_bar, sg)
+
+    sol = run_batched(one, (jnp.asarray(phases),), (jnp.asarray(eps_bar), sg), n_devices)
+    return ElasticIncrement(sol)
 
 
 def solve_elastic(
