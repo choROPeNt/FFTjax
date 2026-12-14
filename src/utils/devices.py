@@ -47,10 +47,16 @@ def device_cap(n: tuple[int, ...]) -> int:
     return min(available, int(_decompose))
 
 
-def grid_multiple() -> int:
-    """What Nx, Ny should be a multiple of for the policy's full device count."""
+def device_limit() -> int:
+    """Most devices the policy allows, whatever the grid: all local ones under
+    auto, else at most N (solvers.batch spreads independent solves over them)."""
     available = jax.local_device_count()
     return available if _decompose == "auto" else min(available, int(_decompose))
+
+
+def grid_multiple() -> int:
+    """What Nx, Ny should be a multiple of for the policy's full device count."""
+    return device_limit()
 
 
 def describe(n: tuple[int, ...] | None = None) -> str:
