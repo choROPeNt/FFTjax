@@ -12,6 +12,10 @@ strain, AT2 + Amor, Fourier-Galerkin (rotated): the paper uses DAMASK at
 finite strain with F_22 = 1.01.
 
     python benchmark/benchmark_5/ct_reference.py [--n 256] [--eps 0.01] [--steps 100]
+        [--toler-st 1e-3] [--checkpoint] [--out DIR] [--restart H5 INC]
+
+--restart continues a --checkpoint run from increment INC with the same
+increment size, into a new file under --out (the restart increment first).
 
 Writes output/benchmark/benchmark_5/ct_reference_n<n>.h5/.xdmf (+ _stats.npy, _cell.npz).
 """
@@ -31,6 +35,7 @@ from generation.ct_specimen import AIR, make_ct_cell  # noqa: E402
 from materialmodels.factory import build_material  # noqa: E402
 from problems.phasefield_fracture import solve_phasefield_fracture_incremental  # noqa: E402
 from problems.utils.loadcases import free_surface_control  # noqa: E402
+from utils.io.reader import read_increment, read_phasefield_fracture_checkpoint  # noqa: E402
 from utils.io.stats import StatsTable  # noqa: E402
 from utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
 from utils.monitor import Monitor  # noqa: E402
@@ -50,8 +55,14 @@ def main() -> None:
     p.add_argument("--eps", type=float, default=0.01, help="final mean eps_yy")
     p.add_argument("--steps", type=int, default=100, help="load increments")
     p.add_argument("--toler-lin", type=float, default=1e-4)
+    p.add_argument("--toler-st", type=float, default=1e-3,
+                   help="staggered tolerance, absolute on max |d change|; 1e-2 for quick tests")
+    p.add_argument("--checkpoint", action="store_true",
+                   help="also write H and dt per increment, so a crashed run can be restarted")
     p.add_argument("--out", default="output/benchmark/benchmark_5")
     p.add_argument("--log-level", default="increment")
+    p.add_argument("--restart", nargs=2, metavar=("H5", "INC"),
+                   help="continue a --checkpoint run from increment INC (same --n/--eps/--steps)")
     args = p.parse_args()
 
     s = args.w / 100.0                                  # geometry scales with w (Sec. 2.4)
@@ -80,16 +91,41 @@ def main() -> None:
     stem = out / f"ct_reference_n{args.n}"
     np.savez(stem.with_name(stem.name + "_cell.npz"), phase=cell.phase, crack=cell.crack, L=cell.L,
              tip=cell.tip, h=h, l0=l0, Gc=GC, E=E, nu=NU)
+    dt = 1.0 / args.steps
+    stepping: dict = {"stepping": "fixed", "dt_step": dt}
+    restart = None
+    if args.restart:
+        src, inc = Path(args.restart[0]).with_suffix(".h5"), int(args.restart[1])
+        if src.resolve() == stem.with_suffix(".h5").resolve():
+            raise SystemExit(f"--restart {src} is this run's own output: give a different --out")
+        restart = read_phasefield_fracture_checkpoint(src, inc, n)
+        if not np.array_equal(np.asarray(restart["phase"]).reshape(-1).astype(int),
+                              cell.phase.reshape(-1).astype(int)):
+            raise SystemExit(f"--restart {src} has a different geometry (--n/--w)")
+        if restart["t"] >= 1.0 - 1e-12:
+            raise SystemExit(f"increment {inc} of {src} is at t = 1: nothing left")
+        d_init, H_init = jnp.array(restart["d"]), jnp.array(restart["H"])
+        # automatic stepping (a restart needs it) with dt pinned = the fixed run's increments
+        stepping = {"stepping": "automatic", "dt_init": dt, "dt_max": dt, "dt_min": dt * 1e-3,
+                    "factor_inc": 1.0, "t_start": restart["t"], "first_step": inc + 1,
+                    "eps_init": jnp.array(restart["eps"])}
+        print(f"Restart: {src} increment {inc}  t = {restart['t']:.6f}  "
+              f"d_max = {float(np.max(restart['d'])):.4f}  dt = {dt:.6g}")
     stats = StatsTable()
     static = {"phase": cell.phase.reshape(n).astype(np.float32)}
     with Monitor(level=args.log_level), IncrementalWriter(str(stem), grid_shape=n, grid_length=L,
-                                                         static_fields=static) as wr:
+                                                         static_fields=static, checkpoint=args.checkpoint) as wr:
+        if restart is not None:
+            # the restart state as this file's first increment: a self-contained continuation
+            fields_k, attrs_k = read_increment(src, inc)
+            wr.write_increment(inc, fields_k, time=restart["t"],
+                               attrs={k: v for k, v in attrs_k.items() if k != "time"} or None)
         solve_phasefield_fracture_incremental(
             n, L, phase, materials, jnp.zeros((3, 3)).at[1, 1].set(args.eps), l0, None,
-            d_init=d_init, H_init=H_init, stepping="fixed", dt_step=1.0 / args.steps,
+            d_init=d_init, H_init=H_init, **stepping,
             formulation="fourier_galerkin", scheme="rotated", control=free_surface_control(1, 1),
             toler_lin=args.toler_lin, maxiter_cg=2000, toler_helm=1e-6, maxiter_helm=2000,
-            toler_st_abs=1e-3, maxiter_st=500, observers=[wr, stats])
+            toler_st_abs=args.toler_st, maxiter_st=500, observers=[wr, stats])
     stats.write(stem.with_name(stem.name + "_stats.npy"))
     with h5py.File(stem.with_suffix(".h5"), "a") as f:          # for utils.io.reader.read_xdmf
         f.attrs["n"] = np.array(n, dtype=int)
