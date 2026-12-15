@@ -20,33 +20,27 @@ Ny; the `n_devices_pmap` field reports how many devices a run used.
 
 ## Slurm runs (`benchmark_3.slurm`)
 
-Each run solves the whole data set before the next one starts, GPUs first:
-
-| Run | Grids | Devices |
-|---|---|---|
-| `gpu1` … `gpuN` | all (at most `GPU_MAX_VOXELS`, if set) | n GPUs, n = 1 … N (`GPU_COUNTS`) |
-| `cpu1` | at most `CPU_MAX_VOXELS` (default 1.2 M: 25² to 200²) | 1 CPU device |
-| `cpu<k>` | same | k = C, 2C … NC virtual CPU devices, C = CPUs per GPU (6) (`CPU_COUNTS`) |
+GPU strong scaling: `gpu1`, `gpu2` … `gpuN` (`GPU_COUNTS`, default 1 … N), each on every grid
+(at most `GPU_MAX_VOXELS`, if set), one run after the other.
 
 `PAD=1` (default) passes `--pad`: Nx and Ny grow at the high end, with homogenized bulk voxels,
-up to a multiple of the run's device count, so every grid splits over all devices. The bulk is
-an isotropic third phase: the Hill moduli of matrix and yarn, mixed at the file's yarn volume
-fraction. The voxel size stays the same, and `E_eff_MPa` (and the averaged strain and stress) always
-cover the file's own voxels only. Padding still changes the periodic cell slightly, so take E_eff from the
-unpadded `gpu1`/`cpu1` runs. With `PAD=0`, a device count that does not divide Nx and Ny falls
-back to the largest one that does (12 on 200² uses 10). The `split` column shows what a run used,
-`n_solved` the padded grid.
+up to a multiple of the run's GPU count, so every grid splits over all GPUs. The bulk is an
+isotropic third phase: the Hill moduli of matrix and yarn, mixed at the file's yarn volume
+fraction. The voxel size stays the same, and `E_eff_MPa` (and the averaged strain and stress)
+always cover the file's own voxels only. Padding still changes the periodic cell slightly, so
+take E_eff from the unpadded `gpu1` run. With `PAD=0`, a GPU count that does not divide Nx and
+Ny falls back to the largest one that does (3 on 200² uses 2). The `split` column shows what a
+run used, `n_solved` the padded grid.
 
-The GPU runs also write the solution fields (`<run>/<grid>__<solver>.h5/.xdmf`, ParaView) for
-grids up to `WRITE_MAX_VOXELS` (default 1.2 M, `0` for none), outside the timed solve. A
-`padding` field marks the added bulk voxels.
+The runs also write the solution fields (`<run>/<grid>__<solver>.h5/.xdmf`, ParaView) for grids
+up to `WRITE_MAX_VOXELS` (default 1.2 M, `0` for none), outside the timed solve. A `padding`
+field marks the added bulk voxels.
 
-`CPU=0` skips the CPU runs. At the end, all runs are merged into `scaling.csv`: per solver, grid
-and run, the compile and solve time, the device memory, the convergence flag, and the strong
-scaling against the same backend's 1-device run (`gpu1` for the GPU series, `cpu1` for
-the CPU series): `speedup` = voxels per second over the 1-device run's (so padding is not
-penalized) and `efficiency` = speedup / split. A grid that runs out of
-memory on fewer GPUs has no row for that run, and its larger runs show no speed-up.
+At the end, all runs are merged into `scaling.csv`: per solver, grid and run, the compile and
+solve time, the device memory, the convergence flag, and the strong scaling against `gpu1`:
+`speedup` = voxels per second over gpu1's (so padding is not penalized) and `efficiency` =
+speedup / split. A grid that runs out of memory on fewer GPUs has no row for that run, and its
+larger runs show no speed-up.
 
 ## Output
 
