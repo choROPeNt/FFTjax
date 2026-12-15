@@ -1,0 +1,91 @@
+# Simulation chain of the paper's application study (scripts/paper/spr_simulate.py):
+# optional cure -> transverse tension with PFF -> damage-dependent permeation,
+# per micrograph SVE of scripts/paper/spr_active_learning.py.
+# Units: mm, MPa, N/mm. Values marked TBD are placeholders still to be fixed for the paper.
+
+ensemble: output/paper/spr_active_learning/ensemble.npz   # 24 px/d: 288 px windows
+select: all                 # all | [0, 17, 401] | a text file of indices (--indices overrides)
+
+geometry:
+  window_um: 84.1           # SVE edge of the windows (12 d, 480 px at 0.175 um/px)
+  coarsen: 1                # 288^2, dx = 0.292 um
+  boundary: periodic        # periodic | mirrored (doubles the grid)
+  fiber_gap_um: 0.0         # as segmented from the micrographs (no separation)
+                            # measured nearest gaps are 0.23-0.27 um median; 0 = as segmented
+  interphase_um: 0.0        # none: perfect bonding (1-voxel interphase at 288^2 is a resolution artifact)
+
+cure:
+  enabled: true             # --cure / --no-cure override
+  card: configs/materials/rtm6_carbon.yaml
+  cycle: card
+  dt: 5.0                   # min per step
+  max_dT: 2.0               # K per step at most
+  heat: false               # uniform temperature (cure heat: RVE temperature field)
+  toler_lin: 1.0e-8
+  maxiter_lin: 2000
+  write_fields: true
+
+fracture:
+  l0_dx: 2.0                # l0 = l0_dx * dx (or l0: in mm)  TBD
+  eps_xx: 0.015             # transverse strain at t = 1 (from the cured state); a ceiling
+  stop_ratio: 0.5           # stop once <sigma_xx> < 0.5 * peak: crack established, skip the slow softening tail
+  materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
+    - model: isotropic_elastic
+      E: 3760.0
+      nu: 0.39
+      strength: 33.0        # MPa, lowered for a homogenized peak ~45 MPa (was 93 -> 65.8: 90 MPa peak); -> Gc_eff from the AT2 strength at l0
+      k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
+      name: epoxy matrix
+    - model: transverse_isotropic
+      E_L: 234.0e3          # AS4 (Varandas et al. 2020)  TBD: AS4 or PX35
+      E_T: 15.0e3
+      G_LT: 15.0e3
+      nu_LT: 0.2
+      nu_TT: 0.0714         # E_T / (2 G_TT) - 1 with G_TT = 7 GPa
+      fiber_dir: [0.0, 0.0, 1.0]
+      k_res: 1.0            # unbreakable
+      Gc: 1.0
+      name: carbon fiber
+    - model: isotropic_elastic
+      E: 9380.0             # between matrix and fiber transverse  TBD
+      nu: 0.3
+      strength: 35.4        # MPa, Gc halved for now (50 / sqrt 2), below the matrix: debonding  TBD
+      k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
+      name: interphase
+  eta: 0.02                 # damage viscosity (eta/dt)(d - d_prev); dt is the LOAD FRACTION, damage
+                            # lags ~eta / (Gc/l0) in it: matrix Gc/l0 = 21.8 MPa at 480^2 -> 1e-3 (1/5 of
+                            # dt_max), interphase 2.5 MPa -> 8e-3. Rescale with l0, Gc and dt. 0 = none
+  accelerator: anderson     # staggered fixed point: none (Picard) | anderson | ngmres
+  accel_depth: 5
+  accel_beta: 1.0
+  d_cap: 1.0                # damage ceiling; < 1 keeps (1 - d_cap)^2 + k_res stiffness (changes the model)
+  d_thres: 0.95
+  toler_lin: 1.0e-4
+  toler_outer: 1.0e-4       # mixed-BC outer loop (LS), relative to the mean stress; solver default 1e-6
+  maxiter_cg: 1000
+  toler_helm: 1.0e-4
+  maxiter_helm: 300
+  maxiter_st: 20            # fail fast at the crack onset, then cut back
+  stepping:
+    mode: automatic
+    dt_init: 0.005
+    dt_max: 0.005           # load fraction: 200 increments, 7.5e-5 strain each at most
+    dt_min: 1.0e-4
+    max_cutbacks: 5
+    factor_dec: 0.25        # cut dt by 4x: reach the damped (eta/dt) range in one retry
+    max_steps: 200
+
+permeation:
+  enabled: false            # cure + PFF first; --permeation to switch on
+  contrasts: [1.0e2, 1.0e4, 1.0e6, 1.0e8]   # P_cr / P_m
+  field_contrast: 1.0e8     # written as fields (gradient along y)
+  d_cr: 0.9                 # h = [d >= d_cr]  TBD
+  P_fiber: 0.0              # impermeable
+  P_interphase: 1.0         # as the matrix
+  toler_lin: 1.0e-8
+  maxiter: 5000
+
+devices:
+  decompose: auto
+output: output/paper/spr_simulate_288
+log_level: increment

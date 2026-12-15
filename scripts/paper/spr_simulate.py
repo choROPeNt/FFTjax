@@ -118,14 +118,17 @@ def sve_geometry(labels: np.ndarray, gcfg: dict) -> tuple[np.ndarray, tuple, tup
 # ---- materials --------------------------------------------------------------
 
 def fracture_materials(mcfgs: list[dict], l0: float) -> list[PhaseFieldMaterial]:
-    """Materials per phase; ``strength`` [MPa] -> Gc from the AT2 strength at l0."""
-    out = []
+    """Materials per phase; ``strength`` [MPa] -> Gc from the AT2 strength at l0;
+    ``Gc: matrix`` takes phase 0's Gc (an undamageable fiber, k_res 1, then no longer
+    pins d near 0 within l0 of its surface)."""
+    mcfgs = [dict(m) for m in mcfgs]
     for m in mcfgs:
-        m = dict(m)
         if "strength" in m:
             m["Gc"] = 3.0 * l0 * (16.0 * float(m.pop("strength")) / 9.0) ** 2 / float(m["E"])
-        out.append(cast(PhaseFieldMaterial, build_material(m)))
-    return out
+    for m in mcfgs:
+        if m.get("Gc") == "matrix":
+            m["Gc"] = float(mcfgs[MATRIX]["Gc"])
+    return [cast(PhaseFieldMaterial, build_material(m)) for m in mcfgs]
 
 
 def residual_eigenstrain(materials, phase: jnp.ndarray, eps_res, sigma_res) -> jnp.ndarray:
@@ -190,7 +193,10 @@ class StopAfterFailure:
 
 
 def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_star, stem: Path):
-    """(step 0, accepted increments) of transverse tension."""
+    """(step 0, accepted increments, unstable) of transverse tension. ``unstable``: the
+    stepping gave up after an accepted increment, i.e. the crack ran through the cell
+    within one load step (no converged post-peak state); the increments so far hold
+    the peak."""
     ph = jnp.asarray(phase.reshape(-1))
     eps_xx = float(fcfg["eps_xx"])
     eps_bar = jnp.zeros((3, 3)).at[0, 0].set(eps_xx)
@@ -202,7 +208,8 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
         maxiter_helm=int(fcfg.get("maxiter_helm", 300)), eta=float(fcfg.get("eta", 0.0)),
         d_thres=float(fcfg.get("d_thres", 0.95)), toler_st_abs=float(fcfg.get("toler_st_abs", 1e-2)),
         toler_st_rel=float(fcfg.get("toler_st_rel", 1e-3)), maxiter_st=int(fcfg.get("maxiter_st", 200)),
-        d_cap=float(fcfg.get("d_cap", 1.0)), eps_star=eps_star)
+        d_cap=float(fcfg.get("d_cap", 1.0)), eps_star=eps_star,
+        toler_outer=None if fcfg.get("toler_outer") is None else float(fcfg["toler_outer"]))
     # Staggered accelerator (solvers.fixed_point.anderson): none | anderson | ngmres.
     accel_kw: dict[str, Any] = dict(
         accelerator=fcfg.get("accelerator"), accel_depth=int(fcfg.get("accel_depth", 5)),
@@ -213,6 +220,7 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
                                      jnp.zeros(Nv), jnp.zeros(Nv), **solver_kw)
     stats = StatsTable(extra=lambda r: {"err_rel": float(r.solution.err_rel)})
     stop = StopAfterFailure(float(fcfg.get("stop_ratio", 0.1)))
+    unstable = False
     with IncrementalWriter(str(stem), grid_shape=n, grid_length=L,
                            static_fields={"phase": phase.reshape(n).astype(np.float32)}) as w:
         w.write_increment(0, sol0.fields(n, L), time=0.0)
@@ -227,8 +235,14 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
                 **accel_kw, **solver_kw)
         except _Failed:
             pass
+        except RuntimeError as err:
+            if not stop.results:
+                raise
+            unstable = True
+            print(f"  fracture: unstable after increment {stop.results[-1].step} ({err}): "
+                  "crack ran through within one load step, kept the increments so far")
     stats.write(stem.with_name(stem.name + "_stats.npy"))
-    return sol0, stop.results
+    return sol0, stop.results, unstable
 
 
 def permeation(pcfg: dict, n, L, phase: np.ndarray, steps: list[tuple[int, float, Any]],
@@ -390,19 +404,20 @@ def main() -> int:
             row["wall_cure"] = time.perf_counter() - t0
 
             t0 = time.perf_counter()
-            sol0, results = run_fracture(fcfg, n, L, phase, materials, l0, eps_star, sdir / "fracture")
+            sol0, results, unstable = run_fracture(fcfg, n, L, phase, materials, l0, eps_star, sdir / "fracture")
             row["wall_fracture"] = time.perf_counter() - t0
             pk = peak(results)
             write_curve(sdir / "fracture_curve.csv", sol0, results)
             converged = all(bool(r.solution.converged) for r in results)
             row.update(d_max_0=float(jnp.max(sol0.d)), increments=len(results),
-                       fracture_converged=converged,
+                       fracture_converged=converged, fracture_unstable=unstable,
                        t_final=float(results[-1].t), **pk)
             failed += not converged
             print(f"  fracture: E22 {pk['E22']:.0f} MPa  eps_f {pk['eps_f']:.4g}  sigma_f "
                   f"{pk['sigma_f']:.1f} MPa  ({len(results)} increments, d_max at step 0 "
                   f"{row['d_max_0']:.3f}, {row['wall_fracture']:.0f} s)"
-                  + ("" if pk["peak_interior"] else "  !! peak at the last increment: raise eps_xx"))
+                  + ("  (unstable: peak = last accepted increment)" if unstable
+                     else "" if pk["peak_interior"] else "  !! peak at the last increment: raise eps_xx"))
 
             if pcfg_on:
                 t0 = time.perf_counter()
