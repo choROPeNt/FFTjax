@@ -308,6 +308,7 @@ def solve_phasefield_fracture(
     irreversibility: str = "sweep",
     setup:        PhaseFieldFractureSetup | None = None,
     eps_star:     jnp.ndarray | None = None,
+    toler_outer:  float | None = None,
 ) -> PhaseFieldFractureIncrement:
     """
     One staggered mechanics/phase-field increment. Per sweep: degraded tangent
@@ -332,6 +333,10 @@ def solve_phasefield_fracture(
     control     : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
     stress_goal : (3, 3) target stress, stress-controlled entries only
     toler_lin, maxiter_cg    : mechanical CG tolerance and cap
+    toler_outer : lippmann_schwinger mixed-BC outer tolerance, relative to the
+                  mean stress (None = the solver's 1e-6). Once a crack spans the
+                  cell the mean stress is near zero and 1e-6 sits below what a
+                  CG at toler_lin delivers: up to maxiter_outer CG solves a sweep
     toler_helm, maxiter_helm : damage CG tolerance and cap
     eta, dt     : viscous term (eta/dt)(d - d_init). What lets a cutback
                   stabilize a softening increment (the staggered gain falls
@@ -423,6 +428,7 @@ def solve_phasefield_fracture(
         accelerator=accelerator, d_cap=d_cap, eps_init=eps_init,
         line_search=line_search, linear_solver=linear_solver,
         damage_bounds=damage_bounds, irreversibility=irreversibility, eps_star=eps_star,
+        toler_outer=toler_outer,
     )
 
 
@@ -440,6 +446,7 @@ def _staggered_loop(
     damage_bounds: str = "clip", irreversibility: str = "sweep",
     newton_kernels=None,
     eps_star=None,
+    toler_outer=None,
 ) -> PhaseFieldFractureIncrement:
     """
     The staggered loop shared by solve_phasefield_fracture (``early_exit``: Python break,
@@ -471,7 +478,7 @@ def _staggered_loop(
             "eps_star needs the linear (non-plastic) path with formulation='lippmann_schwinger', "
             f"got mechanics={mechanics!r}, formulation={formulation!r}")
     elastic_solver = (elastic_solver_from_op(formulation, n, elastic_op, xi_flat, control,
-                                             toler_lin, maxiter_cg)
+                                             toler_lin, maxiter_cg, toler_outer=toler_outer)
                       if mechanics == "linear" else None)
     d_st = d_init
     H_st = H_init
@@ -881,6 +888,7 @@ def solve_phasefield_fracture_incremental(
     t_start:      float = 0.0,
     first_step:   int = 1,
     eps_star:     jnp.ndarray | None = None,
+    toler_outer:  float | None = None,
 ) -> list[IncrementResult[PhaseFieldFractureIncrement]]:
     """
     solve_phasefield_fracture, load-stepped via problems.utils.incremental (as solve_elastic).
@@ -949,6 +957,7 @@ def solve_phasefield_fracture_incremental(
             line_search=line_search, linear_solver=linear_solver,
             damage_bounds=damage_bounds, irreversibility=irreversibility,
             accelerator=accel, d_cap=d_cap, eps_init=_state["eps"], eps_star=eps_star,
+            toler_outer=toler_outer,
         )
         if accel is not None:
             get_monitor().note(f"accel={accel.n_accelerated}/{accel.n_steps}  rej={accel.n_rejected}",
