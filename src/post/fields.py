@@ -280,3 +280,12 @@ def scalar_potential_field(
     X = np.stack(np.meshgrid(*x_c, indexing="ij"))
     macro = np.einsum("i,i...->...", np.asarray(grad_bar, dtype=np.float64)[:ndim], X)
     return (macro + np.asarray(u_prime).reshape(grid_n)).astype(np.float64)
+
+
+def crack_indicator(d: ArrayLike, d_cr: float) -> jnp.ndarray:
+    """
+    Shifted smoothstep h(d): 0 below ``d_cr``, 3 xi^2 - 2 xi^3 above, with
+    xi = (d - d_cr) / (1 - d_cr); 1 at d = 1, C1 at both ends (differentiable in d).
+    """
+    xi = jnp.clip((jnp.asarray(d) - d_cr) / (1.0 - d_cr), 0.0, 1.0)
+    return xi * xi * (3.0 - 2.0 * xi)
