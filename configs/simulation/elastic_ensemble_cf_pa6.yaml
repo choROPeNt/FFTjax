@@ -1,0 +1,41 @@
+# Homogenized elastic properties of the CF/PA6 laminate SVEs (scripts/simulation/solve_elastic_ensemble.py).
+# SVEs from segment-anything-2/scripts/build_sve_ensemble.py: 457 windows of 480^2 px
+# (84.1 um, 0.175 um/px) from Laminat_P0_1, Laminat_P3_5, Laminat_Ref_2.
+# Units: mm, MPa.
+
+ensemble: data/sve_fftjax/ensemble.npz
+select: all                 # all | [0, 17, 401] | a text file of indices (--indices overrides)
+
+geometry:                   # generation.sve.sve_geometry
+  window_um: 84.1
+  coarsen: 1                # 480^2, dx = 0.175 um
+  boundary: periodic
+  fiber_gap_um: 0.5         # min matrix between fiber instances (3 voxels); 0 = as segmented
+  interphase_um: 0.0        # none: no data for a PA6 interphase
+
+elastic:
+  strain: 0.01              # driven strain (linear: only scales the fields)
+  toler_lin: 1.0e-6
+  maxiter_cg: 2000
+  batch: 8                  # SVEs per batched call, spread over the devices
+  materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
+    # Conditioned (wet) state of the NEAPEL tests; micromechanics inputs of their evaluation
+    # (data/dataset_veit/NEAPEL_static_testing_results.xlsx, sheet statistic; fiber: Schuermann).
+    - model: isotropic_elastic
+      E: 1200.0             # PA6 conditioned (dry ~3000)
+      nu: 0.4               # conditioned PA6 (NEAPEL sheet: 0.3; 0.3 gave nu_parallel 0.25 vs 0.38 measured)
+      name: PA6 matrix (conditioned)
+    - model: transverse_isotropic
+      E_L: 238.0e3          # HTA40 datasheet tensile modulus
+      E_T: 28.0e3           # NEAPEL sheet / Schuermann
+      G_LT: 50.0e3          # NEAPEL sheet / Schuermann
+      nu_LT: 0.2            # NEAPEL sheet / Schuermann
+      nu_TT: 0.25           # TBD: G_TT = E_T / (2 (1 + nu_TT)) = 11.2 GPa
+      fiber_dir: [0.0, 0.0, 1.0]
+      name: HTA carbon fiber
+    - model: isotropic_elastic   # unused while interphase_um = 0
+      E: 1200.0
+      nu: 0.4
+      name: interphase
+
+output: output/simulation/elastic_ensemble_cf_pa6_wet_nu04   # nu_m 0.3: _wet; dry (E_m 3000): elastic_ensemble_cf_pa6
