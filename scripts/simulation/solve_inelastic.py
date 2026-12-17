@@ -323,6 +323,7 @@ def main():
         maxiter_lin = int(icfg.get("maxiter_lin", 2000)),
         toler_nr    = float(icfg.get("toler_nr", 1e-7)),
         maxiter_nr  = int(icfg.get("maxiter_nr", 50)),
+        linear_solver = str(icfg.get("linear_solver", "cg")),   # cg | cg_best | gmres | bicgstab
     )
 
     # ── output ────────────────────────────────────────────────────────────────
