@@ -336,8 +336,8 @@ def main():
             # full steps. See problems.phasefield_fracture.solve_phasefield_fracture's line_search.
             line_search  = int(fcfg.get("newton_line_search", 0)),
             # Krylov method of the Newton correction: "cg" (default),
-            # "cg_best" (CG returning its best iterate when it hits maxiter_cg)
-            # or "gmres" (~1.8x cost).
+            # "cg_best" (CG returning its best iterate when it hits maxiter_cg),
+            # "gmres" (~1.8x cost, one device) or "bicgstab" (non-symmetric, domain-decomposed).
             linear_solver = str(fcfg.get("linear_solver", "cg")),
             # Damage bounds solved ("solve") or clipped ("clip", default), and
             # what irreversibility refers to: the previous sweep ("sweep",

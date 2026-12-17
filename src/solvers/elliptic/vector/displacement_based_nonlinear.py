@@ -23,13 +23,14 @@ from operators.green import nyquist_safe_xi
 from solvers.elliptic.vector.mixed_bc import (
     _ZERO_CONTROL, _active_pairs, macro_block_preconditioner, sv2sm as _sv2sm, sm2sv as _sm2sv,
 )
+from solvers.krylov.bicgstab import bicgstab_solve
 from solvers.krylov.cg import cg_solve_best
 from solvers.slabs import run_on_slabs, single_slab
 from solvers.types import SolveStatus
 from utils.monitor import format_status, get_monitor
 
 
-_LINEAR_SOLVERS = ("cg", "cg_best", "gmres")
+_LINEAR_SOLVERS = ("cg", "cg_best", "gmres", "bicgstab")
 
 
 class NewtonKernels:
@@ -214,6 +215,9 @@ def build_newton_kernels(
                 # gmres reports neither a usable flag nor its iteration count.
                 relres = jnp.linalg.norm(bb - A_op(x_flat)) / (jnp.linalg.norm(bb) + 1e-30)
                 status = SolveStatus(relres <= toler_lin, -1, relres)
+            elif linear_solver == "bicgstab":
+                x_flat, status = bicgstab_solve(A_op, bb, x0, toler_lin, maxiter_lin, M=M,
+                                                axis_name=slab.axis_name)
             elif linear_solver == "cg_best":
                 # The best iterate when capped (a capped CG can return relres > 1).
                 x_flat, status = cg_solve_best(A_op, bb, x0, toler_lin, maxiter_lin, M=M,
@@ -293,8 +297,9 @@ def solve_displacement_based_nonlinear(
                    (0 = full steps)
     return_residual : also return the relative residual as a sixth value
     linear_solver : "cg", "cg_best" (best iterate when capped,
-                   solvers.krylov.cg.cg_solve_best) or "gmres" (restart 50,
-                   ~1.8x cost) per correction. A cracked phase-field DP tangent
+                   solvers.krylov.cg.cg_solve_best), "gmres" (restart 50,
+                   ~1.8x cost, one device) or "bicgstab" (non-symmetric, two
+                   matvecs per step, domain-decomposed) per correction. A cracked phase-field DP tangent
                    is non-symmetric and can be indefinite; GMRES helped at a
                    snap-through (sim/sim/13_small_rve) -- measured before the
                    mixed-BC preconditioner fix, after which CG is as fast as on

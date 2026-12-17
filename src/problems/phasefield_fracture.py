@@ -361,7 +361,7 @@ def solve_phasefield_fracture(
                   contraction, flips the matrix into compression and Newton
                   cycles (29 sweeps, 1213 s, not converged); warm, 5 sweeps,
                   51 s
-    linear_solver : Newton path: "cg", "cg_best" or "gmres" for each correction
+    linear_solver : Newton path: "cg", "cg_best", "gmres" or "bicgstab" for each correction
     damage_bounds : "clip" (default; solve unconstrained and clip, not the
                   minimizer once a bound is active) or "solve"
                   (solve_damage_helmholtz_bounded); sim/sim/14_root_cause I2
