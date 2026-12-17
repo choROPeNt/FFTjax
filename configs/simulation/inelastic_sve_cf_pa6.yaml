@@ -1,0 +1,44 @@
+# Transverse tension of one CF/PA6 SVE with a Drucker-Prager PA6 matrix (scripts/simulation/solve_inelastic.py).
+# SVE 258 (Laminate P3), E_perp 3896 MPa elastic, closest to the ensemble mean (3890 MPa);
+# 240^2 (coarsen 2, dx 0.35 um), phi 0.456. Geometry written from data/sve_fftjax/ensemble.npz
+# with generation.sve.sve_geometry (fiber_gap_um 0.5, periodic). Units: mm, MPa.
+
+inelastic:
+  input: output/generation/sve_cf_pa6_258_c2.xdmf
+  materials:
+    - model: drucker_prager    # PA6 conditioned; plastic parameters assumed, not calibrated
+      E:  1200.0
+      nu: 0.4
+      a_f: 0.2                 # sigma_c / sigma_t = 1.5
+      a_g: 0.05                # weak dilatancy (non-associated)
+      a_tip: 1.0               # rounded tensile apex: keeps the tangent regular
+      hardening:               # sigma_y0 is the shear-meridian intercept: tension yield 25 -> 50 MPa
+        law: voce
+        sigma_y0: 30.0
+        Q: 30.0
+        b: 30.0
+      name: PA6 matrix (conditioned)
+    - model: transverse_isotropic
+      E_L: 238.0e3
+      E_T: 28.0e3
+      G_LT: 50.0e3
+      nu_LT: 0.2
+      nu_TT: 0.25
+      fiber_dir: [0.0, 0.0, 1.0]
+      name: HTA carbon fiber
+  loading:
+    cases:
+      - name: tension_x        # transverse tension, monotonic to 3 % in 30 steps
+        component: [0, 0]
+        gammas: [0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.007, 0.008, 0.009, 0.010,
+                 0.011, 0.012, 0.013, 0.014, 0.015, 0.016, 0.017, 0.018, 0.019, 0.020,
+                 0.021, 0.022, 0.023, 0.024, 0.025, 0.026, 0.027, 0.028, 0.029, 0.030]
+    free_surfaces: true        # unloaded surfaces traction-free
+  toler_lin:   1.0e-6
+  maxiter_lin: 2000
+  toler_nr:    1.0e-6
+  maxiter_nr:  30
+  write_plastic_strain_tensor: true
+
+output:  output/simulation/sve_cf_pa6_258_c2_dp_tension_x
+jobname: "{inelastic.input.stem}_dp_tension_x"
