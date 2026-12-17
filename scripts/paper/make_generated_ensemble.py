@@ -2,7 +2,7 @@
 Generated (Catalanotti 2016) RVEs as an ensemble.npz for spr_simulate.py: an
 idealized reference next to the micrograph SVEs, matched to one of them in fiber
 diameter, voxel size and fiber volume fraction (round, equal fibers, non-overlapping
-but allowed to touch, as packed).
+but allowed to touch, as packed, or kept --min-gap-um apart).
 
 Writes <out>/ensemble.npz (labels: fiber instances by nearest center, periodic;
 phi, sample, image) and <out>/spr_simulate.yaml: the source config with the
@@ -43,6 +43,27 @@ def instance_labels(fiber: np.ndarray, centres: np.ndarray, Lx: float, Ly: float
     return labels
 
 
+def hex_unit_cell(phi: float, r: float, dx: float) -> tuple[np.ndarray, np.ndarray, tuple[float, float]]:
+    """Smallest periodic hexagonal cell: a x sqrt(3) a, fibers at (0, 0) and the cell
+    center. Nx = round(a / dx), Ny = round(sqrt(3) Nx) at the one dx = a / Nx (square
+    voxels; the cell is stretched along y by Ny / (sqrt(3) Nx) - 1)."""
+    a = r * np.sqrt(2.0 * np.pi / (np.sqrt(3.0) * phi))
+    Nx = int(round(a / dx))
+    Ny = int(round(np.sqrt(3.0) * Nx))
+    dx = a / Nx
+    Lx, Ly = a, Ny * dx
+    centres = np.array([[0.0, 0.0], [0.5 * Lx, 0.5 * Ly]])
+    xs = (np.arange(Nx) + 0.5) * dx
+    ys = (np.arange(Ny) + 0.5) * dx
+    X, Y = np.meshgrid(xs, ys, indexing="ij")
+    fiber = np.zeros((Nx, Ny), dtype=bool)
+    for cx, cy in centres:
+        ddx = X - cx; ddx -= Lx * np.round(ddx / Lx)
+        ddy = Y - cy; ddy -= Ly * np.round(ddy / Ly)
+        fiber |= ddx ** 2 + ddy ** 2 < r ** 2
+    return fiber, centres, (Lx, Ly)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("config", type=Path, help="spr_simulate config whose ensemble SVE is matched")
@@ -51,7 +72,11 @@ def main() -> None:
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3])
     p.add_argument("--grid-multiple", type=int, default=8, help="Nx, Ny rounded up to this (devices)")
     p.add_argument("--K", type=int, default=15, help="Catalanotti perturbation rounds (0: hexagonal)")
+    p.add_argument("--min-gap-um", type=float, default=0.0,
+                   help="smallest fiber surface gap in the packing [um] (default 0: may touch)")
     p.add_argument("--size-d", type=float, help="cell size in fiber diameters (default: the ensemble's SVE edge)")
+    p.add_argument("--unit-cell", action="store_true",
+                   help="smallest hexagonal cell (2 fibers, a x sqrt(3) a) instead of a packing")
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
 
@@ -66,17 +91,21 @@ def main() -> None:
 
     labels, phis, images = [], [], []
     shape = Lx = None
-    for s in args.seeds:
-        phase, n, L, phi_act, centres = make_random_composite_rve(
-            phi, r, dx, size_in_r=2.0 * (args.size_d or float(settings["sve_edge"])), K=args.K, seed=s,
-            grid_multiple=args.grid_multiple)
-        fiber = phase[:, :, 0] == 1
+    for s in ([0] if args.unit_cell else args.seeds):
+        if args.unit_cell:
+            fiber, centres, L = hex_unit_cell(phi, r, dx)
+            phi_act = float(fiber.mean())
+        else:
+            phase, n, L, phi_act, centres = make_random_composite_rve(
+                phi, r, dx, size_in_r=2.0 * (args.size_d or float(settings["sve_edge"])), K=args.K, seed=s,
+                grid_multiple=args.grid_multiple, min_gap=args.min_gap_um)
+            fiber = phase[:, :, 0] == 1
         if shape is None:
             shape, Lx = fiber.shape, L[0]
         assert fiber.shape == shape, "the cell depends only on phi and r: same for every seed"
         labels.append(instance_labels(fiber, centres, L[0], L[1]))
         phis.append(phi_act)
-        images.append(f"seed_{s}")
+        images.append("hex_unit_cell" if args.unit_cell else f"seed_{s}")
         print(f"seed {s}: grid {fiber.shape}  L = {L[0]:.2f} x {L[1]:.2f} um  "
               f"({L[0] / (2 * r):.2f} x {L[1] / (2 * r):.2f} d)  phi {phi_act:.4f}  {len(centres)} fibers")
 
@@ -85,8 +114,9 @@ def main() -> None:
     np.savez_compressed(
         ens_path, labels=np.stack(labels), phi=np.array(phis),
         sample=np.array(["generated"] * len(labels)), image=np.array(images),
-        settings=json.dumps({"generator": "catalanotti_2016", "like": args.like, "phi_target": phi,
-                             "r_um": r, "dx_um": dx, "seeds": args.seeds, "K": args.K}))
+        settings=json.dumps({"generator": "hex_unit_cell" if args.unit_cell else "catalanotti_2016", "like": args.like, "phi_target": phi,
+                             "r_um": r, "dx_um": dx, "seeds": args.seeds, "K": args.K,
+                             "min_gap_um": args.min_gap_um}))
 
     # Config: the source's text with three values swapped, comments kept.
     text = args.config.read_text()

@@ -84,7 +84,7 @@ def make_square_composite_rve(phi, r_fiber, dx, N_min=32, nz=1, clean_isolated=T
 
 def make_random_composite_rve(phi, r_fiber, dx, N_min=32, size_in_r=None, nz=1, K=15,
                                seed=None, interphase_thickness=None, interphase_erosion_fraction=0.0,
-                               clean_isolated=True, grid_multiple=1):
+                               clean_isolated=True, grid_multiple=1, min_gap=0.0):
     """
     Densely packed random fiber RVE (Catalanotti 2016), any phi up to the
     hexagonal limit 0.9069: hexagonal start, expansion to phi, K random
@@ -108,6 +108,8 @@ def make_random_composite_rve(phi, r_fiber, dx, N_min=32, size_in_r=None, nz=1, 
     clean_isolated : remove single-voxel islands (useful for thin rings)
     grid_multiple : round Nx, Ny up to a multiple of this, so the grid splits
                     evenly across devices (operators.fft_distributed)
+    min_gap   : smallest surface-to-surface distance between fibers (packing
+                excludes centers closer than 2 r_fiber + min_gap); 0 = may touch
 
     Returns
     -------
@@ -126,6 +128,8 @@ def make_random_composite_rve(phi, r_fiber, dx, N_min=32, size_in_r=None, nz=1, 
     phi_max = np.pi * np.sqrt(3.0) / 6.0
     if phi >= phi_max:
         raise ValueError(f'phi={phi:.4f} exceeds hexagonal-packing max {phi_max:.4f}')
+    if min_gap < 0.0:
+        raise ValueError(f'min_gap must be >= 0, got {min_gap}')
 
     rng = np.random.default_rng(seed)
 
@@ -155,7 +159,11 @@ def make_random_composite_rve(phi, r_fiber, dx, N_min=32, size_in_r=None, nz=1, 
 
     Np = centres.shape[0]
     L = np.array([Lx, Ly])
-    two_r_sq = (2.0 * r_fiber) ** 2
+    d_min = 2.0 * r_fiber + min_gap
+    if f * delta_x < d_min:
+        raise ValueError(f'min_gap={min_gap} too large for phi={phi:.4f}: the hexagonal start '
+                         f'spacing is {f * delta_x:.4g} < 2 r_fiber + min_gap = {d_min:.4g}')
+    two_r_sq = d_min ** 2
     rho_cap = 0.5 * min(Lx, Ly)
 
     for _ in range(K):
@@ -167,7 +175,7 @@ def make_random_composite_rve(phi, r_fiber, dx, N_min=32, size_in_r=None, nz=1, 
             delta -= L * np.round(delta / L)
             delta = np.delete(delta, i, axis=0)
 
-            # Largest free move: smallest positive root of |rho d + delta_j|^2 = (2r)^2.
+            # Largest free move: smallest positive root of |rho d + delta_j|^2 = d_min^2.
             b = 2.0 * (delta @ direction)
             c = np.sum(delta ** 2, axis=1) - two_r_sq
             disc = b ** 2 - 4.0 * c

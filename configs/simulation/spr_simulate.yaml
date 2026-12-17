@@ -73,15 +73,17 @@ fracture:
     max_cutbacks: 5
     max_steps: 200
 
-permeation:
-  enabled: true
-  contrasts: [1.0e2, 1.0e4, 1.0e6, 1.0e8]   # P_cr / P_m
-  field_contrast: 1.0e8     # written as fields (gradient along y)
-  d_cr: 0.9                 # h = [d >= d_cr]  TBD
-  P_fiber: 0.0              # impermeable
+permeation:                 # scripts/paper/spr_permeation.py on the stored fracture increments
+  contrasts: [1.0e2, 1.0e4]  # P_cr / P_m, solved directly (CG stalls past ~1e4)
+  extrapolate: [1.0e6, 1.0e8, 1.0e9, 1.0e10]   # P_0 + c G; viscous He flow in a ~0.5 um crack ~1e9-1e10
+  G_floor: 1.0e-4           # floor of K = h in the crack-network solve (G)
+  field_contrast: 1.0e4     # written as fields (gradient along y)
+  d_cr: 0.5                 # crack indicator: shifted smoothstep from d_cr to 1 (post.fields.crack_indicator)
+  P_fiber: 1.0e-3           # x P_matrix; 0 is singular (CG stalls), 1e-3 changes P_eff by 0.6 %
   P_interphase: 1.0         # as the matrix
-  toler_lin: 1.0e-8
-  maxiter: 5000
+  P_matrix: 3.0e-16         # mol/(m s Pa): He in neat epoxy (HM-EP-1, HM 2023), range 2.3-3.0e-16
+  toler_lin: 1.0e-6
+  maxiter: 20000
 
 devices:
   decompose: auto

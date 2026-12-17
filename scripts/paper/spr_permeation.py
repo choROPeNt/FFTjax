@@ -2,13 +2,15 @@
 Damage-dependent gas permeation of SVEs whose fracture run spr_simulate.py already
 wrote, from <output>/<cure|nocure>/sve_<index>/fracture.h5 (no fracture rerun).
 
-Steady permeation div(P grad p) = 0 under a unit pressure gradient along x and y,
-in matrix and interphase P = P_matrix [(1 - h) + h c] with the crack indicator h(d) =
-post.fields.crack_indicator (shifted smoothstep, 0 below d_cr, 1 at d = 1) and the
-contrast c = P_crack / P_matrix; fibers P_fiber * P_matrix whatever their damage
-(with ``Gc: matrix`` the phase field runs through them). P_xx, P_yy relative to
-P_matrix and dimensional (He in neat epoxy, HM-EP-1, Hochschule Muenchen 2023:
-3.0e-16 mol/(m s Pa), range 2.3-3.0e-16).
+Steady permeation div(P grad p) = 0 with P = (1 - h) P_phase + h P_cr, the crack
+indicator h(d) = post.fields.crack_indicator (shifted smoothstep, 0 below d_cr, 1 at
+d = 1) and the contrast c = P_cr / P_matrix. P_phase: matrix 1, ``P_fiber``,
+``P_interphase`` (x P_matrix). h only in matrix and interphase: fibers keep P_fiber
+whatever their damage (with ``Gc: matrix`` the phase field runs through them).
+Three solves under unit mean gradients along x, y, z give the columns of P_eff (the
+negative mean flux), relative to P_matrix; diagonal also dimensional (He in neat
+epoxy, HM-EP-1, Hochschule Muenchen 2023: 3.0e-16 mol/(m s Pa), range 2.3-3.0e-16).
+One voxel along z (fibers): P_zz is the arithmetic mean of P.
 
 Two ways to a contrast:
 - direct (``contrasts``): one solve per c. CG with the mean-K Laplacian
@@ -19,17 +21,19 @@ Two ways to a contrast:
   and uncracked matrix at a floor f). Isolated crack pieces in the floor medium
   also raise its conductance, by O(f): an artifact that c G would blow up (x1.5 at
   c = 1e4 on the not yet connected hexagonal crack). So G(f) - f at f = G_floor and
-  G_floor / 10, extrapolated linearly to f = 0. A connected crack keeps G_0 > 0;
-  where G_0 is below half its value at G_floor / 10 the crack is taken as not
-  connected and the extrapolated rows repeat the largest direct contrast
-  (method "saturated": P stays finite as c grows).
+  G_floor / 10, extrapolated linearly to f = 0, per column of the tensor. A
+  connected crack keeps G_0 > 0; where G_0 is below half its value at G_floor / 10
+  the crack is taken as not connected along that direction and the column repeats
+  the largest direct contrast (P stays finite as c grows). method: "extrapolated"
+  if connected along x or y, else "saturated"; ``connected`` lists the directions
+  (z, along the prismatic crack, whenever h > 0).
 P_fiber = 0 leaves the pressure in each fiber undetermined and CG stalls (20 000
 iterations); 1e-3 converges in ~190 and changes P_0 by 0.6 %.
 
     python scripts/paper/spr_permeation.py output/paper/spr_hex_small/spr_simulate.yaml --indices 0
 
 Writes sve_<index>/permeation.csv (increment, eps_xx, sigma_xx, mean h, h > 0 area,
-contrast, method, P_xx, P_yy relative and dimensional, CG iterations, converged) and
+contrast, method, connected, P_ij relative, P_ii dimensional, CG iterations, converged) and
 permeation.h5|.xdmf (pressure, flux along y at ``field_contrast``, h, d).
 Increments: every ``--every``-th, the peak of <sigma_xx>, and all after the peak.
 """
@@ -54,7 +58,9 @@ from utils.config import load_config  # noqa: E402
 from utils.devices import configure_devices  # noqa: E402
 from utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
 
-MATRIX, FIBER = 0, 1
+MATRIX, FIBER, INTERPHASE = 0, 1, 2
+AX = "xyz"
+COMPONENTS = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
 P_MATRIX_HE_EPOXY = 3.0e-16   # mol/(m s Pa), HM-EP-1 data sheet
 EYE = jnp.eye(3)
 
@@ -81,16 +87,17 @@ def chosen(steps, every: int) -> list[int]:
 
 
 def permeability(solver, K_flat: np.ndarray):
-    """((P_xx, P_yy), (iter_x, iter_y), converged, y-solution) under unit gradients."""
+    """(P_eff (3, 3), iterations (3,), converged, y-solution): column j from a unit gradient along j."""
     K = jnp.asarray(K_flat)[None, None, :] * EYE[:, :, None]
-    P, it, ok, sol = [], [], True, None
-    for j in (0, 1):
+    P, it, ok, sol = np.zeros((3, 3)), [], True, None
+    for j in range(3):
         s = solver.solve(K, EYE[j])
-        P.append(float(-jnp.mean(s.flux[j])))
+        P[:, j] = -np.asarray(jnp.mean(s.flux, axis=1))
         it.append(int(s.status.iterations))
         ok = ok and bool(s.status.converged)
-        sol = s
-    return tuple(P), tuple(it), ok, sol
+        if j == 1:
+            sol = s
+    return P, tuple(it), ok, sol
 
 
 def main() -> None:
@@ -125,21 +132,26 @@ def main() -> None:
 
         solver = ScalarTransportSolver(n, build_freq_grid(n, L), None, float(pcfg.get("toler_lin", 1e-6)),
                                        int(pcfg.get("maxiter", 20000)))
-        base = np.where(phase == FIBER, P_fiber, 1.0).reshape(-1)
+        P_phase = np.array([1.0, P_fiber, float(pcfg.get("P_interphase", 1.0))])
+        base = P_phase[phase.reshape(-1)]
         # Cracks open in every non-fiber phase: matrix and interphase (debonding).
         polymer = (phase != FIBER).reshape(-1)
         P0, it0, ok0, _ = permeability(solver, base)
-        print(f"  uncracked: P_xx {P0[0]:.4g}  P_yy {P0[1]:.4g}  it {it0}  converged {ok0}")
+        print(f"  uncracked: P_xx {P0[0, 0]:.4g}  P_yy {P0[1, 1]:.4g}  P_zz {P0[2, 2]:.4g}  "
+              f"it {it0}  converged {ok0}")
 
         rows = []
         t_all = time.perf_counter()
 
-        def row(inc, t, sig, h, c, method, P, it, ok):
-            rows.append({"increment": inc, "eps_xx": t * eps_xx, "sigma_xx": sig,
-                         "h_mean": float(h.mean()), "h_area": float(np.mean(h > 0)),
-                         "contrast": c, "method": method, "P_xx": P[0], "P_yy": P[1],
-                         "P_xx_dim": P[0] * P_m, "P_yy_dim": P[1] * P_m,
-                         "iter_x": it[0], "iter_y": it[1], "converged": ok})
+        def row(inc, t, sig, h, c, method, connected, P, it, ok):
+            r = {"increment": inc, "eps_xx": t * eps_xx, "sigma_xx": sig,
+                 "h_mean": float(h.mean()), "h_area": float(np.mean(h > 0)),
+                 "contrast": c, "method": method, "connected": connected}
+            r.update({f"P_{AX[i]}{AX[j]}": P[i, j] for i, j in COMPONENTS})
+            r.update({f"P_{a}{a}_dim": P[k, k] * P_m for k, a in enumerate(AX)})
+            r.update({f"iter_{a}": it[k] for k, a in enumerate(AX)})
+            r["converged"] = ok
+            rows.append(r)
 
         with IncrementalWriter(str(sdir / "permeation"), grid_shape=n, grid_length=L,
                                static_fields={"phase": phase.reshape(n).astype(np.float32)}) as w:
@@ -150,14 +162,16 @@ def main() -> None:
                 if not h.any():
                     # No crack: every contrast gives the uncracked cell.
                     for c in contrasts + extrapolate:
-                        row(inc, t, sig, h, c, "uncracked", P0, it0, ok0)
+                        row(inc, t, sig, h, c, "uncracked", "", P0, it0, ok0)
                     print(f"  inc {inc:4d}  eps {100 * t * eps_xx:.3f} %  sigma {sig:6.2f}  no crack", flush=True)
                     continue
                 line = []
                 for c in contrasts:
                     P, it, ok, s = permeability(solver, base + h * (c - base))
-                    row(inc, t, sig, h, c, "direct", P, it, ok)
-                    line.append(f"c {c:.0e}: {P[0]:.4g}/{P[1]:.4g} ({it[1]} it{'' if ok else ' NOT CONV'})")
+                    row(inc, t, sig, h, c, "direct", "", P, it, ok)
+                    line.append(f"c {c:.0e}: {P[0, 0]:.4g}/{P[1, 1]:.4g} ({it[1]} it{'' if ok else ' NOT CONV'})")
+                    if c == max(contrasts):
+                        Pd = P
                     if c == field_contrast:
                         w.write_increment(inc, {
                             "pressure": scalar_potential_field(s.potential, s.grad_bar, n, L),
@@ -168,21 +182,22 @@ def main() -> None:
                 PG1, it1, ok1, _ = permeability(solver, np.maximum(h, f1))
                 PG2, itG, ok2, _ = permeability(solver, np.maximum(h, f2))
                 okG = ok1 and ok2
-                g1 = [P_ - f1 for P_ in PG1]
-                g2 = [P_ - f2 for P_ in PG2]
-                G = tuple(max((f1 * b - f2 * a) / (f1 - f2), 0.0) for a, b in zip(g1, g2))
-                connected = tuple(G[k] > 0.5 * g2[k] for k in (0, 1))
+                # Floor subtracted from the diagonal, then linear in f to f = 0.
+                g1, g2 = PG1 - f1 * np.eye(3), PG2 - f2 * np.eye(3)
+                G = (f1 * g2 - f2 * g1) / (f1 - f2)
+                np.fill_diagonal(G, np.maximum(np.diag(G), 0.0))
+                connected = [bool(G[k, k] > 0.5 * g2[k, k]) for k in range(3)]
+                tag = "".join(a for a, cn in zip(AX, connected) if cn)
+                method = "extrapolated" if connected[0] or connected[1] else "saturated"
                 cmax = max(contrasts)
-                direct = next(r for r in rows[::-1] if r["contrast"] == cmax and r["increment"] == inc)
-                Pd = (direct["P_xx"], direct["P_yy"])
                 for c in extrapolate:
-                    P = tuple(P0[k] + c * G[k] if connected[k] else Pd[k] for k in (0, 1))
-                    row(inc, t, sig, h, c, "extrapolated" if any(connected) else "saturated", P, itG, okG)
+                    P = np.where(connected, P0 + c * G, Pd)
+                    row(inc, t, sig, h, c, method, tag, P, itG, okG)
                 # Check: the extrapolation at the largest direct contrast.
-                ratio = (P0[1] + cmax * G[1]) / Pd[1]
+                ratio = (P0[1, 1] + cmax * G[1, 1]) / Pd[1, 1]
                 print(f"  inc {inc:4d}  eps {100 * t * eps_xx:.3f} %  sigma {sig:6.2f}  h {h.mean():.4f} "
                       f"(>0 {np.mean(h > 0):.4f})  P_xx/P_yy  " + "  ".join(line)
-                      + f"  G {G[0]:.3g}/{G[1]:.3g} connected {connected} ({itG[1]} it{'' if okG else ' NOT CONV'})"
+                      + f"  G {G[0, 0]:.3g}/{G[1, 1]:.3g} connected {tag or '-'} ({itG[1]} it{'' if okG else ' NOT CONV'})"
                       f"  extrap/direct at {cmax:.0e}: {ratio:.3f}  {time.perf_counter() - t0:.0f} s", flush=True)
         with (sdir / "permeation.csv").open("w", newline="") as f:
             wr = csv.DictWriter(f, fieldnames=list(rows[0]))

@@ -88,7 +88,8 @@ def main() -> None:
     a.set_xlabel(r"contrast $c = P_{cr}/P_m$ [-]")
     a.set_ylabel(r"$P/P_m$ [-]")
     a.legend(fontsize=7)
-    a.set_title(f"(c) increment {last:.0f}, crack connected", loc="left")
+    linked = any(r["method"] == "extrapolated" for r in rows if r["increment"] == last)
+    a.set_title(f"(c) increment {last:.0f}, crack {'connected' if linked else 'not connected'}", loc="left")
 
     # (d) crack indicator with the flux magnitude at the written contrast.
     a = ax[1, 1]

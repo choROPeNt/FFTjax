@@ -1,7 +1,7 @@
 """
 Simulation chain of the paper's application study, per micrograph SVE:
-optional cure -> transverse tension with phase-field fracture -> damage-dependent
-permeation.
+optional cure -> transverse tension with phase-field fracture. The damage-dependent
+permeation runs afterwards on the stored increments: scripts/paper/spr_permeation.py.
 
 1. Geometry: SVE windows of ``spr_active_learning.py`` (ensemble.npz, fiber
    instance labels), block-coarsened by ``coarsen``, fibers pulled apart to at
@@ -19,24 +19,16 @@ permeation.
    its peak (or eps_xx is reached). Step 0 solves the unloaded cell (cure-induced
    damage, if any). A material with ``strength`` instead of ``Gc`` gets the
    effective toughness Gc = 3 l0 (16 strength / 9)^2 / E of the AT2 strength.
-4. Permeation (``permeation.enabled``): per accepted increment and contrast,
-   P(x) = (1 - h) P_phase + h P_cr with h = [d >= d_cr], P_matrix = 1; the
-   effective in-plane P_xx, P_yy (= P_eff / P_m) from unit pressure gradients.
 
     python scripts/paper/spr_simulate.py configs/simulation/spr_simulate.yaml
-    python scripts/paper/spr_simulate.py <config> --no-cure --no-permeation --indices 0 17 401
+    python scripts/paper/spr_simulate.py <config> --no-cure --indices 0 17 401
     python scripts/paper/spr_simulate.py <config> --cure --overwrite
 
 Writes to <output>/<cure|nocure>/:
     results.csv      per SVE: index, sample, image, phi, cure state, E22, eps_f,
-                     sigma_f, P_eff at the peak and at the end per contrast,
-                     convergence, wall times
-    permeation.csv   per SVE, increment and contrast: eps_xx, sigma_xx, d_max,
-                     cracked fraction, P_xx, P_yy, CG iterations
+                     sigma_f, convergence, wall times
     sve_<index>/fracture_curve.csv   eps_xx, eps_yy, sigma_xx, d_mean, d_max per increment
-    sve_<index>/cure.h5|.xdmf, fracture.h5|.xdmf, permeation.h5|.xdmf
-                     (pressure fluctuation and flux at ``field_contrast``, grad
-                     along y), *_stats.npy
+    sve_<index>/cure.h5|.xdmf, fracture.h5|.xdmf, *_stats.npy
 SVEs already in results.csv are skipped unless --overwrite.
 """
 
@@ -49,7 +41,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
@@ -57,7 +48,7 @@ import utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 of
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
-from generation.instances import coarsen_labels, separate_instances  # noqa: E402
+from generation.sve import FIBER, INTERPHASE, MATRIX, gap_voxels, select_indices, sve_geometry  # noqa: E402
 from materialmodels.assembly import assemble_pff_local_update  # noqa: E402
 from materialmodels.base import PhaseFieldMaterial  # noqa: E402
 from materialmodels.cure.card import build_cure_materials, build_cure_thermal, load_card  # noqa: E402
@@ -67,53 +58,12 @@ from operators.green import build_freq_grid  # noqa: E402
 from problems.cure import TRACTION_FREE, RVEHeat, cure_cycle, solve_cure  # noqa: E402
 from problems.phasefield_fracture import (  # noqa: E402
     solve_phasefield_fracture, solve_phasefield_fracture_incremental)
-from problems.transport import TransportIncrement  # noqa: E402
 from problems.utils.loadcases import free_surface_control  # noqa: E402
-from solvers.elliptic.scalar import ScalarTransportSolver  # noqa: E402
 from utils.config import load_config  # noqa: E402
 from utils.devices import configure_devices  # noqa: E402
 from utils.io.stats import StatsTable  # noqa: E402
 from utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
 from utils.monitor import add_log_level_argument, monitor_from  # noqa: E402
-
-MATRIX, FIBER, INTERPHASE = 0, 1, 2
-
-
-# ---- geometry ---------------------------------------------------------------
-
-def gap_voxels(gcfg: dict, dx: float) -> int:
-    """Minimum matrix voxels between fibers from ``fiber_gap_um`` (rounded up), dx in mm."""
-    return int(np.ceil(float(gcfg.get("fiber_gap_um", 0.0)) * 1e-3 / dx - 1e-9))
-
-
-def sve_geometry(labels: np.ndarray, gcfg: dict) -> tuple[np.ndarray, tuple, tuple]:
-    """(phase (nx, ny) int, n, L [mm]) of one SVE window of fiber instance labels, see the
-    module docstring."""
-    f = int(gcfg.get("coarsen", 1))
-    w = labels.shape[0]
-    if w % f:
-        raise ValueError(f"coarsen {f} does not divide the window of {w} px")
-    dx = float(gcfg["window_um"]) * 1e-3 / (w // f)          # mm
-    boundary = gcfg.get("boundary", "periodic")
-    if boundary not in ("periodic", "mirrored"):
-        raise ValueError(f"boundary must be periodic or mirrored, got {boundary!r}")
-    # Mirrored: the copies only meet themselves at the mirror planes, so the window's
-    # own (non-periodic) gaps carry over.
-    labels = separate_instances(coarsen_labels(labels, f), gap_voxels(gcfg, dx),
-                                periodic=boundary == "periodic")
-    fiber = labels > 0
-    if boundary == "mirrored":
-        fiber = np.block([[fiber, fiber[:, ::-1]], [fiber[::-1, :], fiber[::-1, ::-1]]])
-    phase = np.where(fiber, FIBER, MATRIX)
-    t = float(gcfg.get("interphase_um", 0.0)) * 1e-3
-    if t > 0:
-        # Periodic distance: the tiled cell's center tile.
-        dist = distance_transform_edt(~np.tile(fiber, (3, 3)))
-        dist = np.asarray(dist)[fiber.shape[0]:2 * fiber.shape[0], fiber.shape[1]:2 * fiber.shape[1]]
-        phase[(~fiber) & (dist * dx <= max(t, dx))] = INTERPHASE
-    n = (*phase.shape, 1)
-    return phase, n, (n[0] * dx, n[1] * dx, dx)
-
 
 # ---- materials --------------------------------------------------------------
 
@@ -200,7 +150,12 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
     ph = jnp.asarray(phase.reshape(-1))
     eps_xx = float(fcfg["eps_xx"])
     eps_bar = jnp.zeros((3, 3)).at[0, 0].set(eps_xx)
-    control = free_surface_control(0, 0)
+    # free_surface: only eps_xx driven, the rest traction-free (mixed BC, outer loop);
+    # strain: every eps_bar component prescribed (eps_yy = 0: laterally constrained).
+    mode = fcfg.get("control", "free_surface")
+    if mode not in ("free_surface", "strain"):
+        raise ValueError(f"fracture.control must be free_surface or strain, got {mode!r}")
+    control = free_surface_control(0, 0) if mode == "free_surface" else None
     scfg = fcfg.get("stepping", {})
     solver_kw: dict[str, Any] = dict(
         control=control, toler_lin=float(fcfg.get("toler_lin", 1e-6)),
@@ -245,38 +200,6 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
     return sol0, stop.results, unstable
 
 
-def permeation(pcfg: dict, n, L, phase: np.ndarray, steps: list[tuple[int, float, Any]],
-               stem: Path) -> list[dict]:
-    """Rows of P_xx, P_yy per (increment, contrast); fields at ``field_contrast`` along y."""
-    contrasts = [float(c) for c in pcfg.get("contrasts", [1e2, 1e4, 1e6, 1e8])]
-    field_contrast = float(pcfg.get("field_contrast", max(contrasts)))
-    d_cr = float(pcfg.get("d_cr", 0.9))
-    P_phase = np.array([1.0, float(pcfg.get("P_fiber", 0.0)), float(pcfg.get("P_interphase", 1.0))])
-    P_phase = jnp.asarray(P_phase[phase.reshape(-1)])
-    solver = ScalarTransportSolver(n, build_freq_grid(n, L), None,
-                                   float(pcfg.get("toler_lin", 1e-8)), int(pcfg.get("maxiter", 5000)))
-    eye = jnp.eye(3)
-    rows = []
-    with IncrementalWriter(str(stem), grid_shape=n, grid_length=L,
-                           static_fields={"phase": phase.reshape(n).astype(np.float32)}) as w:
-        for step, eps_xx, sol in steps:
-            h = (sol.d >= d_cr).astype(P_phase.dtype)
-            for c in contrasts:
-                K = ((1.0 - h) * P_phase + h * c)[None, None, :] * eye[:, :, None]
-                row = {"step": step, "eps_xx": eps_xx, "sigma_xx": float(jnp.mean(sol.sigma[0, 0])),
-                       "d_max": float(jnp.max(sol.d)), "cracked": float(jnp.mean(h)), "contrast": c}
-                for j, ax in ((0, "x"), (1, "y")):
-                    s = solver.solve(K, eye[j])
-                    row[f"P_{ax}{ax}"] = float(-jnp.mean(s.flux[j]))
-                    row[f"iter_{ax}"] = int(s.status.iterations)
-                    row[f"converged_{ax}"] = bool(s.status.converged)
-                    if c == field_contrast and j == 1:
-                        w.write_increment(step, TransportIncrement(s, "pressure", "p").fields(n, L),
-                                          time=eps_xx)
-                rows.append(row)
-    return rows
-
-
 # ---- driver -----------------------------------------------------------------
 
 def peak(results) -> dict:
@@ -302,14 +225,6 @@ def write_curve(path: Path, sol0, results) -> None:
         wr.writerows(rows)
 
 
-def select(cfg_select, n_total: int) -> list[int]:
-    if cfg_select in (None, "all"):
-        return list(range(n_total))
-    if isinstance(cfg_select, str):
-        return [int(v) for v in np.loadtxt(cfg_select, dtype=int, ndmin=1)]
-    return [int(v) for v in cfg_select]
-
-
 def done_indices(path: Path) -> set[int]:
     if not path.exists():
         return set()
@@ -333,8 +248,6 @@ def main() -> int:
     p.add_argument("config", type=Path)
     p.add_argument("--cure", action=argparse.BooleanOptionalAction, default=None,
                    help="cure residual stresses (default: the config's cure.enabled)")
-    p.add_argument("--permeation", action=argparse.BooleanOptionalAction, default=None,
-                   help="permeation stage (default: the config's permeation.enabled)")
     p.add_argument("--indices", type=int, nargs="+", help="SVE indices (default: the config's select)")
     p.add_argument("--overwrite", action="store_true", help="redo SVEs already in results.csv")
     p.add_argument("--output", type=Path,
@@ -344,19 +257,17 @@ def main() -> int:
 
     cfg = load_config(args.config)
     gcfg, ccfg, fcfg = cfg["geometry"], cfg.get("cure", {}), cfg["fracture"]
-    pcfg = cfg.get("permeation", {})
     with_cure = bool(ccfg.get("enabled", False)) if args.cure is None else args.cure
-    pcfg_on = bool(pcfg.get("enabled", True)) if args.permeation is None else args.permeation
 
     ens = np.load(cfg["ensemble"])
     if "labels" not in ens:
         sys.exit(f"{cfg['ensemble']} has no fiber instance labels: rerun spr_active_learning.py "
                  "(--recompute)")
     windows, phis = ens["labels"], ens["phi"]
-    indices = args.indices if args.indices else select(cfg.get("select", "all"), len(windows))
+    indices = args.indices if args.indices else select_indices(cfg.get("select", "all"), len(windows))
     out = (args.output or Path(cfg["output"])) / ("cure" if with_cure else "nocure")
     out.mkdir(parents=True, exist_ok=True)
-    results_csv, perm_csv = out / "results.csv", out / "permeation.csv"
+    results_csv = out / "results.csv"
     skip = set() if args.overwrite else done_indices(results_csv)
     todo = [k for k in indices if k not in skip]
 
@@ -370,8 +281,7 @@ def main() -> int:
           f"fiber gap {float(gcfg.get('fiber_gap_um', 0.0))} um = {gap_voxels(gcfg, dx)} voxels")
     for i, m in enumerate(materials):
         print(f"  phase {i}: {m}  Gc = {m.Gc:.4g} N/mm  k_res = {m.k_res}")
-    print(f"Cure   : {'on, ' + str(ccfg['card']) if with_cure else 'off'}   "
-          f"permeation: {'on' if pcfg_on else 'off'}")
+    print(f"Cure   : {'on, ' + str(ccfg['card']) if with_cure else 'off'}")
     print(f"SVEs   : {len(todo)} to run of {len(indices)} selected ({len(indices) - len(todo)} done)  -> {out}")
     print(f"Devices: {configure_devices(cfg, n)}")
 
@@ -419,25 +329,9 @@ def main() -> int:
                   + ("  (unstable: peak = last accepted increment)" if unstable
                      else "" if pk["peak_interior"] else "  !! peak at the last increment: raise eps_xx"))
 
-            if pcfg_on:
-                t0 = time.perf_counter()
-                steps = [(0, 0.0, sol0)] + [(r.step, float(r.solution.eps_bar[0, 0]), r.solution)
-                                            for r in results]
-                prow = permeation(pcfg, n, L, phase, steps, sdir / "permeation")
-                row["wall_permeation"] = time.perf_counter() - t0
-                for c in dict.fromkeys(r["contrast"] for r in prow):
-                    at = {r["step"]: r for r in prow if r["contrast"] == c}
-                    tag = f"{c:.0e}".replace("+0", "").replace("+", "")
-                    for ax in ("xx", "yy"):
-                        row[f"P_{ax}_peak_{tag}"] = at[pk["peak_step"]][f"P_{ax}"]
-                        row[f"P_{ax}_end_{tag}"] = at[results[-1].step][f"P_{ax}"]
-                append_rows(perm_csv, [{"index": k, **r} for r in prow])
-                last = [r for r in prow if r["step"] == results[-1].step]
-                print("  permeation at the end: " + "  ".join(
-                    f"{r['contrast']:.0e}: P_xx {r['P_xx']:.3g} P_yy {r['P_yy']:.3g}" for r in last))
         append_rows(results_csv, [row])
 
-    print(f"\n-> {results_csv}" + (f", {perm_csv}" if pcfg_on else "") + f"  ({failed} not converged)")
+    print(f"\n-> {results_csv}  ({failed} not converged)")
     return 1 if failed else 0
 
 
