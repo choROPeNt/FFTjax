@@ -241,21 +241,20 @@ compile time, and the homogenized modulus E₁₁.
 />
 
 :::note[How to read it]
-- On four GPUs, the largest grid solved on every device count runs 2.2x (DBFFT) to 2.9x
-  (Lippmann-Schwinger) faster than on one GPU, a parallel efficiency of 55-72 %. Two GPUs gain
-  little (1.06-1.43x), since the all-to-all exchange of the distributed FFT then costs about as
-  much as it saves. Below about 1e5 voxels every run is dominated by fixed dispatch overhead.
+- On four GPUs, 700×700×99 runs 2.4x (DBFFT) to 3.2x (Fourier-Galerkin) faster than on one GPU,
+  a parallel efficiency of 60-81 %. At the full grid, 750×750×107 (padded to 752×752×107 on four
+  GPUs), the speedup is lower, 1.8x to 2.5x (45-62 %). Two GPUs gain little (1.11-1.43x at
+  700×700×99), since the all-to-all exchange of the distributed FFT then costs about as much as it
+  saves. Below about 1e5 voxels every run is dominated by fixed dispatch overhead.
 - The 3-GPU runs at 500×500×71 (padded to 501×501×71) are faster than the 4-GPU runs for
   Lippmann-Schwinger and Fourier-Galerkin. This outlier is not yet explained.
-- On one GPU, Lippmann-Schwinger and DBFFT run out of memory at 750×750×107 (a single 32.4 GiB and
-  61.9 GiB allocation); Fourier-Galerkin fits with 48.6 GiB. With two or more GPUs every solver
-  reaches the full grid.
-- Memory is measured on the **first** GPU only. For Fourier-Galerkin it drops with the device
-  count (48.6 to 21.2 GiB at full resolution). For Lippmann-Schwinger it does not drop at all, and
-  for DBFFT only from one to two GPUs. Both computed the mean reference stiffness over the whole
-  oriented field on the first GPU before decomposing the domain, which set their peak. This run
-  predates the fix, which now sums the mean block by block in a few hundred MB.
-- DBFFT is the fastest formulation, 2.1-2.6x faster than the others on one GPU for grids above
+- One GPU now solves the full 750×750×107 grid with every formulation (48.6 GiB for
+  Lippmann-Schwinger and Fourier-Galerkin, 50.9 GiB for DBFFT).
+- Memory is measured on the **first** GPU only. It drops with the device count for every
+  formulation, at full resolution from 48.6 to 26.2 GiB (Lippmann-Schwinger), 50.9 to 22.6 GiB
+  (DBFFT) and 48.6 to 21.2 GiB (Fourier-Galerkin). The mean reference stiffness of the oriented
+  field is summed block by block, so it no longer sets the peak on the first GPU.
+- DBFFT is the fastest formulation, 1.9-2.9x faster than the others on one GPU for grids above
   1e7 voxels. E₁₁ converges to about 65 GPa (within 1 % from 500×500×71 on).
 :::
 
