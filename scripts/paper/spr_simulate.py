@@ -125,10 +125,12 @@ class _Failed(Exception):
 
 class StopAfterFailure:
     """Observer collecting the accepted increments; stops once <sigma_xx> fell below
-    ``ratio`` times its peak (the cell has failed)."""
+    ``ratio`` times its peak (the cell has failed). Both count from ``sig0``, the mean
+    stress of the unloaded cell: the cure residual stress makes the first increments
+    slightly compressive, and a negative peak would end the path at once."""
 
-    def __init__(self, ratio: float):
-        self.ratio, self.peak, self.results = ratio, -np.inf, []
+    def __init__(self, ratio: float, sig0: float = 0.0):
+        self.ratio, self.sig0, self.peak, self.results = ratio, sig0, 0.0, []
 
     def __call__(self, result) -> None:
         # Host copy: kept on the device, 200 increments of 480^2 fields (~20 MB
@@ -136,9 +138,9 @@ class StopAfterFailure:
         # slowed every solve ~7x before running out of memory.
         result = jax.device_get(result)
         self.results.append(result)
-        sig = float(np.mean(result.solution.sigma[0, 0]))
+        sig = float(np.mean(result.solution.sigma[0, 0])) - self.sig0
         self.peak = max(self.peak, sig)
-        if self.ratio > 0 and sig < self.ratio * self.peak:
+        if self.ratio > 0 and self.peak > 0.0 and sig < self.ratio * self.peak:
             raise _Failed
 
 
@@ -177,7 +179,7 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
     sol0 = solve_phasefield_fracture(n, L, ph, materials, jnp.zeros((3, 3)), l0, None,
                                      jnp.zeros(Nv), jnp.zeros(Nv), **solver_kw)
     stats = StatsTable(extra=lambda r: {"err_rel": float(r.solution.err_rel)})
-    stop = StopAfterFailure(float(fcfg.get("stop_ratio", 0.1)))
+    stop = StopAfterFailure(float(fcfg.get("stop_ratio", 0.1)), float(jnp.mean(sol0.sigma[0, 0])))
     unstable = False
     with IncrementalWriter(str(stem), grid_shape=n, grid_length=L,
                            static_fields={"phase": phase.reshape(n).astype(np.float32)}) as w:
