@@ -27,7 +27,7 @@ Config (``thermal:`` shown; ``diffusion:`` takes diffusion_* materials)
       initial: 0.0                  # scalar or per-phase list (u' at t = 0)
       source: [0.0, 1.0e-2]         # scalar or per-phase list, volumetric
       toler_lin: 1.0e-8
-      maxiter: 1000
+      maxiter_lin: 1000
       write_fields: true            # true / false
     output:   output/simulation
     jobname:  rve_heat
@@ -70,7 +70,7 @@ from fftjax.problems.transport import (
     effective_transport_tensor, solve_transport, solve_transport_transient,
 )
 from fftjax.utils.devices import configure_devices
-from fftjax.utils.config import field_write_mode, load_config
+from fftjax.utils.config import config_maxiter_lin, field_write_mode, load_config
 from fftjax.utils.io.reader import SimulationReader
 from fftjax.utils.io.stats import StatsTable
 from fftjax.utils.io.xdmf_writer import IncrementalWriter
@@ -145,7 +145,7 @@ def main() -> int:
 
     grad_bar = jnp.asarray(pcfg.get("grad_bar", [0.0, 0.0, 0.0]), dtype=jnp.float64)
     toler_lin = float(pcfg.get("toler_lin", 1e-8))
-    maxiter = int(pcfg.get("maxiter", 1000))
+    maxiter_lin = config_maxiter_lin(pcfg, 1000)
 
     # ── output ──────────────────────────────────────────────────────────────
     output, jobname = cfg["output"], cfg["jobname"]
@@ -168,7 +168,7 @@ def main() -> int:
                 n, L, phase, materials, grad_bar,
                 control=tuple(int(c) for c in control) if control else None,
                 flux_goal=jnp.asarray(flux_goal, dtype=jnp.float64) if flux_goal else None,
-                toler_lin=toler_lin, maxiter=maxiter, observers=observers,
+                toler_lin=toler_lin, maxiter_lin=maxiter_lin, observers=observers,
             )
         else:
             times = output_times(pcfg)
@@ -176,12 +176,12 @@ def main() -> int:
             source = per_phase(pcfg.get("source", 0.0), phase_np, len(materials), "source")
             results = solve_transport_transient(
                 n, L, phase, materials, times, grad_bar, initial, source,
-                toler_lin=toler_lin, maxiter=maxiter, observers=observers,
+                toler_lin=toler_lin, maxiter_lin=maxiter_lin, observers=observers,
             )
 
     K_eff = None
     if analysis == "steady" and pcfg.get("effective", False):
-        K_eff = effective_transport_tensor(n, L, phase, materials, toler_lin=toler_lin, maxiter=maxiter)
+        K_eff = effective_transport_tensor(n, L, phase, materials, toler_lin=toler_lin, maxiter_lin=maxiter_lin)
         print(f"\n{tensor_name} =")
         for row in K_eff:
             print("  [" + "  ".join(f"{v: .6e}" for v in row) + "]")

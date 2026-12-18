@@ -222,7 +222,7 @@ def test_unseen_law_drives_both_models():
     z33, z0 = jnp.zeros((3, 3)), jnp.asarray(0.0)
     for model in (J2Plasticity(E=E, nu=NU, hardening=voce),
                   DruckerPrager(E=E, nu=NU, hardening=voce, a_f=0.13, a_g=0.05)):
-        sig, C, (ep, al) = model.stress_and_tangent(eps, z33, z0)
+        sig, C, (ep, al) = model.stress_and_tangent(eps, (z33, z0))
         assert np.all(np.isfinite(sig)) and np.all(np.isfinite(C)) and float(al) > 0.0, model
         # the returned state must sit ON the Voce yield surface
         p = float(jnp.trace(sig)) / 3.0
@@ -283,7 +283,7 @@ def test_validation_errors():
         dp_7 = DruckerPrager(E=E, nu=NU, hardening=law_7, a_f=0.13, a_g=0.05,
                              a_tip=0.1 * SY0)
         eps_7 = jnp.array([[0.02, 0.004, 0.0], [0.004, -0.005, 0.0], [0.0, 0.0, -0.005]])
-        sig_7, (ep_7, al_7) = dp_7.stress(eps_7, jnp.zeros((3, 3)), jnp.asarray(0.0))
+        sig_7, (ep_7, al_7) = dp_7.stress(eps_7, (jnp.zeros((3, 3)), jnp.asarray(0.0)))
         p_7 = jnp.trace(sig_7) / 3.0
         q_7 = jnp.sqrt(1.5 * jnp.sum((sig_7 - p_7 * jnp.eye(3)) ** 2))
         f_7 = (jnp.sqrt(q_7 ** 2 + (0.1 * SY0) ** 2) + 3.0 * 0.13 * p_7

@@ -322,7 +322,7 @@ def bench_one(path: str, label: str, formulation: str, scheme: str, write_fields
 
     def _solve():
         results = solve_elastic(n, L, phase, materials, EPS_BAR, formulation=formulation,
-                                   scheme=scheme, toler_lin=TOLER_LIN, maxiter=MAXITER)
+                                   scheme=scheme, toler_lin=TOLER_LIN, maxiter_lin=MAXITER)
         sol = cast(ElasticIncrement, results[0].solution)
         jax.block_until_ready(sol.sigma)
         return sol
@@ -600,7 +600,7 @@ def main():
                       "yarn": {**YARN, "name": YARN_NAME, "fiber_dir": "per-voxel, from each .vtu"}},
         "eps_bar": EPS_BAR.tolist(),
         "device_count": jax.local_device_count(),
-        "solver": {"toler_lin": TOLER_LIN, "maxiter": MAXITER, "configs": configs},
+        "solver": {"toler_lin": TOLER_LIN, "maxiter_lin": MAXITER, "configs": configs},
         "results": results,
     }
 

@@ -108,7 +108,7 @@ def test_observers():
 def test_traced_converged():
     traced = jax.jit(lambda x: solve_stepping(lambda t: _Sol(t=t, converged=x > 0), "single")[0].solution.converged)
     assert bool(traced(jnp.array(1.0))) and not bool(traced(jnp.array(-1.0)))
-    cases: list[tuple[str, dict[str, Any]]] = [("fixed", {"dt": 0.5}), ("automatic", {})]
+    cases: list[tuple[str, dict[str, Any]]] = [("fixed", {"dt_step": 0.5}), ("automatic", {})]
     for stepping, kw in cases:
         with pytest.raises(TypeError, match="concrete"):
             jax.jit(lambda x: solve_stepping(lambda t: _Sol(t=t, converged=x > 0), stepping, **kw))(jnp.array(1.0))

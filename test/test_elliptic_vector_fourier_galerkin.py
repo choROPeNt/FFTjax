@@ -50,7 +50,7 @@ eps_22_exact = -mat_h.nu * sigma_11_goal / mat_h.E
 @pytest.fixture(scope="module")
 def mixed_bc_solve():
     return solve_fourier_galerkin(n_h, C_h, galerkin_h, jnp.zeros((3, 3)), control_u, stress_goal_u,
-                                  toler_lin=1e-10, maxiter=2000)
+                                  toler_lin=1e-10, maxiter_lin=2000)
 
 
 def test_pure_strain_invariants():
@@ -65,7 +65,7 @@ def test_pure_strain_invariants():
     C = lam * IxI[..., None] + 2.0 * mu * I4s[..., None]
 
     galerkin = build_galerkin_projector(n, L, scheme='rotated')
-    eps, _, delta, eps_bar_out, status = solve_fourier_galerkin(n, C, galerkin, eps_bar, toler_lin=1e-8, maxiter=1000)
+    eps, _, delta, eps_bar_out, status = solve_fourier_galerkin(n, C, galerkin, eps_bar, toler_lin=1e-8, maxiter_lin=1000)
     assert bool(status.converged)
     assert jnp.allclose(jnp.mean(eps, axis=-1), eps_bar, atol=1e-10)
     assert jnp.allclose(eps_bar_out, eps_bar, atol=1e-10)
@@ -84,10 +84,10 @@ def test_composite_agrees_with_lippmann_schwinger():
     C = assemble_C_field([matrix, fiber], jnp.array(phase_np.reshape(-1)))
 
     _, sigma_fg, _, _, status = solve_fourier_galerkin(
-        n, C, build_galerkin_projector(n, L, scheme='rotated'), eps_bar, toler_lin=1e-6, maxiter=1000)
+        n, C, build_galerkin_projector(n, L, scheme='rotated'), eps_bar, toler_lin=1e-6, maxiter_lin=1000)
     assert bool(status.converged)
     green = GreenOperatorWillot(n, L, 0.5 * (matrix.lam + fiber.lam), 0.5 * (matrix.mu + fiber.mu), dx)
-    _, sigma_ls, _, _ = solve_lippmann_schwinger(n, C, green, eps_bar, None, toler_lin=1e-6, maxiter=1000)
+    _, sigma_ls, _, _ = solve_lippmann_schwinger(n, C, green, eps_bar, None, toler_lin=1e-6, maxiter_lin=1000)
     tau_fg, tau_ls = float(jnp.mean(sigma_fg[1, 0])), float(jnp.mean(sigma_ls[1, 0]))
     assert abs(tau_fg - tau_ls) / abs(tau_ls) < 0.10
 
@@ -105,7 +105,7 @@ def test_mixed_bc_closed_form(mixed_bc_solve):
 
 def test_solver_class_matches_function(mixed_bc_solve):
     eps, _, _, eps_bar_out, status = mixed_bc_solve
-    result = FourierGalerkinSolver(n_h, galerkin_h, control=control_u, toler_lin=1e-10, maxiter=2000).solve(
+    result = FourierGalerkinSolver(n_h, galerkin_h, control=control_u, toler_lin=1e-10, maxiter_lin=2000).solve(
         C_h, jnp.zeros((3, 3)), stress_goal_u)
     assert bool(result.converged) == bool(status.converged)
     assert jnp.allclose(result.grad, eps, atol=1e-10)
@@ -115,7 +115,7 @@ def test_solver_class_matches_function(mixed_bc_solve):
 def test_lippmann_schwinger_dc_closed_form():
     green = GreenOperatorWillot(n_h, L_h, mat_h.lam, mat_h.mu, tuple(Li / ni for Li, ni in zip(L_h, n_h)))
     _, _, _, eps_bar_out, status = solve_lippmann_schwinger_dc(
-        n_h, C_h, green, jnp.zeros((3, 3)), control_u, stress_goal_u, toler_lin=1e-10, maxiter=2000)
+        n_h, C_h, green, jnp.zeros((3, 3)), control_u, stress_goal_u, toler_lin=1e-10, maxiter_lin=2000)
     assert bool(status.converged)
     assert abs(float(eps_bar_out[0, 0]) - eps_11_exact) < 1e-8
     assert abs(float(eps_bar_out[1, 1]) - eps_22_exact) < 1e-8

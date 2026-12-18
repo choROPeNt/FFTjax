@@ -141,7 +141,7 @@ from fftjax.problems.utils.incremental import IncrementResult
 from fftjax.problems.inelastic import InelasticIncrement, solve_inelastic
 from fftjax.problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voigt_label
 from fftjax.utils.devices import configure_devices
-from fftjax.utils.config import field_write_mode, load_config
+from fftjax.utils.config import config_maxiter_lin, field_write_mode, load_config
 from fftjax.utils.io.reader import SimulationReader
 from fftjax.utils.io.stats import StatsTable
 from fftjax.utils.io.xdmf_writer import IncrementalWriter
@@ -320,7 +320,7 @@ def main():
 
     solver = dict(
         toler_lin   = float(icfg.get("toler_lin", 1e-7)),
-        maxiter_lin = int(icfg.get("maxiter_lin", 2000)),
+        maxiter_lin = config_maxiter_lin(icfg, 2000),
         toler_nr    = float(icfg.get("toler_nr", 1e-7)),
         maxiter_nr  = int(icfg.get("maxiter_nr", 50)),
         linear_solver = str(icfg.get("linear_solver", "cg")),   # cg | cg_best | gmres | bicgstab

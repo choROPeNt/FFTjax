@@ -73,8 +73,14 @@ def solve_inelastic(
     path:        Sequence[float] | np.ndarray,
     control:     Tuple[Tuple[int, ...], ...] | None = None,
     stress_goal: jnp.ndarray | None = None,
+    toler_lin:   float = 1e-6,
+    maxiter_lin: int = 1000,
+    toler_nr:    float = 1e-8,
+    maxiter_nr:  int = 50,
+    line_search: int = 0,
+    linear_solver: str = "cg",
+    n_devices:   int | None = None,
     observers:   Sequence[Observer] = (),
-    **newton,
 ) -> list[IncrementResult[InelasticIncrement]]:
     """
     Load path of a stateful microstructure: one Newton solve per entry of ``path``,
@@ -92,9 +98,12 @@ def solve_inelastic(
     path        : load parameter values, e.g. a load / unload / reload cycle
     control     : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
     stress_goal : (3, 3) target stress of the stress-controlled entries (None = 0)
+    toler_lin, maxiter_lin : tolerance and iteration cap of the linear solve per Newton step
+    toler_nr, maxiter_nr   : Newton tolerance and iteration cap
+    line_search   : backtracking steps per Newton iteration (0 = off)
+    linear_solver : "cg", "cg_best", "gmres" or "bicgstab"
+    n_devices     : device cap for domain decomposition (None = all)
     observers   : per-increment observers, see problems.utils.incremental
-    newton      : toler_lin, maxiter_lin, toler_nr, maxiter_nr, line_search,
-                  linear_solver, n_devices, ... of solve_displacement_based_nonlinear
 
     Returns
     -------
@@ -104,8 +113,8 @@ def solve_inelastic(
     xi_flat = build_freq_grid(n, L)
     local_update, state0 = assemble_local_update(materials, phase)
     kernels = build_newton_kernels(
-        n, local_update, control=control, maxiter_lin=newton.get("maxiter_lin", 1000),
-        n_devices=newton.get("n_devices"), linear_solver=newton.get("linear_solver", "cg"))
+        n, local_update, control=control, maxiter_lin=maxiter_lin,
+        n_devices=n_devices, linear_solver=linear_solver)
     mask = jnp.zeros((3, 3)) if control is None else jnp.asarray(control, dtype=float)
     preload = stress_goal is not None and bool(jnp.any(stress_goal))
     carry = {"state": state0, "eps": jnp.zeros((3, 3, Nv)), "first": True}
@@ -127,7 +136,10 @@ def solve_inelastic(
                 n, xi_flat, eps_bar_t, local_update, carry["state"],
                 delta_init=carry["eps"] - eps0, control=control, stress_goal=stress_goal,
                 eps_bar_free_init=jnp.mean(carry["eps"], axis=-1) * mask,
-                kernels=kernels, return_residual=True, **newton,
+                kernels=kernels, return_residual=True,
+                toler_lin=toler_lin, maxiter_lin=maxiter_lin, toler_nr=toler_nr,
+                maxiter_nr=maxiter_nr, line_search=line_search, linear_solver=linear_solver,
+                n_devices=n_devices,
             )
             sol = InelasticIncrement(eps=eps, sigma=sigma, eps_p=state[0],
                                      eps_bar=jnp.mean(eps, axis=-1), state=state,

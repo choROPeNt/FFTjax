@@ -61,7 +61,7 @@ stress_goal = jnp.array([
 results = solve_elastic(
     n, L, phase, materials, eps_bar,
     formulation="displacement", control=control, stress_goal=stress_goal,
-    toler_lin=1e-6, maxiter=2000,
+    toler_lin=1e-6, maxiter_lin=2000,
 )
 sol = results[0].solution
 eps, sigma, converged, eps_bar_out = sol.eps, sol.sigma, sol.converged, sol.eps_bar

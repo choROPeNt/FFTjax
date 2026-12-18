@@ -55,7 +55,7 @@ def test_composite_matches_hand_written_solve():
     sol = solve_elastic(
         n, L, phase, materials, jnp.array([[1.0e-3, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]),
         formulation="displacement", control=((0, 0, 0), (0, 1, 0), (0, 0, 1)), stress_goal=jnp.zeros((3, 3)),
-        toler_lin=1e-6, maxiter=200,
+        toler_lin=1e-6, maxiter_lin=200,
     )[0].solution
     E_ref = float(jnp.mean(sol.sigma[0, 0])) / float(sol.eps_bar[0, 0])
     assert abs(E_new - E_ref) < 1e-9

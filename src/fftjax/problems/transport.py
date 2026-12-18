@@ -112,9 +112,17 @@ def solve_transport(
     control:      tuple[int, ...] | None = None,
     flux_goal:    jnp.ndarray | None = None,
     toler_lin:    float = 1e-6,
-    maxiter:      int = 1000,
+    maxiter_lin:  int = 1000,
+    n_devices:    int | None = None,
+    dt_step:      float | None = None,
+    dt_init:      float = 0.1,
+    dt_min:       float = 1e-4,
+    dt_max:       float = 0.5,
+    factor_inc:   float = 1.5,
+    factor_dec:   float = 0.5,
+    max_cutbacks: int = 5,
+    max_steps:    int = 1000,
     observers:    Sequence[Observer] = (),
-    **stepping_kw,
 ) -> list[IncrementResult[TransportIncrement]]:
     """
     Steady transport under a macroscopic gradient, optionally with mixed
@@ -130,9 +138,10 @@ def solve_transport(
     stepping    : "single", "fixed" or "automatic"
     control     : (3,) 0/1 mask, 1 = flux-controlled (None = pure gradient)
     flux_goal   : (3,) target flux, flux-controlled entries only (None = 0)
-    toler_lin, maxiter : CG tolerance and iteration cap
-    stepping_kw : dt, dt_init, dt_min, dt_max, factor_inc, factor_dec, max_cutbacks,
-                  max_steps, see problems.utils.incremental.solve_stepping
+    toler_lin, maxiter_lin : CG tolerance and iteration cap
+    n_devices   : device cap for domain decomposition (None = all)
+    dt_step, dt_init, dt_min, dt_max, factor_inc, factor_dec, max_cutbacks, max_steps :
+                  load-stepping controls (``dt_step`` required for "fixed")
     observers   : per-increment observers, see problems.utils.incremental
 
     Returns
@@ -141,13 +150,18 @@ def solve_transport(
     """
     quantity, symbol = quantity_of(materials)
     control = tuple(control) if control is not None else _ZERO_CONTROL
-    solver = ScalarTransportSolver(n, build_freq_grid(n, L), control, toler_lin, maxiter)
+    solver = ScalarTransportSolver(n, build_freq_grid(n, L), control, toler_lin, maxiter_lin,
+                                   n_devices=n_devices)
     K_field = assemble_K_field(materials, phase)
 
     def solve_fn(t: float):
         return TransportIncrement(solver.solve(K_field, t * grad_bar, flux_goal), quantity, symbol)
 
-    return solve_stepping(solve_fn, stepping, observers, **stepping_kw)
+    return solve_stepping(
+        solve_fn, stepping, observers, dt_step=dt_step,
+        dt_init=dt_init, dt_min=dt_min, dt_max=dt_max, factor_inc=factor_inc,
+        factor_dec=factor_dec, max_cutbacks=max_cutbacks, max_steps=max_steps,
+    )
 
 
 def solve_transport_transient(
@@ -160,7 +174,8 @@ def solve_transport_transient(
     u_init:    jnp.ndarray | float = 0.0,
     source:    jnp.ndarray | float = 0.0,
     toler_lin: float = 1e-8,
-    maxiter:   int = 1000,
+    maxiter_lin: int = 1000,
+    n_devices: int | None = None,
     observers: Sequence[Observer] = (),
 ) -> list[IncrementResult[TransportIncrement]]:
     """
@@ -176,7 +191,8 @@ def solve_transport_transient(
     grad_bar  : (3,) macroscopic gradient, constant in time (None = 0)
     u_init    : (Nv,) or scalar initial u' (u itself when grad_bar = 0)
     source    : (Nv,) or scalar volumetric source s
-    toler_lin, maxiter : CG tolerance and iteration cap per step
+    toler_lin, maxiter_lin : CG tolerance and iteration cap per step
+    n_devices : device cap for domain decomposition (None = all)
     observers : per-increment observers, see problems.utils.incremental
 
     Returns
@@ -193,7 +209,7 @@ def solve_transport_transient(
     grad_bar = jnp.zeros(3) if grad_bar is None else jnp.asarray(grad_bar, dtype=float)
     solver = BackwardEulerScalarSolver(
         n, build_freq_grid(n, L), assemble_K_field(materials, phase),
-        assemble_capacity_field(materials, phase), toler_lin, maxiter,
+        assemble_capacity_field(materials, phase), toler_lin, maxiter_lin, n_devices=n_devices,
     )
     state = {"u": jnp.broadcast_to(jnp.asarray(u_init, dtype=float), (Nv,)), "t": 0.0}
 
@@ -217,11 +233,13 @@ def effective_transport_tensor(
     phase:     jnp.ndarray,
     materials: list,
     toler_lin: float = 1e-8,
-    maxiter:   int = 1000,
+    maxiter_lin: int = 1000,
+    n_devices: int | None = None,
 ) -> np.ndarray:
     """(3, 3) effective conductivity/diffusivity: column j is ``-<flux>`` under ``grad_bar = e_j``."""
     quantity_of(materials)
-    solver = ScalarTransportSolver(n, build_freq_grid(n, L), _ZERO_CONTROL, toler_lin, maxiter)
+    solver = ScalarTransportSolver(n, build_freq_grid(n, L), _ZERO_CONTROL, toler_lin, maxiter_lin,
+                                   n_devices=n_devices)
     K_field = assemble_K_field(materials, phase)
     columns = []
     for j in range(3):

@@ -148,17 +148,17 @@ def _require_concrete(converged: bool | None, stepping: str) -> bool:
 
 def solve_fixed(
     solve_fn:  Callable[[float], S],
-    dt:        float,
+    dt_step:   float,
     observers: Sequence[Observer] = (),
 ) -> list[IncrementResult[S]]:
     """
-    ``round(1/dt)`` equal increments from 0 to 1 (dt=0.3 gives 3 steps of
+    ``round(1/dt_step)`` equal increments from 0 to 1 (dt_step=0.3 gives 3 steps of
     1/3). Raises RuntimeError on the first non-converged increment.
     """
-    if not (0.0 < dt <= 1.0):
-        raise ValueError(f"dt must be in (0, 1], got {dt}")
+    if not (0.0 < dt_step <= 1.0):
+        raise ValueError(f"dt_step must be in (0, 1], got {dt_step}")
 
-    n_steps = max(1, round(1.0 / dt))
+    n_steps = max(1, round(1.0 / dt_step))
     dt_actual = 1.0 / n_steps
     results = []
     with _run(observers) as mon:
@@ -294,20 +294,20 @@ def solve_stepping(
     stepping:  str,
     observers: Sequence[Observer] = (),
     *,
-    dt:        float | None = None,
+    dt_step:   float | None = None,
     **automatic,
 ) -> list[IncrementResult[S]]:
     """
     Dispatch on ``stepping``: "single" (one increment at t = 1), "fixed"
-    (``solve_fixed`` with ``dt``) or "automatic" (``solve_automatic`` with
+    (``solve_fixed`` with ``dt_step``) or "automatic" (``solve_automatic`` with
     the ``automatic`` keywords) -- the problems' shared ``stepping`` argument.
     """
     if stepping == "single":
         return solve_path(solve_fn, [1.0], observers)
     if stepping == "fixed":
-        if dt is None:
-            raise ValueError("stepping='fixed' requires dt")
-        return solve_fixed(solve_fn, dt, observers)
+        if dt_step is None:
+            raise ValueError("stepping='fixed' requires dt_step")
+        return solve_fixed(solve_fn, dt_step, observers)
     if stepping == "automatic":
         return solve_automatic(solve_fn, observers=observers, **automatic)
     raise ValueError(f"unknown stepping {stepping!r}, expected 'single', 'fixed', or 'automatic'")

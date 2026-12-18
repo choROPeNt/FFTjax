@@ -16,7 +16,7 @@ geometry:                   # generation.sve.sve_geometry
 elastic:
   strain: 0.01              # driven strain (linear: only scales the fields)
   toler_lin: 1.0e-6
-  maxiter_cg: 2000
+  maxiter_lin: 2000
   batch: 8                  # SVEs per batched call, spread over the devices
   materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
     # Conditioned (wet) state of the NEAPEL tests; micromechanics inputs of their evaluation

@@ -33,16 +33,16 @@ def solve_lippmann_schwinger(
     C_field:     StiffnessField | jnp.ndarray,
     green_op:    LinearOperator,
     eps_bar:     jnp.ndarray,
-    stress_goal: jnp.ndarray | None = None,
+    prestress: jnp.ndarray | None = None,
     toler_lin:   float = 1e-4,
-    maxiter:     int = 1000,
+    maxiter_lin:     int = 1000,
     n_devices: int | None = None,
     delta0:      jnp.ndarray | None = None,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
     Krylov Lippmann-Schwinger CG solve (pure strain BC):
 
-        A(d_eps) = Gamma0(C : d_eps),   b = -Gamma0(C : eps0 - sigma_goal),   eps0 = eps_bar
+        A(d_eps) = Gamma0(C : d_eps),   b = -Gamma0(C : eps0 - tau),   eps0 = eps_bar
 
     Shards the whole CG across devices when more than one is available.
 
@@ -52,8 +52,8 @@ def solve_lippmann_schwinger(
     C_field     : StiffnessField or (3, 3, 3, 3, Nv) stiffness or tangent
     green_op    : GreenOperatorBasic or GreenOperatorWillot for this grid
     eps_bar     : (3, 3) macroscopic strain
-    stress_goal : (3, 3, Nv) target stress field (None = 0)
-    toler_lin, maxiter : CG tolerance and iteration cap
+    prestress   : (3, 3, Nv) tau in sigma = C : eps - tau (None = 0)
+    toler_lin, maxiter_lin : CG tolerance and iteration cap
     n_devices   : device cap for domain decomposition (None = all)
     delta0      : (3, 3, Nv) CG start, a compatible fluctuation such as an earlier
                   solve's ``delta`` (None = 0); the stopping test stays |r| <= tol |b|
@@ -69,18 +69,18 @@ def solve_lippmann_schwinger(
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
         return _solve_lippmann_schwinger_sharded(
-            n, C, green_op, eps_bar, stress_goal, toler_lin, maxiter, resolved_n_devices, x0,
+            n, C, green_op, eps_bar, prestress, toler_lin, maxiter_lin, resolved_n_devices, x0,
         )
 
-    return _ls_local_jit(C, green_op, jnp.asarray(eps_bar), stress_goal, toler_lin,
-                         tuple(int(v) for v in n), int(maxiter), x0)
+    return _ls_local_jit(C, green_op, jnp.asarray(eps_bar), prestress, toler_lin,
+                         tuple(int(v) for v in n), int(maxiter_lin), x0)
 
 
 # Jitted like _ls_sharded_jit: run eagerly, the CG while_loop is retraced and
 # recompiled on every call, which made LS slower on GPU than on CPU
 # (benchmark_4, job 4657146). toler_lin stays traced: no recompile per tolerance.
-@partial(jax.jit, static_argnames=("n", "maxiter"))
-def _ls_local_jit(C, green_op, eps_bar, stress_goal, toler_lin, n, maxiter, delta0):
+@partial(jax.jit, static_argnames=("n", "maxiter_lin"))
+def _ls_local_jit(C, green_op, eps_bar, prestress, toler_lin, n, maxiter_lin, delta0):
     """Single-device body of ``solve_lippmann_schwinger``."""
     Nv = prod(n)
     gamma0 = Gamma0Operator(n, green_op)
@@ -90,12 +90,12 @@ def _ls_local_jit(C, green_op, eps_bar, stress_goal, toler_lin, n, maxiter, delt
         Cv = C.apply(v)
         return gamma0(Cv).reshape(-1)
 
-    sg     = jnp.zeros((3, 3, Nv)) if stress_goal is None else stress_goal
+    sg     = jnp.zeros((3, 3, Nv)) if prestress is None else prestress
     eps0   = jnp.ones((3, 3, Nv)) * eps_bar[:, :, None]
     sigma0 = C.apply(eps0)
     bb     = -gamma0(sigma0 - sg).reshape(-1)
 
-    delta_flat, status = cg_solve(A_op, bb, delta0.reshape(-1), toler_lin, maxiter)
+    delta_flat, status = cg_solve(A_op, bb, delta0.reshape(-1), toler_lin, maxiter_lin)
 
     delta = delta_flat.reshape(3, 3, Nv)
     eps   = eps0 + delta
@@ -109,22 +109,22 @@ def _solve_lippmann_schwinger_sharded(
     C_field:     StiffnessField | jnp.ndarray,
     green_op:    LinearOperator,
     eps_bar:     jnp.ndarray,
-    stress_goal: jnp.ndarray | None,
+    prestress: jnp.ndarray | None,
     toler_lin:   float,
-    maxiter:     int,
+    maxiter_lin:     int,
     n_devices:   int,
     delta0:      jnp.ndarray,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """``n_devices > 1`` body of solve_lippmann_schwinger: one ``shard_map``, fields kept sharded."""
-    sg = jnp.zeros((3, 3, prod(n))) if stress_goal is None else stress_goal
+    sg = jnp.zeros((3, 3, prod(n))) if prestress is None else prestress
     return _ls_sharded_jit(C_field, green_op, jnp.asarray(eps_bar), sg, delta0,
-                           tuple(int(v) for v in n), float(toler_lin), int(maxiter), n_devices)
+                           tuple(int(v) for v in n), float(toler_lin), int(maxiter_lin), n_devices)
 
 
 # Jitted at module level: an eager shard_map of a fresh closure is retraced and
 # recompiled on every call (~4 s at 100^2 on CPU, more than the solve itself).
-@partial(jax.jit, static_argnames=("n", "toler_lin", "maxiter", "n_devices"))
-def _ls_sharded_jit(C_field, green_op, eps_bar, sg, delta0, n, toler_lin, maxiter, n_devices):
+@partial(jax.jit, static_argnames=("n", "toler_lin", "maxiter_lin", "n_devices"))
+def _ls_sharded_jit(C_field, green_op, eps_bar, sg, delta0, n, toler_lin, maxiter_lin, n_devices):
     n_local = (n[0] // n_devices, n[1], n[2])
 
     def solve_local(C_local, op_local, sg_local, x0_local, eps_bar):
@@ -148,7 +148,7 @@ def _ls_sharded_jit(C_field, green_op, eps_bar, sg, delta0, n, toler_lin, maxite
         sigma0_local = C_local.apply(eps0_local)
         bb = -gamma0_local(sigma0_local - sg_local).reshape(-1)
 
-        delta_flat, status = cg_solve_pmap(A_op, bb, x0_local.reshape(-1), toler_lin, maxiter,
+        delta_flat, status = cg_solve_pmap(A_op, bb, x0_local.reshape(-1), toler_lin, maxiter_lin,
                                            axis_name="i")
 
         delta_local = delta_flat.reshape(3, 3, Nv_local)
@@ -171,9 +171,9 @@ def solve_lippmann_schwinger_dc(
     green_op:          FrequencyOperator,
     eps_bar:           jnp.ndarray,
     control:           Tuple[Tuple[int, ...], ...] | None = None,
-    macro_stress_goal: jnp.ndarray | None = None,
+    stress_goal: jnp.ndarray | None = None,
     toler_lin:         float = 1e-4,
-    maxiter:           int = 1000,
+    maxiter_lin:           int = 1000,
     n_devices:       int | None = None,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
@@ -182,9 +182,9 @@ def solve_lippmann_schwinger_dc(
     ``solve_lippmann_schwinger_mixed_bc``.
     """
     control = control if control is not None else _ZERO_CONTROL
-    macro_stress_goal = jnp.zeros((3, 3)) if macro_stress_goal is None else macro_stress_goal
+    stress_goal = jnp.zeros((3, 3)) if stress_goal is None else stress_goal
     return solve_mixed_bc_dc_identity(
-        n, C_field, green_op, control, eps_bar, macro_stress_goal, toler_lin, maxiter,
+        n, C_field, green_op, control, eps_bar, stress_goal, toler_lin, maxiter_lin,
         n_devices=n_devices,
     )
 
@@ -195,9 +195,9 @@ def solve_lippmann_schwinger_mixed_bc(
     green_op:          GreenOperatorBasic,
     control:           Tuple[Tuple[int, ...], ...],
     eps_bar_guess:     jnp.ndarray,
-    macro_stress_goal: jnp.ndarray,
+    stress_goal: jnp.ndarray,
     toler_lin:         float = 1e-4,
-    maxiter:           int = 1000,
+    maxiter_lin:           int = 1000,
     toler_outer:       float = 1e-6,
     maxiter_outer:     int = 50,
     C0:                jnp.ndarray | None = None,
@@ -219,8 +219,8 @@ def solve_lippmann_schwinger_mixed_bc(
     n, C_field, green_op : as solve_lippmann_schwinger
     control              : (3, 3) 0/1 mask, 1 = stress-controlled
     eps_bar_guess        : (3, 3) start; strain-controlled entries stay fixed
-    macro_stress_goal    : (3, 3) target, stress-controlled entries only
-    toler_lin, maxiter   : inner CG tolerance and iteration cap
+    stress_goal    : (3, 3) target, stress-controlled entries only
+    toler_lin, maxiter_lin   : inner CG tolerance and iteration cap
     toler_outer, maxiter_outer : outer relative tolerance and iteration cap
     accel_outer          : Anderson-accelerate the outer correction of the free strains
     C0                   : (3, 3, 3, 3) stiffness for M; default the
@@ -248,8 +248,8 @@ def solve_lippmann_schwinger_mixed_bc(
 
     def inner(eps_bar, d0=None):
         eps, sigma, delta, status = solve_lippmann_schwinger(
-            n, C_field, green_op, eps_bar, stress_goal=prestress, toler_lin=toler_lin,
-            maxiter=maxiter, n_devices=n_devices, delta0=d0,
+            n, C_field, green_op, eps_bar, prestress=prestress, toler_lin=toler_lin,
+            maxiter_lin=maxiter_lin, n_devices=n_devices, delta0=d0,
         )
         return eps, sigma if prestress is None else sigma - prestress, delta, status
 
@@ -282,7 +282,7 @@ def solve_lippmann_schwinger_mixed_bc(
         eps, sigma, delta, status = inner(eps_bar, delta if warm else None)
         cg_iterations = cg_iterations + status.iterations
         sigma_mean = jnp.mean(sigma, axis=-1)
-        resid = sm2sv(macro_stress_goal - sigma_mean, pairs)
+        resid = sm2sv(stress_goal - sigma_mean, pairs)
         # Relative to the current mean stress, not the target: a traction-free
         # target has norm 0, which would make the tolerance unreachable.
         scale = jnp.linalg.norm(sigma_mean) + 1e-30
@@ -314,7 +314,7 @@ class LippmannSchwingerSolver(EllipticSolver):
         green_op:      GreenOperatorBasic,
         control:       Tuple[Tuple[int, ...], ...] | None = None,
         toler_lin:     float = 1e-4,
-        maxiter:       int = 1000,
+        maxiter_lin:       int = 1000,
         toler_outer:   float = 1e-6,
         maxiter_outer: int = 50,
         C0:            jnp.ndarray | None = None,
@@ -326,7 +326,7 @@ class LippmannSchwingerSolver(EllipticSolver):
         self.green_op = green_op
         self.control = control if control is not None else _ZERO_CONTROL
         self.toler_lin = toler_lin
-        self.maxiter = maxiter
+        self.maxiter = maxiter_lin
         self.toler_outer = toler_outer
         self.maxiter_outer = maxiter_outer
         self.C0 = C0
@@ -351,7 +351,7 @@ class LippmannSchwingerSolver(EllipticSolver):
             grad_bar = jnp.where(ctrl, bar0, grad_bar)
         eps, sigma, delta, eps_bar_out, status, _ = solve_lippmann_schwinger_mixed_bc(
             self.n, K_field, self.green_op, self.control, grad_bar, sg,
-            toler_lin=self.toler_lin, maxiter=self.maxiter,
+            toler_lin=self.toler_lin, maxiter_lin=self.maxiter,
             toler_outer=self.toler_outer, maxiter_outer=self.maxiter_outer, C0=self.C0,
             n_devices=self.n_devices, prestress=prestress, delta0=delta0,
             accel_outer=self.accel_outer,

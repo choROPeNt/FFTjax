@@ -70,7 +70,7 @@ eps_bar = jnp.array([
 
 results = solve_elastic(
     n, L, phase, materials, eps_bar,
-    scheme="rotated", toler_lin=1e-6, maxiter=1000,
+    scheme="rotated", toler_lin=1e-6, maxiter_lin=1000,
 )
 sol = results[0].solution
 eps, sigma, delta, converged = sol.eps, sol.sigma, sol.delta, sol.converged

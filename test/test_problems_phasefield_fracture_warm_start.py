@@ -35,7 +35,7 @@ d0 = jnp.asarray(_seed.reshape(-1) * 0.96)
 H0 = jnp.asarray(_seed.reshape(-1) * 20.0)
 eps_bar = jnp.zeros((3, 3)).at[0, 0].set(0.02)
 KW = dict(stepping="fixed", dt_step=0.25, control=free_surface_control(0, 0),
-          stress_goal=jnp.zeros((3, 3)), toler_lin=1e-7, maxiter_cg=2000, toler_helm=1e-7,
+          stress_goal=jnp.zeros((3, 3)), toler_lin=1e-7, maxiter_lin=2000, toler_helm=1e-7,
           maxiter_helm=500, toler_st_abs=1e-4, toler_st_rel=1e-5, maxiter_st=100)
 
 

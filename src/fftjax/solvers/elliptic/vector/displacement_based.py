@@ -37,7 +37,7 @@ def solve_displacement_based(
     control:     Tuple[Tuple[int, ...], ...],
     stress_goal: jnp.ndarray,
     toler_lin:   float = 1e-4,
-    maxiter:     int = 1000,
+    maxiter_lin:     int = 1000,
     C0:          jnp.ndarray | None = None,
     n_devices: int | None = None,
     u0:          jnp.ndarray | None = None,
@@ -56,7 +56,7 @@ def solve_displacement_based(
     control     : (3, 3) static 0/1 mask, 1 = stress-controlled
     stress_goal : (3, 3) target stress, stress-controlled entries only
     toler_lin   : CG relative tolerance
-    maxiter     : CG iteration cap (static)
+    maxiter_lin     : CG iteration cap (static)
     C0          : (3, 3, 3, 3) reference stiffness for the preconditioner
                   (xi.C0.xi)^-1; default: voxel mean of C_field
     n_devices   : device cap for domain decomposition (None = all)
@@ -85,19 +85,19 @@ def solve_displacement_based(
             C0 = C.mean()
         out = _solve_displacement_based_sharded(
             n, C.shard(resolved_n_devices), shard_x_slabs(xi_flat, resolved_n_devices),
-            eps_bar, control, stress_goal, toler_lin, maxiter, C0, resolved_n_devices,
+            eps_bar, control, stress_goal, toler_lin, maxiter_lin, C0, resolved_n_devices,
             shard_x_slabs(u0, resolved_n_devices), free0,
         )
     else:
         out = _solve_displacement_based_local(
-            n, C, xi_flat, eps_bar, control, stress_goal, toler_lin, maxiter, C0, u0, free0,
+            n, C, xi_flat, eps_bar, control, stress_goal, toler_lin, maxiter_lin, C0, u0, free0,
         )
     return out if return_u else out[:5]
 
 
-@partial(jit, static_argnames=("n", "control", "maxiter"))
+@partial(jit, static_argnames=("n", "control", "maxiter_lin"))
 def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stress_goal,
-                                    toler_lin, maxiter, C0, u0, free0):
+                                    toler_lin, maxiter_lin, C0, u0, free0):
     """Single-device body of ``solve_displacement_based``."""
     Nv = prod(n)
     pairs = _active_pairs(control)
@@ -173,7 +173,7 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
     # The free strains as sv2sm writes them (sm2sv is its adjoint and doubles the shears).
     sv0 = jnp.stack([free0[i, j] for i, j in pairs]).astype(bb.dtype) if pairs else bb[:0]
     x0 = pack(u0.astype(bb.dtype), sv0)
-    x_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter, M=M)
+    x_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter_lin, M=M)
 
     du_sol, sv_sol = unpack(x_flat)
     deps_bar_free  = sv2sm(sv_sol)
@@ -186,9 +186,9 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
     return eps, sigma, delta, eps_bar_out, status, du_sol
 
 
-@partial(jit, static_argnames=("n", "control", "maxiter", "n_devices"))
+@partial(jit, static_argnames=("n", "control", "maxiter_lin", "n_devices"))
 def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, stress_goal,
-                                      toler_lin, maxiter, C0, n_devices, u0, free0):
+                                      toler_lin, maxiter_lin, C0, n_devices, u0, free0):
     """
     ``n_devices > 1`` body of ``solve_displacement_based``, all under one ``shard_map``.
 
@@ -262,7 +262,7 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
 
         sv0 = jnp.stack([free0[i, j] for i, j in pairs]).astype(bb.dtype) if pairs else bb[:0]
         x0 = pack(u0_local.astype(bb.dtype), jnp.where(on_dc, sv0, 0.0))
-        x_flat, status = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter, axis_name=AXIS, M=M)
+        x_flat, status = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter_lin, axis_name=AXIS, M=M)
 
         du_sol, sv_sol = unpack(x_flat)
         deps_bar_free = sv2sm(lax.psum(sv_sol, AXIS))
@@ -289,7 +289,7 @@ class DisplacementBasedSolver(EllipticSolver):
         xi_flat:     jnp.ndarray,
         control:     Tuple[Tuple[int, ...], ...] | None = None,
         toler_lin:   float = 1e-4,
-        maxiter:     int = 1000,
+        maxiter_lin:     int = 1000,
         C0:          jnp.ndarray | None = None,
         n_devices: int | None = None,
     ):
@@ -297,7 +297,7 @@ class DisplacementBasedSolver(EllipticSolver):
         self.xi_flat = xi_flat
         self.control = control if control is not None else _ZERO_CONTROL
         self.toler_lin = toler_lin
-        self.maxiter = maxiter
+        self.maxiter = maxiter_lin
         self.C0 = C0
         self.n_devices = n_devices
 
@@ -316,7 +316,7 @@ class DisplacementBasedSolver(EllipticSolver):
             free0 = jnp.asarray(self.control, dtype=free0.dtype) * free0
         eps, sigma, delta, eps_bar_out, status, u = solve_displacement_based(
             self.n, K_field, self.xi_flat, grad_bar, self.control, sg,
-            toler_lin=self.toler_lin, maxiter=self.maxiter, C0=self.C0,
+            toler_lin=self.toler_lin, maxiter_lin=self.maxiter, C0=self.C0,
             n_devices=self.n_devices, u0=u0, eps_bar_free0=free0, return_u=True,
         )
         # The displacement only for a caller that chains solves (it is 3 Nv more to hold).

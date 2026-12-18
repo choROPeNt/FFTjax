@@ -54,7 +54,7 @@ import jax.numpy as jnp
 
 from fftjax.materialmodels.cure.card import build_cure_materials, build_cure_thermal, load_card
 from fftjax.problems.cure import TRACTION_FREE, RVEHeat, cure_cycle, solve_cure
-from fftjax.utils.config import field_write_mode, load_config
+from fftjax.utils.config import config_maxiter_lin, field_write_mode, load_config
 from fftjax.utils.devices import configure_devices
 from fftjax.utils.io.reader import SimulationReader
 from fftjax.utils.io.stats import StatsTable
@@ -131,7 +131,7 @@ def main() -> int:
                 n, L, phase, matrix, fiber, times, temps, T_start=T_start,
                 alpha_start=alpha_start, heat=heat, control=control,
                 toler_lin=float(ccfg.get("toler_lin", 1e-8)),
-                maxiter_lin=int(ccfg.get("maxiter_lin", 2000)),
+                maxiter_lin=config_maxiter_lin(ccfg, 2000),
                 observers=observers,
             )
         final = results[-1]

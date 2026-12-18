@@ -131,7 +131,7 @@ if __name__ == "__main__":
     def solve_one(eps_bar):
         return solve_elastic(
             n, L, phase, materials, eps_bar,
-            scheme="rotated", toler_lin=TOLER_LIN, maxiter=MAXITER,
+            scheme="rotated", toler_lin=TOLER_LIN, maxiter_lin=MAXITER,
         )
 
     solve_one_jit = jax.jit(solve_one)
@@ -159,7 +159,7 @@ if __name__ == "__main__":
         "repeats": REPEATS,
         "load_path": "in-plane shear, replicated B times per batch",
         "eps_bar": EPS_SHEAR.tolist(),
-        "solver": {"toler_lin": TOLER_LIN, "maxiter": MAXITER, "scheme": "rotated"},
+        "solver": {"toler_lin": TOLER_LIN, "maxiter_lin": MAXITER, "scheme": "rotated"},
         "results": results,
     }
 

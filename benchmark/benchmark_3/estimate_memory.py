@@ -65,11 +65,11 @@ def lowered(formulation: str, scheme: str, n: tuple[int, int, int], L: tuple[flo
 
     if formulation == "lippmann_schwinger":
         op = build_reference_green_operator(n, L, materials, scheme=scheme)
-        return _ls_local_jit.lower(C, op, eps_bar, None, TOLER_LIN, n=n, maxiter=MAXITER)
+        return _ls_local_jit.lower(C, op, eps_bar, None, TOLER_LIN, n=n, maxiter_lin=MAXITER)
     if formulation == "fourier_galerkin":
         op = build_galerkin_projector(n, L, scheme=scheme)
         return _solve_mixed_bc_dc_identity_local.lower(
-            C, op, eps_bar, zero, TOLER_LIN, n=n, control=_ZERO_CONTROL, maxiter=MAXITER)
+            C, op, eps_bar, zero, TOLER_LIN, n=n, control=_ZERO_CONTROL, maxiter_lin=MAXITER)
     if formulation == "displacement":
         xi = build_freq_grid(n, L)
         return _solve_displacement_based_local.lower(

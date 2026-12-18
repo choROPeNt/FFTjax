@@ -146,7 +146,7 @@ def build_forward(n, L, phase):
         eps_bar = jnp.zeros((3, 3)).at[0, 0].set(eps_axial)
         _eps, sigma, _delta, _eps_bar_out, status = solve_displacement_based(
             n, C_field, xi_flat, eps_bar, CONTROL, stress_goal_zero,
-            toler_lin=TOLER_LIN, maxiter=MAXITER,
+            toler_lin=TOLER_LIN, maxiter_lin=MAXITER,
         )
         return jnp.mean(sigma[0, 0]), status.converged
 
@@ -495,7 +495,7 @@ def main():
         "strain_holdout": ref["strain_holdout"], "stress_holdout": ref["stress_holdout"],
         "phi": PHI, "r_fiber": R_FIBER, "size_in_r": SIZE_IN_R, "nz": NZ, "seed": SEED,
         "nu_matrix": NU_MATRIX, "fiber": FIBER_KW,
-        "toler_lin": TOLER_LIN, "maxiter": MAXITER,
+        "toler_lin": TOLER_LIN, "maxiter_lin": MAXITER,
         "E_init": E_INIT, "init_lr": INIT_LR, "max_steps": MAX_STEPS,
         "fd_h": FD_H, "loss_tol_factor": LOSS_TOL_FACTOR,
         "results": results,

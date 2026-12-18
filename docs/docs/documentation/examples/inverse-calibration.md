@@ -67,7 +67,7 @@ def ifft_(x):
 # and the Lippmann-Schwinger operator from scratch for a given E_matrix --
 # everything downstream is plain differentiable jax.numpy, so jax.jacfwd
 # traces all the way through.
-def solve_elastic_diff(E_matrix, gamma, maxiter=100, toler_lin=1e-6):
+def solve_elastic_diff(E_matrix, gamma, maxiter_lin=100, toler_lin=1e-6):
     lam_m, mu_m = lame(E_matrix, nu_matrix)
     lam_f, mu_f = lame(E_fiber, nu_fiber)
     C_matrix = stiffness(lam_m, mu_m)
@@ -91,7 +91,7 @@ def solve_elastic_diff(E_matrix, gamma, maxiter=100, toler_lin=1e-6):
     bb = -ifft_(jnp.einsum("ijklm,klm->ijm", G_glob, fft_(sigma0))).reshape(-1)
     x0 = jnp.zeros_like(bb)
 
-    delta_flat, converged = cg_solve(A_op, bb, x0, toler_lin, maxiter)
+    delta_flat, converged = cg_solve(A_op, bb, x0, toler_lin, maxiter_lin)
     eps = eps0 + delta_flat.reshape(3, 3, Nv)
     sigma = jnp.einsum("ijklm,klm->ijm", C_field, eps)
     return jnp.mean(sigma[0, 1]), converged

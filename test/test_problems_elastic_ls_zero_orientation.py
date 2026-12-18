@@ -48,7 +48,7 @@ def E_eff():
     out = {}
     for label, (formulation, scheme) in RUNS.items():
         sol = solve_elastic(n, L, phase, materials, eps_bar, formulation=formulation,
-                            scheme=scheme, toler_lin=1e-4, maxiter=1000)[0].solution
+                            scheme=scheme, toler_lin=1e-4, maxiter_lin=1000)[0].solution
         assert bool(sol.converged), label
         assert not bool(jnp.any(jnp.isnan(sol.sigma))), label
         out[label] = float(jnp.mean(sol.sigma[0, 0]) / jnp.mean(sol.eps[0, 0]))

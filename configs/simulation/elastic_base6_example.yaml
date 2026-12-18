@@ -52,7 +52,7 @@ elastic:
 
   formulation: displacement   # required for the free_surfaces mixed BC
   toler_lin:   1.0e-6
-  maxiter:     1000
+  maxiter_lin:     1000
 
   # One solve at the full gamma_max per case, no load stepping -- the
   # response is linear, so intermediate increments carry no information a

@@ -39,7 +39,7 @@ def test_homogeneous():
     K = assemble_K_field([ThermalConductivityIsotropic(k1)], jnp.zeros(int(np.prod(n)), dtype=int))
     grad_bar = jnp.array([1.0, 0.5, -0.3])
     _, flux, T_prime, _, _, status = solve_scalar_transport(
-        n, K, build_freq_grid(n, L), grad_bar, toler_lin=1e-10, maxiter=2000)
+        n, K, build_freq_grid(n, L), grad_bar, toler_lin=1e-10, maxiter_lin=2000)
     assert bool(status.converged)
     assert float(jnp.max(jnp.abs(T_prime))) < 1e-8
     assert jnp.allclose(jnp.mean(flux, axis=-1), -k1 * grad_bar, atol=1e-8)
@@ -53,7 +53,7 @@ def test_laminate_bounds(direction, k_expected):
     n = (32, 4, 4)
     grad_bar = jnp.zeros(3).at[direction].set(1.0)
     _, flux, _, _, _, status = solve_scalar_transport(
-        n, _laminate(n), build_freq_grid(n, L), grad_bar, toler_lin=1e-10, maxiter=2000)
+        n, _laminate(n), build_freq_grid(n, L), grad_bar, toler_lin=1e-10, maxiter_lin=2000)
     assert bool(status.converged)
     flux_bar = jnp.mean(flux, axis=-1)
     assert abs(-float(flux_bar[direction]) - k_expected) < 1e-4
@@ -67,7 +67,7 @@ def test_mixed_gradient_flux_bc():
     flux_goal = jnp.array([0.0, -0.7, 0.3])
     _, flux, _, _, grad_bar_out, status = solve_scalar_transport(
         n, _laminate(n), build_freq_grid(n, L), grad_bar, control=(0, 1, 1), flux_goal=flux_goal,
-        toler_lin=1e-10, maxiter=3000)
+        toler_lin=1e-10, maxiter_lin=3000)
     assert bool(status.converged)
     flux_bar = jnp.mean(flux, axis=-1)
     assert abs(float(flux_bar[1]) - float(flux_goal[1])) < 1e-4
@@ -87,7 +87,7 @@ def test_warm_start_same_solution_fewer_iterations():
     K = lambda c: assemble_K_field([ThermalConductivityIsotropic(1.0, "a"), ThermalConductivityIsotropic(c, "b")], phase)
     xi = build_freq_grid(n, L)
     grad_bar = jnp.array([1.0, 0.0, 0.0])
-    kw = dict(control=(0, 1, 1), flux_goal=jnp.zeros(3), toler_lin=1e-8, maxiter=5000)
+    kw = dict(control=(0, 1, 1), flux_goal=jnp.zeros(3), toler_lin=1e-8, maxiter_lin=5000)
     _, _, u_1, _, bar_1, st_1 = solve_scalar_transport(n, K(50.0), xi, grad_bar, **kw)
     g_c, _, _, _, bar_c, st_c = solve_scalar_transport(n, K(60.0), xi, grad_bar, **kw)
     g_w, _, _, _, bar_w, st_w = solve_scalar_transport(n, K(60.0), xi, grad_bar, **kw, u0=u_1, grad_bar_free0=bar_1)

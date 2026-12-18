@@ -119,8 +119,8 @@ def _masked_max(x: jnp.ndarray, mask: jnp.ndarray) -> float:
 def section1():
     """d = 0 against DruckerPrager on the N1 random states."""
     s_pf, C_pf, (epn_pf, aln_pf, wpn_pf) = jax.vmap(pf.stress_and_tangent)(
-        eps1, jnp.zeros(N1), ep1, al1, jnp.zeros(N1))
-    s_dp, C_dp, (epn_dp, aln_dp) = jax.vmap(dp.stress_and_tangent)(eps1, ep1, al1)
+        eps1, (ep1, al1, jnp.zeros(N1)), jnp.zeros(N1))
+    s_dp, C_dp, (epn_dp, aln_dp) = jax.vmap(dp.stress_and_tangent)(eps1, (ep1, al1))
     fin1 = jnp.isfinite(s_pf).all(axis=(1, 2)) & jnp.isfinite(s_dp).all(axis=(1, 2))
     return s_pf, C_pf, epn_pf, aln_pf, wpn_pf, s_dp, C_dp, epn_dp, aln_dp, fin1
 
@@ -139,7 +139,7 @@ _dist = np.linalg.norm(
 d_seed = jnp.array((_dist <= 2.0).astype(float) * 0.9)
 H_seed = jnp.zeros(Nv8)
 
-_SOLVE_KW: dict[str, Any] = dict(formulation="displacement", toler_lin=1e-8, maxiter_cg=600,
+_SOLVE_KW: dict[str, Any] = dict(formulation="displacement", toler_lin=1e-8, maxiter_lin=600,
                  toler_helm=1e-6, maxiter_helm=300, eta=0.0, d_thres=0.95,
                  toler_st_abs=1e-4, toler_st_rel=1e-5, maxiter_st=30,
                  toler_nr=1e-7, maxiter_nr=40)
@@ -175,8 +175,8 @@ def test_elastic_limit_is_phasefield_isotropic():
     pfi = PhaseFieldIsotropic(E=E, nu=NU, Gc=GC)
     d2 = jnp.array(rng.uniform(0.0, 1.0, size=N2))
     s2, C2, (ep2, al2, wp2) = jax.vmap(pf.stress_and_tangent)(
-        eps2, d2, jnp.zeros((N2, 3, 3)), jnp.zeros(N2), jnp.zeros(N2))
-    s2r, C2r, _psi2 = jax.vmap(pfi.stress_and_tangent)(eps2, d2)
+        eps2, (jnp.zeros((N2, 3, 3)), jnp.zeros(N2), jnp.zeros(N2)), d2)
+    s2r, C2r, _psi2 = jax.vmap(pfi.stress_and_tangent)(eps2, (), d2)
     assert float(jnp.max(al2)) == 0.0, "check 2's states are not elastic"
     rel_s2 = float(jnp.max(jnp.abs(s2 - s2r))) / float(jnp.max(jnp.abs(s2r)))
     rel_C2 = float(jnp.max(jnp.abs(C2 - C2r))) / float(jnp.max(jnp.abs(C2r)))
@@ -191,7 +191,7 @@ def test_damage_does_not_move_yield_surface(section1):
     worst_f3, n_pl3 = 0.0, 0
     for d_val in (0.0, 0.2, 0.5, 0.8, 0.99):
         s3, C3, (ep3, al3, wp3) = jax.vmap(pf.stress_and_tangent)(
-            eps1, jnp.full(N1, d_val), ep1, al1, jnp.zeros(N1))
+            eps1, (ep1, al1, jnp.zeros(N1)), jnp.full(N1, d_val))
         # The effective stress is recoverable from the state alone: the return
         # mapping is consistent, so sigma_eff = C : (eps - eps_p) exactly.
         eps_e = eps1 - ep3
@@ -213,10 +213,10 @@ def test_crack_carries_compression_not_tension():
     # ── 4. a crack carries compression, not tension ─────────────────────────────
     zero3, zero0 = jnp.zeros((3, 3)), jnp.asarray(0.0)
     eps_c = -3e-3 * jnp.eye(3)
-    p_c_int = float(jnp.trace(pf.stress(eps_c, jnp.asarray(0.0), zero3, zero0, zero0)[0])) / 3.0
-    p_c_brk = float(jnp.trace(pf.stress(eps_c, jnp.asarray(1.0), zero3, zero0, zero0)[0])) / 3.0
-    p_t_int = float(jnp.trace(pf.stress(-eps_c, jnp.asarray(0.0), zero3, zero0, zero0)[0])) / 3.0
-    p_t_brk = float(jnp.trace(pf.stress(-eps_c, jnp.asarray(1.0), zero3, zero0, zero0)[0])) / 3.0
+    p_c_int = float(jnp.trace(pf.stress(eps_c, (zero3, zero0, zero0), jnp.asarray(0.0))[0])) / 3.0
+    p_c_brk = float(jnp.trace(pf.stress(eps_c, (zero3, zero0, zero0), jnp.asarray(1.0))[0])) / 3.0
+    p_t_int = float(jnp.trace(pf.stress(-eps_c, (zero3, zero0, zero0), jnp.asarray(0.0))[0])) / 3.0
+    p_t_brk = float(jnp.trace(pf.stress(-eps_c, (zero3, zero0, zero0), jnp.asarray(1.0))[0])) / 3.0
     print(f"[4] hydrostatic compression p: intact {p_c_int:+.4f} -> cracked {p_c_brk:+.4f} "
           f"(ratio {p_c_brk / p_c_int:.6f})")
     print(f"    hydrostatic tension     p: intact {p_t_int:+.4f} -> cracked {p_t_brk:+.4f} "
@@ -240,8 +240,8 @@ def test_consistent_tangent():
                 dd[i, j] += 0.5
                 dd[j, i] += 0.5
                 dd = jnp.array(dd)
-                sp = model.stress(eps + h * dd, d_dmg, ep, al, wp)[0]
-                sm = model.stress(eps - h * dd, d_dmg, ep, al, wp)[0]
+                sp = model.stress(eps + h * dd, (ep, al, wp), d_dmg)[0]
+                sm = model.stress(eps - h * dd, (ep, al, wp), d_dmg)[0]
                 err = max(err, float(jnp.max(jnp.abs(
                     (sp - sm) / (2.0 * h) - jnp.einsum("ijkl,kl->ij", C, dd)))))
         return err
@@ -254,7 +254,7 @@ def test_consistent_tangent():
         for i in range(24):
             eps_i, ep_i, al_i = eps1[i], ep1[i], al1[i]
             s_i, C_i, (_, al_new_i, _) = pf.stress_and_tangent(
-                eps_i, jnp.asarray(d_val), ep_i, al_i, jnp.asarray(0.0))
+                eps_i, (ep_i, al_i, jnp.asarray(0.0)), jnp.asarray(d_val))
             if not bool(jnp.all(jnp.isfinite(s_i))):
                 continue
             err = _fd_err(pf, eps_i, jnp.asarray(d_val), ep_i, al_i,
@@ -288,7 +288,7 @@ def test_consistent_tangent():
         worst, cnt = 0.0, 0
         for i in range(n):
             _, C_i, (_, al_new, _) = model.stress_and_tangent(
-                eps1[i], jnp.asarray(d_val), ep1[i], al1[i], jnp.asarray(0.0))
+                eps1[i], (ep1[i], al1[i], jnp.asarray(0.0)), jnp.asarray(d_val))
             if not bool(jnp.all(jnp.isfinite(C_i))):
                 continue
             if plastic_only and float(al_new) <= float(al1[i]) + 1e-14:
@@ -326,8 +326,7 @@ def test_consistent_tangent():
     for d_val in (0.0, 0.5, 0.9):
         for i in range(30):
             _, C_el, _ = pf_assoc.stress_and_tangent(
-                eps2[i], jnp.asarray(d_val), jnp.zeros((3, 3)), jnp.asarray(0.0),
-                jnp.asarray(0.0))
+                eps2[i], (jnp.zeros((3, 3)), jnp.asarray(0.0), jnp.asarray(0.0)), jnp.asarray(d_val))
             sc = max(float(jnp.max(jnp.abs(C_el))), 1e-30)
             worst_el5 = max(worst_el5, float(jnp.max(jnp.abs(
                 C_el - jnp.einsum("ijkl->klij", C_el)))) / sc)
@@ -344,7 +343,7 @@ def test_accumulated_plastic_work():
         ep, al, wp = jnp.zeros((3, 3)), jnp.asarray(0.0), jnp.asarray(0.0)
         for k in range(1, n_steps + 1):
             _, (ep, al, wp) = model.stress(
-                eps_end * (k / n_steps), jnp.asarray(d_val), ep, al, wp)
+                eps_end * (k / n_steps), (ep, al, wp), jnp.asarray(d_val))
         return ep, al, wp
 
 
@@ -360,7 +359,7 @@ def test_accumulated_plastic_work():
     wp_seq = []
     ep6, al6, wp6 = jnp.zeros((3, 3)), jnp.asarray(0.0), jnp.asarray(0.0)
     for k in range(1, 41):
-        _, (ep6, al6, wp6) = pf.stress(eps_end6 * (k / 40.0), jnp.asarray(0.3), ep6, al6, wp6)
+        _, (ep6, al6, wp6) = pf.stress(eps_end6 * (k / 40.0), (ep6, al6, wp6), jnp.asarray(0.3))
         wp_seq.append(float(wp6))
     assert all(b >= a - 1e-15 for a, b in zip(wp_seq, wp_seq[1:])), "W_p decreased"
     print(f"    monotone over 40 increments, final W_p={wp_seq[-1]:.5f}")
@@ -374,8 +373,8 @@ def test_driving_force_as_documented():
     N7 = 200
     eps7, ep7, al7 = _states(N7)
     _, (ep7n, al7n, wp7n) = jax.vmap(pf_b.stress)(
-        eps7, jnp.full(N7, 0.4), ep7, al7, jnp.zeros(N7))
-    drive7, psi7 = jax.vmap(pf_b.driving_force)(eps7, ep7n, wp7n)
+        eps7, (ep7, al7, jnp.zeros(N7)), jnp.full(N7, 0.4))
+    drive7, psi7 = jax.vmap(pf_b.driving_force)(eps7, (ep7n, al7n, wp7n))
     gap7 = float(jnp.max(jnp.abs((drive7 - psi7) - BETA * wp7n)))
     print(f"[7] drive - psi_pos vs beta_p*W_p: max|diff|={gap7:.2e}")
     assert gap7 < 1e-10, gap7

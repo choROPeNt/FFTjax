@@ -77,7 +77,7 @@ def elastic_solver_from_op(
     xi_flat:     jnp.ndarray | None,
     control:     Tuple[Tuple[int, ...], ...] = _ZERO_CONTROL,
     toler_lin:   float = 1e-6,
-    maxiter:     int = 1000,
+    maxiter_lin:     int = 1000,
     n_devices:   int | None = None,
     toler_outer: float | None = None,
     accel_outer: bool = False,
@@ -91,13 +91,13 @@ def elastic_solver_from_op(
     """
     if formulation == "lippmann_schwinger":
         kw: dict[str, Any] = {} if toler_outer is None else {"toler_outer": toler_outer}
-        return LippmannSchwingerSolver(n, op, control, toler_lin, maxiter, n_devices=n_devices,
+        return LippmannSchwingerSolver(n, op, control, toler_lin, maxiter_lin, n_devices=n_devices,
                                        accel_outer=accel_outer, **kw)
     if formulation == "displacement":
         assert xi_flat is not None, "the displacement formulation needs xi_flat"
-        return DisplacementBasedSolver(n, xi_flat, control, toler_lin, maxiter, n_devices=n_devices)
+        return DisplacementBasedSolver(n, xi_flat, control, toler_lin, maxiter_lin, n_devices=n_devices)
     if formulation == "fourier_galerkin":
-        return FourierGalerkinSolver(n, op, control, toler_lin, maxiter, n_devices=n_devices)
+        return FourierGalerkinSolver(n, op, control, toler_lin, maxiter_lin, n_devices=n_devices)
     raise ValueError(f"unknown formulation {formulation!r}, expected one of {FORMULATIONS}")
 
 
@@ -109,7 +109,7 @@ def build_elastic_solver(
     scheme:      str = "rotated",
     control:     Tuple[Tuple[int, ...], ...] = _ZERO_CONTROL,
     toler_lin:   float = 1e-6,
-    maxiter:     int = 1000,
+    maxiter_lin:     int = 1000,
     n_devices:   int | None = None,
 ) -> EllipticSolver:
     """The ``EllipticSolver`` of a formulation; parameters as ``solve_elastic``."""
@@ -120,7 +120,7 @@ def build_elastic_solver(
     else:
         op = None
     xi_flat = build_freq_grid(n, L) if formulation == "displacement" else None
-    return elastic_solver_from_op(formulation, n, op, xi_flat, control, toler_lin, maxiter, n_devices)
+    return elastic_solver_from_op(formulation, n, op, xi_flat, control, toler_lin, maxiter_lin, n_devices)
 
 
 def _solve_elastic_step(
@@ -134,12 +134,12 @@ def _solve_elastic_step(
     control:     Tuple[Tuple[int, ...], ...] = _ZERO_CONTROL,
     stress_goal: jnp.ndarray | None = None,
     toler_lin:   float = 1e-6,
-    maxiter:     int = 1000,
+    maxiter_lin:     int = 1000,
     n_devices:   int | None = None,
 ) -> ElasticIncrement:
     """One solve at a fixed macroscopic strain; parameters as ``solve_elastic``."""
     solver = build_elastic_solver(formulation, n, L, materials, scheme, control,
-                                  toler_lin, maxiter, n_devices)
+                                  toler_lin, maxiter_lin, n_devices)
     C_field = assemble_C_field(materials, phase)
     return ElasticIncrement(solver.solve(C_field, eps_bar, stress_goal))
 
@@ -155,7 +155,7 @@ def solve_elastic_batch(
     control:     Tuple[Tuple[int, ...], ...] | None = None,
     stress_goal: jnp.ndarray | None = None,
     toler_lin:   float = 1e-6,
-    maxiter:     int = 1000,
+    maxiter_lin:     int = 1000,
     n_devices:   int | None = None,
 ) -> ElasticIncrement:
     """
@@ -178,7 +178,7 @@ def solve_elastic_batch(
         # computed in-graph instead of captured as constants. Within a device
         # the batched CG runs until its slowest member converges.
         solver = build_elastic_solver(formulation, n, L, materials, scheme, control,
-                                      toler_lin, maxiter, n_devices=1)
+                                      toler_lin, maxiter_lin, n_devices=1)
         return solver.solve(assemble_C_field(materials, phase), eps_bar, sg)
 
     sol = run_batched(one, (jnp.asarray(phases),), (jnp.asarray(eps_bar), sg), n_devices)
@@ -197,9 +197,9 @@ def solve_elastic(
     control:      Tuple[Tuple[int, ...], ...] | None = None,
     stress_goal:  jnp.ndarray | None = None,
     toler_lin:    float = 1e-6,
-    maxiter:      int = 1000,
+    maxiter_lin:      int = 1000,
     n_devices:    int | None = None,
-    dt:           float | None = None,
+    dt_step:      float | None = None,
     dt_init:      float = 0.1,
     dt_min:       float = 1e-4,
     dt_max:       float = 0.5,
@@ -219,7 +219,7 @@ def solve_elastic(
     phase       : (Nv,) int phase index
     materials   : material per phase
     eps_bar     : (3, 3) macroscopic strain at t = 1; stress-controlled entries ignored
-    stepping    : "single" (one solve), "fixed" (increments of ``dt``) or
+    stepping    : "single" (one solve), "fixed" (increments of ``dt_step``) or
                   "automatic" (adaptive with cutbacks, see problems.utils.incremental)
     formulation : "lippmann_schwinger" (reference medium; mixed BC by outer
                   correction), "displacement" (true tangent, bordered CG) or
@@ -227,10 +227,10 @@ def solve_elastic(
     scheme      : "standard" or "rotated" (lippmann_schwinger, fourier_galerkin)
     control     : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
     stress_goal : (3, 3) macroscopic target stress, stress-controlled entries only (None = 0)
-    toler_lin, maxiter : CG tolerance and iteration cap
+    toler_lin, maxiter_lin : CG tolerance and iteration cap
     n_devices   : device cap for domain decomposition (None = all)
-    dt, dt_init, dt_min, dt_max, factor_inc, factor_dec, max_cutbacks, max_steps :
-                  load-stepping controls (``dt`` required for "fixed")
+    dt_step, dt_init, dt_min, dt_max, factor_inc, factor_dec, max_cutbacks, max_steps :
+                  load-stepping controls (``dt_step`` required for "fixed")
     observers   : per-increment observers (IncrementalWriter, Monitor,
                   StatsTable, callables), see problems.utils.incremental
 
@@ -244,12 +244,12 @@ def solve_elastic(
         return _solve_elastic_step(
             n, L, phase, materials, t * eps_bar,
             formulation=formulation, scheme=scheme, control=control,
-            stress_goal=stress_goal, toler_lin=toler_lin, maxiter=maxiter,
+            stress_goal=stress_goal, toler_lin=toler_lin, maxiter_lin=maxiter_lin,
             n_devices=n_devices,
         )
 
     return solve_stepping(
-        solve_fn, stepping, observers, dt=dt,
+        solve_fn, stepping, observers, dt_step=dt_step,
         dt_init=dt_init, dt_min=dt_min, dt_max=dt_max, factor_inc=factor_inc,
         factor_dec=factor_dec, max_cutbacks=max_cutbacks, max_steps=max_steps,
     )

@@ -125,7 +125,7 @@ def main() -> None:
             n, L, phase, materials, jnp.zeros((3, 3)).at[1, 1].set(args.eps), l0, None,
             d_init=d_init, H_init=H_init, **stepping,
             formulation="fourier_galerkin", scheme="rotated", control=free_surface_control(1, 1),
-            toler_lin=args.toler_lin, maxiter_cg=2000, toler_helm=1e-6, maxiter_helm=2000,
+            toler_lin=args.toler_lin, maxiter_lin=2000, toler_helm=1e-6, maxiter_helm=2000,
             toler_st_abs=args.toler_st, maxiter_st=500, observers=[wr, stats])
     stats.write(stem.with_name(stem.name + "_stats.npy"))
     with h5py.File(stem.with_suffix(".h5"), "a") as f:          # for utils.io.reader.read_xdmf

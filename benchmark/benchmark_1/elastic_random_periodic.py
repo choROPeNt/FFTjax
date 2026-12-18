@@ -80,7 +80,7 @@ FIBER  = TransverseIsotropic(
 )
 MATERIALS = [MATRIX, FIBER]
 
-toler_lin, maxiter_cg = 1e-6, 2000
+toler_lin, maxiter_lin = 1e-6, 2000
 
 output = "output/benchmark/benchmark_1_elastic"
 
@@ -143,11 +143,11 @@ def solve_realizations(n, L, phase_raw_list, eps_bar, control, batch: int):
             sols = [cast(ElasticIncrement, solve_elastic(
                 n, L, jnp.array(chunk[0].reshape(-1)), MATERIALS, eps_bar,
                 formulation="displacement", control=control,
-                toler_lin=toler_lin, maxiter=maxiter_cg)[0].solution)]
+                toler_lin=toler_lin, maxiter_lin=maxiter_lin)[0].solution)]
         else:
             b = solve_elastic_batch(
                 n, L, jnp.stack([jnp.array(p.reshape(-1)) for p in chunk]), MATERIALS, eps_bar,
-                formulation="displacement", control=control, toler_lin=toler_lin, maxiter=maxiter_cg)
+                formulation="displacement", control=control, toler_lin=toler_lin, maxiter_lin=maxiter_lin)
             jax.block_until_ready(b)
             sols = [ElasticIncrement(jax.tree_util.tree_map(lambda x, k=k: x[k], b.solution))
                     for k in range(len(chunk))]

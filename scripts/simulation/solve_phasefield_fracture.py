@@ -101,7 +101,7 @@ from fftjax.materialmodels.factory import build_material
 from fftjax.problems.phasefield_fracture import solve_phasefield_fracture_incremental
 from fftjax.problems.utils.loadcases import BASE_COMPONENTS, driven_component, free_surface_control, voigt_label
 from fftjax.utils.devices import configure_devices
-from fftjax.utils.config import load_config
+from fftjax.utils.config import config_maxiter_lin, load_config
 from fftjax.utils.io.reader import SimulationReader, read_phasefield_fracture_checkpoint, read_increment
 from fftjax.utils.io.stats import StatsTable
 from fftjax.utils.io.xdmf_writer import IncrementalWriter
@@ -319,7 +319,7 @@ def main():
             control      = control,
             stress_goal  = stress_goal,
             toler_lin    = float(fcfg.get("toler_lin", 1e-6)),
-            maxiter_cg   = int(fcfg.get("maxiter_cg", 1000)),
+            maxiter_lin   = config_maxiter_lin(fcfg, 1000),
             toler_helm   = float(fcfg.get("toler_helm", 1e-4)),
             maxiter_helm = int(fcfg.get("maxiter_helm", 300)),
             eta          = float(fcfg.get("eta", 0.0)),
@@ -341,7 +341,7 @@ def main():
             # full steps. See problems.phasefield_fracture.solve_phasefield_fracture's line_search.
             line_search  = int(fcfg.get("newton_line_search", 0)),
             # Krylov method of the Newton correction: "cg" (default),
-            # "cg_best" (CG returning its best iterate when it hits maxiter_cg),
+            # "cg_best" (CG returning its best iterate when it hits maxiter_lin),
             # "gmres" (~1.8x cost, one device) or "bicgstab" (non-symmetric, domain-decomposed).
             linear_solver = str(fcfg.get("linear_solver", "cg")),
             # Damage bounds solved ("solve") or clipped ("clip", default), and
@@ -396,7 +396,7 @@ def main():
         f.attrs["l0"]          = float(fcfg["l0"])
         f.attrs["material_Gc"] = np.array([m.Gc for m in materials], dtype=float)
         f.attrs["toler_lin"]   = float(fcfg.get("toler_lin", 1e-6))
-        f.attrs["maxiter_cg"]  = int(fcfg.get("maxiter_cg", 1000))
+        f.attrs["maxiter_lin"]  = config_maxiter_lin(fcfg, 1000)
         f.attrs["stepping_mode"] = mode
         if checkpoint:
             f.attrs["checkpoint"] = True

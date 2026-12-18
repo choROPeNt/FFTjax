@@ -254,7 +254,7 @@ def test_real_coupled_solver():
         np.stack([_idx[i] + 0.5 - _c[i] for i in range(3)]).reshape(3, -1), axis=0)
     d7 = jnp.array((_dist <= 1.5).astype(float) * 0.9)
     H7 = jnp.zeros(Nv7)
-    KW7: dict[str, Any] = dict(formulation="displacement", toler_lin=1e-8, maxiter_cg=200,
+    KW7: dict[str, Any] = dict(formulation="displacement", toler_lin=1e-8, maxiter_lin=200,
                toler_helm=1e-6, maxiter_helm=150, eta=0.0, d_thres=0.95,
                toler_nr=1e-7, maxiter_nr=20)
 

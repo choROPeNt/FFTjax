@@ -79,7 +79,7 @@ print(matrix)
 def local_update(eps_field, state):
     eps_p_field, alpha_field = state
     sigma_pl, C_pl, (eps_p_new, alpha_new) = matrix.stress_and_tangent_field(
-        eps_field, eps_p_field, alpha_field
+        eps_field, (eps_p_field, alpha_field)
     )
     sigma_el = jnp.einsum("ijkl,klm->ijm", C_fiber, eps_field)
     C_el = tensor4_to_mandel(C_fiber)[..., None]   # C_pl is a (6, 6, Nv) Mandel tangent

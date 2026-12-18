@@ -58,7 +58,7 @@ from fftjax.problems.cure import TRACTION_FREE, RVEHeat, cure_cycle, solve_cure 
 from fftjax.problems.phasefield_fracture import (  # noqa: E402
     solve_phasefield_fracture, solve_phasefield_fracture_incremental)
 from fftjax.problems.utils.loadcases import free_surface_control  # noqa: E402
-from fftjax.utils.config import load_config  # noqa: E402
+from fftjax.utils.config import config_maxiter_lin, load_config  # noqa: E402
 from fftjax.utils.devices import configure_devices  # noqa: E402
 from fftjax.utils.io.stats import StatsTable  # noqa: E402
 from fftjax.utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
@@ -112,7 +112,7 @@ def run_cure(ccfg: dict, n, L, phase: np.ndarray, stem: Path, write: bool):
         results = solve_cure(
             n, L, ph, matrix, fiber, times, temps, T_start=T_start,
             alpha_start=float(ccfg.get("alpha_start", 0.0)), heat=heat, control=TRACTION_FREE,
-            toler_lin=float(ccfg.get("toler_lin", 1e-8)), maxiter_lin=int(ccfg.get("maxiter_lin", 2000)),
+            toler_lin=float(ccfg.get("toler_lin", 1e-8)), maxiter_lin=config_maxiter_lin(ccfg, 2000),
             observers=[o for o in (w, stats) if o is not None])
     stats.write(stem.with_name(stem.name + "_stats.npy"))
     return results[-1].solution
@@ -160,7 +160,7 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
     scfg = fcfg.get("stepping", {})
     solver_kw: dict[str, Any] = dict(
         control=control, toler_lin=float(fcfg.get("toler_lin", 1e-6)),
-        maxiter_cg=int(fcfg.get("maxiter_cg", 1000)), toler_helm=float(fcfg.get("toler_helm", 1e-4)),
+        maxiter_lin=config_maxiter_lin(fcfg, 1000), toler_helm=float(fcfg.get("toler_helm", 1e-4)),
         maxiter_helm=int(fcfg.get("maxiter_helm", 300)), eta=float(fcfg.get("eta", 0.0)),
         d_thres=float(fcfg.get("d_thres", 0.95)), toler_st_abs=float(fcfg.get("toler_st_abs", 1e-2)),
         toler_st_rel=float(fcfg.get("toler_st_rel", 1e-3)), maxiter_st=int(fcfg.get("maxiter_st", 200)),

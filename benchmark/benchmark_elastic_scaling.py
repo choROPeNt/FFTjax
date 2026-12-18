@@ -66,7 +66,7 @@ parser.add_argument("--cpu-devices", type=int, default=None,
                     help="virtual CPU devices (default FFTJAX_CPU_DEVICES, else auto)")
 parser.add_argument("--repeats", type=int, default=3)
 parser.add_argument("--toler-lin", type=float, default=1e-6)
-parser.add_argument("--maxiter", type=int, default=2000)
+parser.add_argument("--maxiter_lin", type=int, default=2000)
 parser.add_argument("--seed", type=int, default=0)
 parser.add_argument("--out", default=None)
 parser.add_argument("--single", type=int, default=None, metavar="N", help=argparse.SUPPRESS)
@@ -131,7 +131,7 @@ def bench_one(n, L, phase, formulation: str,
               n_devices: int) -> tuple[EllipticSolution, float, float, float, float]:
     def setup() -> tuple[EllipticSolver, jax.Array]:
         solver = build_elastic_solver(formulation, n, L, MATERIALS, toler_lin=args.toler_lin,
-                                      maxiter=args.maxiter, n_devices=n_devices)
+                                      maxiter_lin=args.maxiter, n_devices=n_devices)
         return solver, jax.block_until_ready(assemble_C_field(MATERIALS, phase))
 
     def solve() -> EllipticSolution:
@@ -230,7 +230,7 @@ def main() -> None:
                 "geometry": ("random fiber packing (Catalanotti 2016)" if args.rve == "random"
                              else "quad_rve (square-packed 2-fibre)"),
             },
-            "solver": {"toler_lin": args.toler_lin, "maxiter": args.maxiter, "repeats": args.repeats,
+            "solver": {"toler_lin": args.toler_lin, "maxiter_lin": args.maxiter, "repeats": args.repeats,
                        "eps_bar": EPS_BAR.tolist(),
                        "formulations": {k: FORMULATIONS[k] for k in args.formulations}},
             "results": results,

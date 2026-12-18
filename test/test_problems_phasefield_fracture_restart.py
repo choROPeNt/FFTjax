@@ -69,7 +69,7 @@ eps_bar = jnp.zeros((3, 3)).at[0, 0].set(0.03)
 D_THRES, DT_MAX, F_INC = 0.95, 0.35, 1.5
 KW: dict[str, Any] = dict(stepping="automatic", formulation="displacement",
           control=free_surface_control(0, 0), stress_goal=jnp.zeros((3, 3)),
-          toler_lin=1e-6, maxiter_cg=600, toler_helm=1e-6, maxiter_helm=300,
+          toler_lin=1e-6, maxiter_lin=600, toler_helm=1e-6, maxiter_helm=300,
           eta=0.05, d_thres=D_THRES, toler_st_abs=1e-3, toler_st_rel=1e-4, maxiter_st=60,
           toler_nr=1e-5, maxiter_nr=40, accelerator="ngmres", accel_depth=5, d_cap=0.975,
           dt_min=1e-3, dt_max=DT_MAX, factor_inc=F_INC, factor_dec=0.5,

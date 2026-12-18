@@ -55,7 +55,7 @@ import numpy as np  # noqa: E402
 from fftjax.operators.green import build_freq_grid  # noqa: E402
 from fftjax.post.fields import crack_indicator, scalar_potential_field, vector_field_to_grid  # noqa: E402
 from fftjax.solvers.elliptic.scalar import ScalarTransportSolver  # noqa: E402
-from fftjax.utils.config import load_config  # noqa: E402
+from fftjax.utils.config import config_maxiter_lin, load_config  # noqa: E402
 from fftjax.utils.devices import configure_devices  # noqa: E402
 from fftjax.utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
 
@@ -134,7 +134,7 @@ def main() -> None:
         print(f"Devices: {configure_devices(cfg, n)}")
 
         solver = ScalarTransportSolver(n, build_freq_grid(n, L), None, float(pcfg.get("toler_lin", 1e-6)),
-                                       int(pcfg.get("maxiter", 20000)))
+                                       config_maxiter_lin(pcfg, 20000))
         P_phase = np.array([1.0, P_fiber, float(pcfg.get("P_interphase", 1.0))])
         base = P_phase[phase.reshape(-1)]
         # Cracks open in every non-fiber phase: matrix and interphase (debonding).

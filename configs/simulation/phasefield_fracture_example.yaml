@@ -82,7 +82,7 @@ phasefield_fracture:
   formulation:  displacement   # or "lippman-schwinger"
   # scheme:       rotated              # "standard" or "rotated" -- lippmann_schwinger only
   toler_lin:    1.0e-2
-  maxiter_cg:   300
+  maxiter_lin:   300
 
   toler_helm:   1.0e-2
   maxiter_helm: 200

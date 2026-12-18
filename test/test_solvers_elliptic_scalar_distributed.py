@@ -86,7 +86,7 @@ def test_helmholtz_homogeneous_distributed_matches_single_device():
 
     d, converged = _compare(
         solve_damage_helmholtz_cg, H_field, xi_flat, N, 1.0, 1.0e-3, d_prev,
-        toler_cg=1e-10, maxiter=500,
+        toler_lin=1e-10, maxiter_lin=500,
     )
     assert bool(converged.converged)
 
@@ -103,7 +103,7 @@ def test_helmholtz_heterogeneous_distributed_matches_single_device():
 
     d, converged = _compare(
         solve_damage_helmholtz_cg, H_field, xi_flat, N, 1.0, Gc, d_prev,
-        toler_cg=1e-10, maxiter=500,
+        toler_lin=1e-10, maxiter_lin=500,
     )
     assert bool(converged.converged)
 
@@ -123,7 +123,7 @@ def test_helmholtz_separate_floor_and_viscous_reference_distributed(het):
     Gc = (jnp.asarray(1.0e-3 * (1.0 + 0.5 * rng.integers(0, 2, size=NV)))
           if het else 1.0e-3)
     solver = solve_damage_helmholtz_cg
-    kw = dict(toler_cg=1e-10, maxiter=500, eta=0.5, dt=0.1)
+    kw = dict(toler_lin=1e-10, maxiter_lin=500, eta=0.5, dt=0.1)
 
     d, converged = _compare(solver, H_field, xi_flat, N, 1.0, Gc, d_n,
                             d_floor=d_floor, x0=d_floor, **kw)
@@ -145,7 +145,7 @@ def test_thermal_conduction_pure_gradient_bc_distributed_matches_single_device()
 
     out = _compare(
         solve_scalar_transport, N, K_field, xi_flat, grad_T_bar,
-        toler_lin=1e-10, maxiter=500,
+        toler_lin=1e-10, maxiter_lin=500,
     )
     converged = out[-1]
     assert bool(converged.converged)
@@ -167,7 +167,7 @@ def test_thermal_conduction_mixed_flux_bc_distributed_matches_single_device():
 
     out = _compare(
         solve_scalar_transport, N, K_field, xi_flat, grad_T_bar, control,
-        toler_lin=1e-10, maxiter=500,
+        toler_lin=1e-10, maxiter_lin=500,
     )
     converged = out[-1]
     assert bool(converged.converged)
@@ -188,7 +188,7 @@ def test_transient_transport_distributed_matches_single_device(fn):
     if fn == "step":
         source = jnp.asarray(rng.random(NV))
         out = _compare(solve_backward_euler_step, N, K_field, capacity, xi_flat, grad_bar, u_prev,
-                       0.1, source, toler_lin=1e-10, maxiter=500)
+                       0.1, source, toler_lin=1e-10, maxiter_lin=500)
         assert bool(out[-1].converged)
     else:
         _compare(gradient_and_flux, N, K_field, xi_flat, grad_bar, u_prev)

@@ -130,7 +130,7 @@ d_thres = 0.95  # hybrid irreversibility threshold (Steinke & Kaliske 2019)
 # two orders below toler_st_rel so their error does not pollute the staggered
 # max|delta d| test. Was 1e-2 / 1e-3 (500 / 300 iterations) up to job 4657146.
 # Override with --toler-lin / --toler-helm.
-toler_lin, maxiter_cg     = 1e-5, 2000
+toler_lin, maxiter_lin     = 1e-5, 2000
 toler_helm, maxiter_helm  = 1e-5, 1000
 dt_step                   = 0.01   # 100 equal steps — see module docstring
 toler_st_abs, toler_st_rel, maxiter_st = 1e-2, 1e-3, 200
@@ -192,7 +192,7 @@ def warm_up(case: dict, formulation: str, scheme: str) -> float:
         stepping     = "single",
         formulation  = formulation,
         scheme       = scheme,
-        toler_lin    = toler_lin, maxiter_cg=maxiter_cg,
+        toler_lin    = toler_lin, maxiter_lin=maxiter_lin,
         toler_helm   = toler_helm, maxiter_helm=maxiter_helm,
         eta          = eta, d_thres=d_thres,
         toler_st_abs = toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
@@ -263,7 +263,7 @@ def run_case(name: str, case: dict, solver_label: str, formulation: str, scheme:
             dt_step      = dt_step,
             formulation  = formulation,
             scheme       = scheme,
-            toler_lin    = toler_lin, maxiter_cg=maxiter_cg,
+            toler_lin    = toler_lin, maxiter_lin=maxiter_lin,
             toler_helm   = toler_helm, maxiter_helm=maxiter_helm,
             eta          = eta, d_thres=d_thres,
             toler_st_abs = toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
@@ -370,9 +370,9 @@ def main():
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
     jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
     toler_lin, toler_helm = args.toler_lin, args.toler_helm
-    print(f"Tolerances: lin={toler_lin:g} (maxiter {maxiter_cg}), helm={toler_helm:g} "
-          f"(maxiter {maxiter_helm}), staggered abs={toler_st_abs:g} rel={toler_st_rel:g} "
-          f"(maxiter {maxiter_st})")
+    print(f"Tolerances: lin={toler_lin:g} (maxiter_lin {maxiter_lin}), helm={toler_helm:g} "
+          f"(maxiter_lin {maxiter_helm}), staggered abs={toler_st_abs:g} rel={toler_st_rel:g} "
+          f"(maxiter_lin {maxiter_st})")
     os.makedirs(output, exist_ok=True)
     print(f"Devices  : {describe(n)}")
     loading_names = list(LOADING_CASES) if args.loading == "both" else [args.loading]

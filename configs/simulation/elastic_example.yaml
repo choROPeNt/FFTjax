@@ -67,13 +67,13 @@ elastic:
   formulation: displacement   # or "lippmann_schwinger"
   # scheme:    rotated        # "standard" or "rotated" -- lippmann_schwinger only, ignored here
   toler_lin:   1.0e-6
-  maxiter:     1000
+  maxiter_lin:     1000
 
   # mode: single (default) -- one solve at the full eps_bar, no load stepping.
   #   stepping: {mode: single}
   # mode: fixed -- equal load-fraction increments of size dt, no cutback
   #   (dt is a target -- resized to 1/round(1/dt) so every step is exactly equal).
-  #   stepping: {mode: fixed, dt: 0.25}
+  #   stepping: {mode: fixed, dt_step: 0.25}
   # mode: automatic -- adaptive load-fraction step (Abaqus *STATIC style):
   #   grows by factor_inc after a converged increment, shrinks by factor_dec
   #   and retries (up to max_cutbacks times) after a non-converged one.
@@ -83,7 +83,7 @@ elastic:
   #   load-history (one written increment per step) is still useful.
   stepping:
     mode:         automatic
-    # dt:           0.2
+    # dt_step:      0.2
     dt_init:      0.2
     dt_min:       1.0e-4
     dt_max:       0.5
