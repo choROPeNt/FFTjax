@@ -2,8 +2,9 @@
 # Active learning of a fracture property over the micrograph SVEs
 # (scripts/paper/spr_active_learning_run.py), one GPU. Resubmitting with the same
 # OUT continues: SVEs already simulated are kept, the rounds go on from history.csv.
+# Also sourced by spr_active_learning_run_288.slurm (coarse, 8 h) and _480.slurm (fine, 24 h).
 #   slurm/submit.sh scripts/paper/spr_active_learning_run.slurm
-#   GRID=480 slurm/submit.sh --time=48:00:00 scripts/paper/spr_active_learning_run.slurm
+#   GRID=480 slurm/submit.sh --time=24:00:00 scripts/paper/spr_active_learning_run.slurm
 #   CURE=0 N_INIT=10 ITERS=20 slurm/submit.sh scripts/paper/spr_active_learning_run.slurm
 #   QOI=eps_f OUT=output/paper/spr_al_run_288_epsf slurm/submit.sh scripts/paper/spr_active_learning_run.slurm
 # Needs the ensemble of the config on the cluster (output/ is not in git):
