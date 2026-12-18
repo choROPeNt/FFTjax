@@ -10,7 +10,7 @@ geometry:
   window_um: 84.1           # SVE edge of the windows (12 d, 480 px at 0.175 um/px)
   coarsen: 1                # 288^2, dx = 0.292 um
   boundary: periodic        # periodic | mirrored (doubles the grid)
-  fiber_gap_um: 0.0         # as segmented from the micrographs (no separation)
+  fiber_gap_um: 0.5         # min matrix between fibers, rounded up to voxels (2 at 288^2); 0 = as segmented
                             # measured nearest gaps are 0.23-0.27 um median; 0 = as segmented
   interphase_um: 0.0        # none: perfect bonding (1-voxel interphase at 288^2 is a resolution artifact)
 
@@ -28,7 +28,7 @@ cure:
 fracture:
   l0_dx: 2.0                # l0 = l0_dx * dx (or l0: in mm)  TBD
   eps_xx: 0.015             # transverse strain at t = 1 (from the cured state); a ceiling
-  stop_ratio: 0.5           # stop once <sigma_xx> < 0.5 * peak: crack established, skip the slow softening tail
+  stop_ratio: 0.1           # stop once <sigma_xx> < 0.1 * peak: the crack has linked up (permeation needs it connected)
   materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
     - model: isotropic_elastic
       E: 3760.0
@@ -52,7 +52,7 @@ fracture:
       strength: 35.4        # MPa, Gc halved for now (50 / sqrt 2), below the matrix: debonding  TBD
       k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
       name: interphase
-  eta: 0.02                 # damage viscosity (eta/dt)(d - d_prev); dt is the LOAD FRACTION, damage
+  eta: 0.0                  # damage viscosity (eta/dt)(d - d_prev); dt is the LOAD FRACTION, damage
                             # lags ~eta / (Gc/l0) in it: matrix Gc/l0 = 21.8 MPa at 480^2 -> 1e-3 (1/5 of
                             # dt_max), interphase 2.5 MPa -> 8e-3. Rescale with l0, Gc and dt. 0 = none
   accelerator: anderson     # staggered fixed point: none (Picard) | anderson | ngmres
@@ -65,7 +65,11 @@ fracture:
   maxiter_cg: 1000
   toler_helm: 1.0e-4
   maxiter_helm: 300
-  maxiter_st: 20            # fail fast at the crack onset, then cut back
+  maxiter_st: 10            # fail fast at the crack onset, then cut back
+  rise_abort: 4             # also give up after 4 rising sweeps (error > 2x its minimum); 0 = off
+  snap_maxiter_st: 300      # sweeps for an increment at dt_min: the unstable crack runs to arrest; 0 = off
+  warm_start: true          # mechanics CG starts from the previous sweep (LS); false = from zero
+  accel_outer: true         # Anderson on the outer loop that regulates the free surfaces to zero stress (LS)
   stepping:
     mode: automatic
     dt_init: 0.005

@@ -58,7 +58,11 @@ fracture:
   maxiter_cg: 1000
   toler_helm: 1.0e-4
   maxiter_helm: 300
-  maxiter_st: 200
+  maxiter_st: 10            # fail fast at the crack onset, then cut back
+  rise_abort: 4             # also give up after 4 rising sweeps (error > 2x its minimum); 0 = off
+  snap_maxiter_st: 300      # sweeps for an increment at dt_min: the unstable crack runs to arrest; 0 = off
+  warm_start: true          # mechanics CG starts from the previous sweep (LS); false = from zero
+  accel_outer: true         # Anderson on the outer loop that regulates the free surfaces to zero stress (LS)
   stepping:
     mode: automatic
     dt_init: 0.025
