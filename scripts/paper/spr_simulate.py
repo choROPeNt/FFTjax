@@ -27,7 +27,8 @@ permeation runs afterwards on the stored increments: scripts/paper/spr_permeatio
 Writes to <output>/<cure|nocure>/:
     results.csv      per SVE: index, sample, image, phi, cure state, E22, eps_f,
                      sigma_f, convergence, wall times
-    sve_<index>/fracture_curve.csv   eps_xx, eps_yy, sigma_xx, d_mean, d_max per increment
+    sve_<index>/fracture_curve.csv   eps_xx, eps_yy, sigma_xx (from step 0: without the cure
+                     residual mean stress), sigma_xx_total, d_mean, d_max per increment
     sve_<index>/cure.h5|.xdmf, fracture.h5|.xdmf, *_stats.npy
 SVEs already in results.csv are skipped unless --overwrite.
 """
@@ -207,25 +208,45 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
 
 # ---- driver -----------------------------------------------------------------
 
-def peak(sol0, results) -> dict:
-    """E22 as the secant from step 0 to the first increment, eps_f and sigma_f at the peak
-    of <sigma_xx>. From step 0, not the origin: after cure the unloaded cell carries a
-    residual mean stress, and sigma / eps of the first increment is then not a stiffness."""
+def load_curve(sol0, results) -> tuple[np.ndarray, np.ndarray]:
+    """(eps_xx, sigma_xx) of the accepted increments, counted from step 0: the cure
+    residual stress leaves a mean stress in the unloaded cell that is no load response."""
     eps = np.array([float(r.solution.eps_bar[0, 0]) for r in results])
     sig = np.array([float(jnp.mean(r.solution.sigma[0, 0])) for r in results])
-    eps0, sig0 = float(jnp.mean(sol0.eps[0, 0])), float(jnp.mean(sol0.sigma[0, 0]))
+    return eps - float(jnp.mean(sol0.eps[0, 0])), sig - float(jnp.mean(sol0.sigma[0, 0]))
+
+
+def initial_stiffness(eps: np.ndarray, sig: np.ndarray, frac: float = 0.25) -> float:
+    """Slope of a line fit (free intercept) over the increments up to ``frac`` of the
+    peak strain. Not the secant of the first increment: a crack that the residual
+    stress opens there releases stress over a tiny strain step (E22 = -2e5 MPa seen)."""
+    m = eps <= frac * eps[int(np.argmax(sig))]
+    if m.sum() < 2:
+        m = np.arange(len(eps)) < 2
+    if m.sum() < 2:
+        return float(sig[0] / eps[0])
+    return float(np.polyfit(eps[m], sig[m], 1)[0])
+
+
+def peak(sol0, results) -> dict:
+    """E22 from the early load curve, eps_f and sigma_f at its peak (see ``load_curve``)."""
+    eps, sig = load_curve(sol0, results)
     k = int(np.argmax(sig))
-    return {"E22": (sig[0] - sig0) / (eps[0] - eps0), "eps_f": eps[k], "sigma_f": sig[k],
+    return {"E22": initial_stiffness(eps, sig), "eps_f": eps[k], "sigma_f": sig[k],
             "peak_step": results[k].step,
             "peak_interior": k < len(results) - 1}
 
 
 def write_curve(path: Path, sol0, results) -> None:
-    """Homogenized response per increment, step 0 included."""
+    """Homogenized response per increment, step 0 included. ``sigma_xx`` counts from
+    step 0 (the load response), ``sigma_xx_total`` is the mean stress as solved."""
     rows = []
+    sig0 = float(jnp.mean(sol0.sigma[0, 0]))
     for step, sol in [(0, sol0)] + [(r.step, r.solution) for r in results]:
+        sig = float(jnp.mean(sol.sigma[0, 0]))
         rows.append({"step": step, "eps_xx": float(jnp.mean(sol.eps[0, 0])),
-                     "eps_yy": float(jnp.mean(sol.eps[1, 1])), "sigma_xx": float(jnp.mean(sol.sigma[0, 0])),
+                     "eps_yy": float(jnp.mean(sol.eps[1, 1])), "sigma_xx": sig - sig0,
+                     "sigma_xx_total": sig,
                      "d_mean": float(jnp.mean(sol.d)), "d_max": float(jnp.max(sol.d)),
                      "staggered_iterations": int(sol.staggered.iterations)})
     with path.open("w", newline="") as f:
