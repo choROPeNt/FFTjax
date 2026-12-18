@@ -1,6 +1,6 @@
 # Microstructure Descriptors
 
-The `descriptors` package (`src/descriptors/`) characterizes a phase-index field on the same
+The `descriptors` package (`src/fftjax/descriptors/`) characterizes a phase-index field on the same
 periodic voxel grid the solvers use (2-D with `nz = 1`, or 3-D), to compare generated RVEs with
 each other or with imaged microstructures. The definitions follow Torquato, *Random Heterogeneous Materials*
 (Springer, 2002). With the indicator $I_i(\mathbf{x}) = 1$ in phase $i$ and $0$ elsewhere, and
@@ -135,7 +135,7 @@ voxels, 8 per radius):
 | Mean chord along $x$ | $0.83 \cdot 2R$ (single disk: $\pi R/2 = 0.785 \cdot 2R$) |
 
 ```python
-from descriptors import pca, radial_average, two_point_cluster_function, two_point_correlation
+from fftjax.descriptors import pca, radial_average, two_point_cluster_function, two_point_correlation
 
 S2 = two_point_correlation(phase, n)          # fiber phase 1, map over offsets
 r, S2_r = radial_average(S2, L)

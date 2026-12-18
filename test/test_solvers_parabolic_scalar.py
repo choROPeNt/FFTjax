@@ -12,15 +12,15 @@ solvers/parabolic/scalar.py: backward-Euler step of c du'/dt + div(-K grad u) = 
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from operators.green import build_freq_grid
-from solvers.elliptic.scalar import solve_scalar_transport
-from solvers.parabolic.scalar import BackwardEulerScalarSolver, solve_backward_euler_step
-from solvers.types import EllipticSolution
+from fftjax.operators.green import build_freq_grid
+from fftjax.solvers.elliptic.scalar import solve_scalar_transport
+from fftjax.solvers.parabolic.scalar import BackwardEulerScalarSolver, solve_backward_euler_step
+from fftjax.solvers.types import EllipticSolution
 
 n, L = (32, 16, 4), (2.0, 1.0, 0.25)
 Nv = int(np.prod(n))
@@ -57,8 +57,9 @@ def test_uniform_source_raises_mean():
 
 def test_laminate_reaches_steady_state():
     u = jnp.zeros(Nv)
-    for _ in range(40):
-        u, grad, flux, _, _ = solve_backward_euler_step(n, K_h, cap_h, xi, grad_bar, u, 10.0, toler_lin=1e-12)
+    for _ in range(39):
+        u, *_ = solve_backward_euler_step(n, K_h, cap_h, xi, grad_bar, u, 10.0, toler_lin=1e-12)
+    u, grad, flux, _, _ = solve_backward_euler_step(n, K_h, cap_h, xi, grad_bar, u, 10.0, toler_lin=1e-12)
     grad_s, flux_s, *_ = solve_scalar_transport(n, K_h, xi, grad_bar, toler_lin=1e-12)
     assert float(jnp.max(jnp.abs(grad - grad_s))) < 1e-9
     assert float(jnp.max(jnp.abs(flux - flux_s))) < 1e-9

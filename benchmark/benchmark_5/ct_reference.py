@@ -26,19 +26,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-import utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp  # noqa: E402
 import h5py  # noqa: E402
 import numpy as np  # noqa: E402
 
-from generation.ct_specimen import AIR, make_ct_cell  # noqa: E402
-from materialmodels.factory import build_material  # noqa: E402
-from problems.phasefield_fracture import solve_phasefield_fracture_incremental  # noqa: E402
-from problems.utils.loadcases import free_surface_control  # noqa: E402
-from utils.io.reader import read_increment, read_phasefield_fracture_checkpoint  # noqa: E402
-from utils.io.stats import StatsTable  # noqa: E402
-from utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
-from utils.monitor import Monitor  # noqa: E402
+from fftjax.generation.ct_specimen import AIR, make_ct_cell  # noqa: E402
+from fftjax.materialmodels.factory import build_material  # noqa: E402
+from fftjax.problems.phasefield_fracture import solve_phasefield_fracture_incremental  # noqa: E402
+from fftjax.problems.utils.loadcases import free_surface_control  # noqa: E402
+from fftjax.utils.io.reader import read_increment, read_phasefield_fracture_checkpoint  # noqa: E402
+from fftjax.utils.io.stats import StatsTable  # noqa: E402
+from fftjax.utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
+from fftjax.utils.monitor import Monitor  # noqa: E402
 
 UM = 1e-3                     # mm
 E, NU, GC, K_RES = 210e3, 0.3, 0.9, 1e-7    # MPa, -, N/mm, -
@@ -94,6 +94,7 @@ def main() -> None:
     dt = 1.0 / args.steps
     stepping: dict = {"stepping": "fixed", "dt_step": dt}
     restart = None
+    src, inc = Path(), 0
     if args.restart:
         src, inc = Path(args.restart[0]).with_suffix(".h5"), int(args.restart[1])
         if src.resolve() == stem.with_suffix(".h5").resolve():

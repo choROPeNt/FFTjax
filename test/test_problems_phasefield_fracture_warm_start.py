@@ -11,15 +11,15 @@ Run with:  python -m pytest test/test_problems_phasefield_fracture_warm_start.py
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.phasefield_fracture import solve_phasefield_fracture_incremental
-from problems.utils.loadcases import free_surface_control
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.problems.phasefield_fracture import solve_phasefield_fracture_incremental
+from fftjax.problems.utils.loadcases import free_surface_control
 
 n = (16, 16, 1)
 h = 0.1

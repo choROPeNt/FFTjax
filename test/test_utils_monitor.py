@@ -19,16 +19,16 @@ import re
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from typing import NamedTuple
 
 import numpy as np
 import pytest
 
-from problems.utils.incremental import solve_automatic, solve_path
-from solvers.types import SolveStatus
-from utils.monitor import Monitor, get_monitor
+from fftjax.problems.utils.incremental import solve_automatic, solve_path
+from fftjax.solvers.types import SolveStatus
+from fftjax.utils.monitor import Monitor, get_monitor
 
 STAMP = r"\d\d:\d\d:\d\d"
 

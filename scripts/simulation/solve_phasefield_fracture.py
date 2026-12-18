@@ -7,8 +7,8 @@ utils.io.reader.SimulationReader, then solves the staggered mechanics<->
 phase-field problem under a prescribed macroscopic strain via
 problems.phasefield_fracture.solve_phasefield_fracture_incremental, which also owns writing each
 accepted increment to the XDMF/HDF5 output. Geometry/damage-model logic and
-solver wiring both live outside this script -- see src/generation/,
-src/materialmodels/, src/problems/phasefield_fracture.py, src/problems/utils/incremental.py.
+solver wiring both live outside this script -- see src/fftjax/generation/,
+src/fftjax/materialmodels/, src/fftjax/problems/phasefield_fracture.py, src/fftjax/problems/utils/incremental.py.
 
 Anisotropic materials (e.g. transverse_isotropic, like
 scripts/simulation/solve_elastic.py's example) are usable here too -- the
@@ -93,19 +93,19 @@ import numpy as np
 
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 
-from materialmodels.base import PhaseFieldMaterial
-from materialmodels.factory import build_material
-from problems.phasefield_fracture import solve_phasefield_fracture_incremental
-from problems.utils.loadcases import BASE_COMPONENTS, driven_component, free_surface_control, voigt_label
-from utils.devices import configure_devices
-from utils.config import load_config
-from utils.io.reader import SimulationReader, read_phasefield_fracture_checkpoint, read_increment
-from utils.io.stats import StatsTable
-from utils.io.xdmf_writer import IncrementalWriter
-from utils.monitor import add_log_level_argument, monitor_from
+from fftjax.materialmodels.base import PhaseFieldMaterial
+from fftjax.materialmodels.factory import build_material
+from fftjax.problems.phasefield_fracture import solve_phasefield_fracture_incremental
+from fftjax.problems.utils.loadcases import BASE_COMPONENTS, driven_component, free_surface_control, voigt_label
+from fftjax.utils.devices import configure_devices
+from fftjax.utils.config import load_config
+from fftjax.utils.io.reader import SimulationReader, read_phasefield_fracture_checkpoint, read_increment
+from fftjax.utils.io.stats import StatsTable
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
+from fftjax.utils.monitor import add_log_level_argument, monitor_from
 
 
 def main():
@@ -218,6 +218,7 @@ def main():
         print("Output : checkpoint -- also writing history (H), eps_p and dt per increment")
     rcfg = fcfg.get("restart")
     restart = None
+    restart_file, restart_inc = Path(), 0
     state_init = eps_init = None
     t_start, first_step = 0.0, 1
     if rcfg:

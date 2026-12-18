@@ -90,7 +90,7 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from typing import cast
 import jax
@@ -98,14 +98,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from generation.rve import make_square_composite_rve
-from materialmodels.assembly import assemble_local_update
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.inelastic.hardening import PiecewiseLinearHardening, build_hardening
-from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
-from materialmodels.inelastic.plasticity_j2 import J2Plasticity
-from operators.green import build_freq_grid
-from solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.assembly import assemble_local_update
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.inelastic.hardening import PiecewiseLinearHardening, build_hardening
+from fftjax.materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
+from fftjax.materialmodels.inelastic.plasticity_j2 import J2Plasticity
+from fftjax.operators.green import build_freq_grid
+from fftjax.solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
 
 E, NU, SY, H = 3.76e3, 0.39, 50.0, 1.0e3
 rng = np.random.default_rng(0)

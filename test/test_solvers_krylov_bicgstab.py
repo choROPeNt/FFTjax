@@ -15,13 +15,13 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from solvers.krylov.bicgstab import bicgstab_solve
+from fftjax.solvers.krylov.bicgstab import bicgstab_solve
 
 jax.config.update("jax_enable_x64", True)
 
@@ -80,12 +80,12 @@ def test_gradient_matches_dense():
 
 
 def test_newton_drop_in_non_associated_dp():
-    from generation.rve import make_square_composite_rve
-    from materialmodels.assembly import assemble_local_update
-    from materialmodels.elastic.isotropic import LinearElasticIsotropic
-    from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
-    from operators.green import build_freq_grid
-    from solvers.elliptic.vector.displacement_based_nonlinear import (
+    from fftjax.generation.rve import make_square_composite_rve
+    from fftjax.materialmodels.assembly import assemble_local_update
+    from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+    from fftjax.materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
+    from fftjax.operators.green import build_freq_grid
+    from fftjax.solvers.elliptic.vector.displacement_based_nonlinear import (
         solve_displacement_based_nonlinear)
 
     phase_np, n, L, _ = make_square_composite_rve(phi=0.5, r_fiber=0.005, dx=0.0002, N_min=16, nz=1)

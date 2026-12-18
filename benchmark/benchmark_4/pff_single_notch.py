@@ -73,22 +73,22 @@ sys.path.insert(0, "src")
 import argparse
 import csv
 import time
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from utils.plotting import save_figure, use_style
+from fftjax.utils.plotting import save_figure, use_style
 use_style()
 import numpy as np
 
 
-from materialmodels.phasefield.isotropic    import PhaseFieldIsotropic
-from post.fields                            import homogenize
-from utils.io.xdmf_writer                   import IncrementalWriter
-from problems.phasefield_fracture           import solve_phasefield_fracture_incremental
-from utils.devices                          import describe
+from fftjax.materialmodels.phasefield.isotropic    import PhaseFieldIsotropic
+from fftjax.post.fields                            import homogenize
+from fftjax.utils.io.xdmf_writer                   import IncrementalWriter
+from fftjax.problems.phasefield_fracture           import solve_phasefield_fracture_incremental
+from fftjax.utils.devices                          import describe
 
 jax.config.update("jax_enable_x64", True)
 

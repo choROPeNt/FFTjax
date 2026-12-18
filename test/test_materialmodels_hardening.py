@@ -56,18 +56,18 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.inelastic.hardening import (
+from fftjax.materialmodels.inelastic.hardening import (
     IsotropicHardening, LinearHardening, PiecewiseLinearExponentialHardening,
     PiecewiseLinearHardening, VoceHardening, build_hardening, resolve_hardening,
 )
-from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
-from materialmodels.inelastic.plasticity_j2 import J2Plasticity
+from fftjax.materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
+from fftjax.materialmodels.inelastic.plasticity_j2 import J2Plasticity
 
 SY0, H_LIN = 56.1, 1.0e3
 TABLE = [[0.000, 56.1], [0.020, 70.0], [0.100, 78.0]]

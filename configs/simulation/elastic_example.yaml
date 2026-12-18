@@ -22,7 +22,7 @@ elastic:
 
   # indexed by 0-based phase id (0=matrix, 1=fibre). `model` selects the
   # materialmodels.factory class; remaining keys are forwarded to its
-  # constructor -- see src/materialmodels/factory.py for the model registry.
+  # constructor -- see src/fftjax/materialmodels/factory.py for the model registry.
   materials:
     - model: isotropic_elastic
       E:    3.760e3              # MPa

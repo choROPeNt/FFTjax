@@ -10,13 +10,13 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from operators.base import LinearOperator
-from operators.green import GreenOperatorBasic, GreenOperatorWillot
+from fftjax.operators.base import LinearOperator
+from fftjax.operators.green import GreenOperatorBasic, GreenOperatorWillot
 
 
 class _Scale(LinearOperator):

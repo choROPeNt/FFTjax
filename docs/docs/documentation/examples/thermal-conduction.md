@@ -2,7 +2,7 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/thermal/thermal_conduction.ipynb)
 
-A walkthrough of FFTjax's thermal conduction solver (`problems.transport.solve_transport`, conduction materials) — the
+A walkthrough of FFTjax's thermal conduction solver (`fftjax.problems.transport.solve_transport`, conduction materials) — the
 scalar (heat conduction) analogue of the [Linear-Elastic Solve](./lin-elastic-strain.md), mirrored
 structurally throughout: build $K(\mathbf{x})$ instead of $\mathbb{C}(\mathbf{x})$, prescribe a
 macroscopic temperature gradient instead of a macroscopic strain, solve for a periodic fluctuation
@@ -18,7 +18,7 @@ where $\overline{\nabla T}$ is the prescribed macroscopic gradient and $T'$ is a
 fluctuation (mean zero — a gauge choice, only $\nabla T'$ is physically meaningful). One difference
 from the elastic case worth flagging up front: a gradient/flux pair is a plain 3-vector, not a
 symmetric 2nd-order tensor like strain/stress — there's no Voigt-6 form for it
-(`post.fields.macroscopic_transport_response` reports plain `(grad_T_bar, flux_bar)` vectors, not a
+(`fftjax.post.fields.macroscopic_transport_response` reports plain `(grad_T_bar, flux_bar)` vectors, not a
 6-component `to_voigt` pair). Full derivation: [Thermal Conduction](../theorie/thermal.md).
 
 ## Two-phase laminate — closed-form validation
@@ -30,12 +30,12 @@ A laminate (layers of two materials, normal to $x$) has a textbook effective con
 $k_\text{eff} = v_1 k_1 + v_2 k_2$ for a gradient **in-plane** (a *parallel* circuit).
 
 ```python
-import utils.precision  # side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 
-from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
-from problems.transport import solve_transport
+from fftjax.materialmodels.thermal.isotropic import ThermalConductivityIsotropic
+from fftjax.problems.transport import solve_transport
 
 n = (64, 8, 8)
 L = (1.0, 1.0, 1.0)   # any consistent length unit
@@ -112,8 +112,8 @@ fall between the series and parallel bounds above — a real material can never 
 idealized parallel circuit or worse than an idealized series one.
 
 ```python
-from generation.rve import make_square_composite_rve
-from post.fields import macroscopic_transport_response, vector_field_to_grid
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.post.fields import macroscopic_transport_response, vector_field_to_grid
 
 phi, r_fiber, dx = 0.5, 0.005, 0.0002
 phase_np, n, L, phi_act = make_square_composite_rve(
@@ -161,7 +161,7 @@ show for stress, just for a scalar field instead of a tensor one.
 Real fibers are often not isotropic — carbon fiber in particular can have a conductivity along its
 own axis many times its transverse value (E-glass, used above, happens to be close to isotropic,
 which is why the plain `ThermalConductivityIsotropic` fiber already gave the right transverse
-answer). `materialmodels.thermal.transverse_isotropic.ThermalConductivityTransverseIsotropic` —
+answer). `fftjax.materialmodels.thermal.transverse_isotropic.ThermalConductivityTransverseIsotropic` —
 mirroring the elastic side's `TransverseIsotropic` — carries the two independent constants a
 fiber's conductivity actually needs: `k_L` along its axis, `k_T` across it.
 
@@ -173,7 +173,7 @@ closed-form volume-fraction-weighted arithmetic mean, a stronger check than the 
 laminate bounds above.
 
 ```python
-from materialmodels.thermal.transverse_isotropic import ThermalConductivityTransverseIsotropic
+from fftjax.materialmodels.thermal.transverse_isotropic import ThermalConductivityTransverseIsotropic
 
 k_L_fiber, k_T_fiber = 20.0, 1.5   # illustrative (carbon-fibre-like anisotropy), not measured data
 
@@ -222,7 +222,7 @@ build-time execution here, since Docusaurus can't run Python.
 
 ## Next steps
 
-- Swap in a mix of fiber orientations or a third phase — `materialmodels.assembly.assemble_K_field`
+- Swap in a mix of fiber orientations or a third phase — `fftjax.materialmodels.assembly.assemble_K_field`
   is generic over any `ConductivityModel`, no different from the elastic side's `assemble_C_field`.
 - Sweep the gradient direction over `uniaxial_x/y/z` to assemble a full effective conductivity
   tensor from several single-direction solves, the thermal analogue of the load-case sweep

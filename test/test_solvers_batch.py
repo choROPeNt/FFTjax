@@ -14,17 +14,17 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from generation.rve import make_random_composite_rve
-from materialmodels.elastic import LinearElasticIsotropic, TransverseIsotropic
-from problems.elastic import solve_elastic, solve_elastic_batch
-from problems.utils.loadcases import free_surface_control
-from solvers.batch import batch_layout, run_batched
+from fftjax.generation.rve import make_random_composite_rve
+from fftjax.materialmodels.elastic import LinearElasticIsotropic, TransverseIsotropic
+from fftjax.problems.elastic import solve_elastic, solve_elastic_batch
+from fftjax.problems.utils.loadcases import free_surface_control
+from fftjax.solvers.batch import batch_layout, run_batched
 
 
 @pytest.mark.parametrize("batch, cap, expected", [
@@ -61,12 +61,10 @@ MATERIALS = [LinearElasticIsotropic(E=3.76e3, nu=0.39),
 
 @pytest.fixture(scope="module")
 def rves():
-    phases = []
-    for seed in range(3):
-        p, n, L, *_ = make_random_composite_rve(phi=0.5, r_fiber=0.0035, dx=0.001, size_in_r=10,
-                                                nz=2, K=15, seed=seed)
-        phases.append(jnp.asarray(p.reshape(-1)))
-    return phases, n, L
+    cells = [make_random_composite_rve(phi=0.5, r_fiber=0.0035, dx=0.001, size_in_r=10,
+                                       nz=2, K=15, seed=seed) for seed in range(3)]
+    phases = [jnp.asarray(c[0].reshape(-1)) for c in cells]
+    return phases, cells[-1][1], cells[-1][2]
 
 
 def test_solve_elastic_batch_matches_sequential(rves):
@@ -81,8 +79,8 @@ def test_solve_elastic_batch_matches_sequential(rves):
                           toler_lin=1e-8, maxiter=2000, n_devices=1)[0].solution
         np.testing.assert_allclose(b.sigma[k], r.sigma, rtol=0, atol=1e-10 * float(jnp.max(jnp.abs(r.sigma))))
         np.testing.assert_allclose(b.eps_bar[k], r.eps_bar, atol=1e-12)
-        assert int(b.solution.status.iterations[k]) == int(r.solution.status.iterations)
-        assert bool(b.converged[k])
+        assert int(jnp.asarray(b.solution.status.iterations)[k]) == int(r.solution.status.iterations)
+        assert bool(jnp.asarray(b.converged)[k])
 
 
 def test_mixed_bc_lippmann_schwinger_refused(rves):

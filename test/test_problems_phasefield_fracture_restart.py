@@ -28,7 +28,7 @@ sys.path.insert(0, "src")
 import subprocess
 import warnings
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from typing import Any, cast
 import h5py
@@ -36,13 +36,13 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
-from post.fields import field_to_grid, to_voigt
-from problems.phasefield_fracture import solve_phasefield_fracture_incremental
-from problems.utils.incremental import solve_automatic
-from problems.utils.loadcases import free_surface_control
-from utils.io.reader import read_phasefield_fracture_checkpoint, read_increment
-from utils.io.xdmf_writer import IncrementalWriter
+from fftjax.materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
+from fftjax.post.fields import field_to_grid, to_voigt
+from fftjax.problems.phasefield_fracture import solve_phasefield_fracture_incremental
+from fftjax.problems.utils.incremental import solve_automatic
+from fftjax.problems.utils.loadcases import free_surface_control
+from fftjax.utils.io.reader import read_phasefield_fracture_checkpoint, read_increment
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
 
 # layout case (1, 4)
 n1 = (5, 6, 7)

@@ -12,7 +12,7 @@ scripts/active_learning.py and the phi-sweep notebook.
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -21,7 +21,7 @@ import pytest
 
 import gpjax as gpx
 
-from learning.surrogates import GPSurrogate
+from fftjax.learning.surrogates import GPSurrogate
 
 X_train = np.linspace(0.0, 1.0, 10)
 y_train = np.sin(2.0 * np.pi * X_train) + 0.5 * X_train

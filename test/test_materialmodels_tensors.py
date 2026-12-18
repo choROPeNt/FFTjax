@@ -12,14 +12,14 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
-from materialmodels.tensors import (
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.elastic.transverse_isotropic import TransverseIsotropic
+from fftjax.materialmodels.tensors import (
     is_major_symmetric,
     is_minor_symmetric,
     rotation_from_direction,

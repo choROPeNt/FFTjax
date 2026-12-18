@@ -13,17 +13,17 @@ test_solvers_displacement_nonlinear.py).
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from typing import Any
 import jax.numpy as jnp
 import numpy as np
 
-from generation.rve import make_square_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.inelastic.plasticity_j2 import J2Plasticity
-from problems.elastic import solve_elastic
-from problems.inelastic import solve_inelastic
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.inelastic.plasticity_j2 import J2Plasticity
+from fftjax.problems.elastic import solve_elastic
+from fftjax.problems.inelastic import solve_inelastic
 
 phase_np, n, L, _ = make_square_composite_rve(phi=0.5, r_fiber=0.005, dx=0.0004, N_min=12, nz=1)
 phase = jnp.array(phase_np.reshape(-1))

@@ -15,7 +15,7 @@ bookkeeping with a stub solve_fn, no solve.
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import io
 from typing import Any, NamedTuple
@@ -24,8 +24,8 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-from problems.utils.incremental import solve_automatic, solve_fixed, solve_path, solve_stepping
-from utils.monitor import Monitor, get_monitor
+from fftjax.problems.utils.incremental import solve_automatic, solve_fixed, solve_path, solve_stepping
+from fftjax.utils.monitor import Monitor, get_monitor
 
 
 class _Sol(NamedTuple):

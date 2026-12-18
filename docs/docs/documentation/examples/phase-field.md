@@ -2,9 +2,9 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/damage_fracture/pff-damage.ipynb)
 
-A minimal walkthrough of FFTjax's staggered phase-field fracture solver (`problems.phasefield_fracture.solve_phasefield_fracture`)
+A minimal walkthrough of FFTjax's staggered phase-field fracture solver (`fftjax.problems.phasefield_fracture.solve_phasefield_fracture`)
 on a **randomly-packed circular carbon-fibre composite** with three phases (matrix, interphase,
-fibre), generated with `generation.rve.make_random_composite_rve`
+fibre), generated with `fftjax.generation.rve.make_random_composite_rve`
 ([Catalanotti 2016](https://doi.org/10.1016/j.compstruct.2015.11.039)) at a target fibre volume
 fraction of 55%.
 
@@ -33,18 +33,18 @@ $H=\max_{s\le t}\psi^+(s)$, which over-widens the diffuse process zone. Full der
 [Damage & Fracture Solvers](../theorie/damage.md).
 
 The matrix and interphase (the two phases that actually damage) use
-`materialmodels.phasefield.isotropic.PhaseFieldIsotropic`, which derives $\sigma$ and the
+`fftjax.materialmodels.phasefield.isotropic.PhaseFieldIsotropic`, which derives $\sigma$ and the
 mechanical tangent as automatic derivatives of this same $\psi$ (`jax.grad`/`jax.jacfwd`), so the
 compressive branch $\psi^-$ is never degraded by construction. The carbon fibre stays
 `TransverseIsotropic` on the legacy uniform-degradation fallback (the Amor split is only defined
 for an isotropic elastic law) — immaterial here since its `k_res=1.0` keeps it from ever losing
 stiffness regardless of which path degrades it. `Gc` differs across all three phases
 (`0.001`/`0.0004`/`0.0016` N/mm), so this example also exercises the heterogeneous-toughness path
-(the divergence form inside `solvers.elliptic.scalar.solve_damage_helmholtz_cg`) automatically —
+(the divergence form inside `fftjax.solvers.elliptic.scalar.solve_damage_helmholtz_cg`) automatically —
 `solve_phasefield_fracture` passes the per-voxel `Gc` whenever it isn't uniform, no separate call needed.
 
 ```python
-import utils.precision  # side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -52,7 +52,7 @@ import numpy as np
 print("JAX backend:", jax.default_backend())
 print("Devices:", jax.devices())
 
-from generation.rve import make_random_composite_rve
+from fftjax.generation.rve import make_random_composite_rve
 
 # Randomly-packed circular fibres with a thin interphase ring around each one. The generator's
 # own phase labeling is 0=matrix, 1=fibre, 2=interphase; remapped below to 0=matrix,
@@ -74,9 +74,9 @@ Nv = int(np.prod(n))
 dx = tuple(Li / ni for Li, ni in zip(L, n))
 phi = float((phase_np == 2).mean())   # fibre+interphase volume fraction
 
-from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
-from materialmodels.assembly import describe_materials
-from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
+from fftjax.materialmodels.elastic.transverse_isotropic import TransverseIsotropic
+from fftjax.materialmodels.assembly import describe_materials
+from fftjax.materialmodels.phasefield.isotropic import PhaseFieldIsotropic
 
 # Gc set per-material so solve_phasefield_fracture can gather the heterogeneous Gc field automatically
 # (Gc=None below); fibre's k_res=1.0 makes it damage-immune.
@@ -91,7 +91,7 @@ phase = jnp.array(phase_np)
 describe_materials(materials)
 
 from typing import cast
-from problems.phasefield_fracture import PhaseFieldFractureIncrement, solve_phasefield_fracture_incremental
+from fftjax.problems.phasefield_fracture import PhaseFieldFractureIncrement, solve_phasefield_fracture_incremental
 
 EPS_MAX = 2.0e-2   # target macroscopic strain at t=1
 l0 = 3.0 * dx[0]   # length scale, a few voxels wide
@@ -187,7 +187,7 @@ for ParaView — open the notebook directly.
   fraction both shift where the crack nucleates and whether it percolates, same as switching
   between real patches from `data/patches_fft/` would (see `configs/user/pff_prototype.yaml`).
 - Accelerate the staggered iterations with `accelerator="anderson"` or `"ngmres"`
-  (`solvers.fixed_point.anderson`) — the 25-iteration staggered solve right at the snap-through above
+  (`fftjax.solvers.fixed_point.anderson`) — the 25-iteration staggered solve right at the snap-through above
   is exactly the case that acceleration helps most.
 - See `configs/user/pff_prototype.yaml` for the full production setup with an adaptive timestepper,
   driven via `scripts/simulation/pff_nw_cg_strain.py`.

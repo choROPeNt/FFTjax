@@ -9,14 +9,14 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from operators.general_functions import ddot42
-from operators.green import GreenOperatorBasic, GreenOperatorWillot
-from operators.projection import Gamma0Operator
+from fftjax.operators.general_functions import ddot42
+from fftjax.operators.green import GreenOperatorBasic, GreenOperatorWillot
+from fftjax.operators.projection import Gamma0Operator
 
 n = (4, 4, 4)
 L = (1.0, 1.0, 1.0)

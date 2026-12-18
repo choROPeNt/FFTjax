@@ -22,12 +22,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from generation.rve import make_random_composite_rve  # noqa: E402
-from utils.config import load_config  # noqa: E402
+from fftjax.generation.rve import make_random_composite_rve  # noqa: E402
+from fftjax.utils.config import load_config  # noqa: E402
 
 
 def instance_labels(fiber: np.ndarray, centres: np.ndarray, Lx: float, Ly: float) -> np.ndarray:
@@ -36,7 +36,7 @@ def instance_labels(fiber: np.ndarray, centres: np.ndarray, Lx: float, Ly: float
     xs = (np.arange(Nx) + 0.5) / Nx * Lx
     ys = (np.arange(Ny) + 0.5) / Ny * Ly
     X, Y = np.meshgrid(xs, ys, indexing="ij")
-    tree = cKDTree(np.mod(centres, [Lx, Ly]), boxsize=[Lx, Ly])
+    tree = KDTree(np.mod(centres, [Lx, Ly]), boxsize=[Lx, Ly])
     _, k = tree.query(np.stack([X[fiber], Y[fiber]], axis=1))
     labels = np.zeros((Nx, Ny), dtype=np.uint16)
     labels[fiber] = k + 1
@@ -118,6 +118,7 @@ def main() -> None:
                              "r_um": r, "dx_um": dx, "seeds": args.seeds, "K": args.K,
                              "min_gap_um": args.min_gap_um}))
 
+    assert shape is not None and Lx is not None, "no seeds given"
     # Config: the source's text with three values swapped, comments kept.
     text = args.config.read_text()
     for key, value in (("ensemble", f"{ens_path}   # generated, see make_generated_ensemble.py"),

@@ -18,7 +18,8 @@ import os
 import sys
 
 try:
-    from TexGen.Core import (AddTextile, CRectangularVoxelMesh, CTextileLayered, CTextileWeave2D,
+    from TexGen.Core import (AddTextile,  # pyright: ignore[reportMissingImports] -- optional, not on PyPI
+                             CRectangularVoxelMesh, CTextileLayered, CTextileWeave2D,
                              GetTextile, PLANE, VTU_EXPORT, XYZ)
 except ImportError:
     print("TexGen (TexGen.Core) is not installed in this Python -- nothing generated.\n"

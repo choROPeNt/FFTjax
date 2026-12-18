@@ -62,15 +62,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import matplotlib.pyplot as plt
 
-from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
-from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
-from problems.phasefield_fracture import solve_phasefield_fracture
+from fftjax.materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
+from fftjax.materialmodels.phasefield.isotropic import PhaseFieldIsotropic
+from fftjax.problems.phasefield_fracture import solve_phasefield_fracture
 
 print("JAX backend:", jax.default_backend())
 print("Devices:", jax.devices())

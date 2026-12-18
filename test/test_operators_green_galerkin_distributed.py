@@ -23,13 +23,13 @@ sys.path.insert(0, "src")
 import numpy as np
 import pytest
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 
-from operators.fft_distributed import shard_x_slabs, x_slab_shard_map, x_slab_spec
-from operators.galerkin import GalerkinProjector
-from operators.green import GreenOperatorBasic, GreenOperatorWillot
+from fftjax.operators.fft_distributed import shard_x_slabs, x_slab_shard_map, x_slab_spec
+from fftjax.operators.galerkin import GalerkinProjector
+from fftjax.operators.green import GreenOperatorBasic, GreenOperatorWillot
 
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)
 L = (1.0, 1.0, 1.0)

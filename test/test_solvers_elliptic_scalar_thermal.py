@@ -12,15 +12,15 @@ closed-form cases.
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from operators.green import build_freq_grid
-from materialmodels.assembly import assemble_K_field
-from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
-from solvers.elliptic.scalar import solve_scalar_transport
+from fftjax.operators.green import build_freq_grid
+from fftjax.materialmodels.assembly import assemble_K_field
+from fftjax.materialmodels.thermal.isotropic import ThermalConductivityIsotropic
+from fftjax.solvers.elliptic.scalar import solve_scalar_transport
 
 L = (1.0, 1.0, 1.0)
 k1, k2 = 2.0, 8.0

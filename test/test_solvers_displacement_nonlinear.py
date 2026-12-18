@@ -33,24 +33,24 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from typing import Any
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from generation.rve import make_square_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.assembly import assemble_C_field
-from materialmodels.inelastic.plasticity_j2 import J2Plasticity
-from materialmodels.stiffness import MandelStiffness
-from materialmodels.tensors import tensor4_to_mandel
-from operators.green import build_freq_grid, nyquist_safe_xi
-from solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
-from problems.utils.loadcases import free_surface_control
-from solvers.elliptic.vector.displacement_based import solve_displacement_based
-from solvers.elliptic.vector.mixed_bc import _active_pairs, macro_block_preconditioner
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.assembly import assemble_C_field
+from fftjax.materialmodels.inelastic.plasticity_j2 import J2Plasticity
+from fftjax.materialmodels.stiffness import MandelStiffness
+from fftjax.materialmodels.tensors import tensor4_to_mandel
+from fftjax.operators.green import build_freq_grid, nyquist_safe_xi
+from fftjax.solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
+from fftjax.problems.utils.loadcases import free_surface_control
+from fftjax.solvers.elliptic.vector.displacement_based import solve_displacement_based
+from fftjax.solvers.elliptic.vector.mixed_bc import _active_pairs, macro_block_preconditioner
 
 phase_np, n, L, _ = make_square_composite_rve(phi=0.5, r_fiber=0.005, dx=0.0002, N_min=16, nz=1)
 Nv = int(np.prod(n))

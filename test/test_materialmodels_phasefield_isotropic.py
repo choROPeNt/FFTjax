@@ -14,14 +14,14 @@ PhaseFieldIsotropic (materialmodels/phasefield/isotropic.py): autodiff Amor-spli
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
-from materialmodels.phasefield.degradation import degrade_stiffness_field
-from materialmodels.phasefield.driving_force import strain_energy_split
+from fftjax.materialmodels.phasefield.isotropic import PhaseFieldIsotropic
+from fftjax.materialmodels.phasefield.degradation import degrade_stiffness_field
+from fftjax.materialmodels.phasefield.driving_force import strain_energy_split
 
 mat = PhaseFieldIsotropic(E=3.0e3, nu=0.35, Gc=1.0e-3, k_res=1e-6, name="epoxy")
 C_elastic = mat.elastic_stiffness_tensor()

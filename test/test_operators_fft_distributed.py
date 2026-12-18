@@ -24,14 +24,14 @@ sys.path.insert(0, "src")
 import numpy as np
 import pytest
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 
 from jax.sharding import PartitionSpec as P
 
-from operators.fft_distributed import AXIS, pfft3d, pifft3d, x_slab_shard_map
-from solvers.slabs import run_on_slabs
+from fftjax.operators.fft_distributed import AXIS, pfft3d, pifft3d, x_slab_shard_map
+from fftjax.solvers.slabs import run_on_slabs
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with
 # it so any DEVICES value stays valid.

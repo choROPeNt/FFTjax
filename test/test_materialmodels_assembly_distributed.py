@@ -29,15 +29,15 @@ sys.path.insert(0, "src")
 import numpy as np
 import pytest
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 
-from materialmodels.assembly import assemble_C_field
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
-from operators.fft_distributed import shard_x_slabs, x_slab_shard_map, x_slab_spec
-from operators.general_functions import ddot42
+from fftjax.materialmodels.assembly import assemble_C_field
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.elastic.transverse_isotropic import TransverseIsotropic
+from fftjax.operators.fft_distributed import shard_x_slabs, x_slab_shard_map, x_slab_spec
+from fftjax.operators.general_functions import ddot42
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)

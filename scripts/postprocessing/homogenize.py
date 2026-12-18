@@ -48,8 +48,8 @@ import h5py
 
 sys.path.insert(0, "src")
 
-from post.homogenize import find_stats_path, homogenized_table, load_stats  # noqa: E402
-from utils.io.stats import write_stats  # noqa: E402
+from fftjax.post.homogenize import find_stats_path, homogenized_table, load_stats  # noqa: E402
+from fftjax.utils.io.stats import write_stats  # noqa: E402
 
 
 def _stem(job: Path) -> Path:

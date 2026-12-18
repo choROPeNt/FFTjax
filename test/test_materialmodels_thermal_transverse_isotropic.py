@@ -7,13 +7,13 @@ fiber axis, and the per-voxel orientation field.
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
-from materialmodels.thermal.transverse_isotropic import ThermalConductivityTransverseIsotropic
+from fftjax.materialmodels.thermal.isotropic import ThermalConductivityIsotropic
+from fftjax.materialmodels.thermal.transverse_isotropic import ThermalConductivityTransverseIsotropic
 
 k_L, k_T = 5.0, 1.0
 trans = ThermalConductivityTransverseIsotropic(k_L=k_L, k_T=k_T, name="carbon fiber")

@@ -13,15 +13,15 @@ The unit-level check is in test_materialmodels_tensors.py.
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from generation.rve import make_random_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
-from problems.elastic import solve_elastic
+from fftjax.generation.rve import make_random_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.elastic.transverse_isotropic import TransverseIsotropic
+from fftjax.problems.elastic import solve_elastic
 
 RUNS = {
     "ls_rotated": ("lippmann_schwinger", "rotated"),

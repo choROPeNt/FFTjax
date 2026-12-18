@@ -40,7 +40,7 @@ major-symmetric and zero at the DC (zero-frequency) mode by construction, and is
 
 `build_reference_green_operator(n, L, materials, scheme=...)` builds the reference medium as a
 Voigt-isotropization of the materials' mean stiffness tensor
-(`materialmodels.tensors.isotropic_equivalent_lame`) — exact for isotropic materials, an
+(`fftjax.materialmodels.tensors.isotropic_equivalent_lame`) — exact for isotropic materials, an
 isotropizing approximation for anisotropic ones (e.g. `TransverseIsotropic`).
 
 ## Galerkin projector (reference-medium-free)
@@ -83,7 +83,7 @@ elastic solve, the heterogeneous-$G_c$ damage solve, steady-state thermal conduc
 have this luxury: for an even-length grid dimension, the Nyquist bin has no distinct negative-
 frequency partner, so its FFT coefficient must be real for a real-input transform to stay
 Hermitian-symmetric. Multiplying it by an odd (purely imaginary) power of $\boldsymbol\xi$ breaks
-that symmetry and corrupts the real-space result. `operators.green.nyquist_safe_xi` zeros the
+that symmetry and corrupts the real-space result. `fftjax.operators.green.nyquist_safe_xi` zeros the
 Nyquist component of $\boldsymbol\xi$ along every even dimension before such an operator ever uses
 it — the standard fix in FFT-Galerkin homogenization, applied identically wherever a raw
 gradient/divergence appears in this project.

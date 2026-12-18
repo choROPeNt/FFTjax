@@ -130,22 +130,22 @@ import numpy as np
 
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 
-from materialmodels.assembly import describe_materials
-from materialmodels.base import MechanicalModel
-from materialmodels.factory import build_material
-from post.fields import field_to_grid, to_voigt
-from problems.utils.incremental import IncrementResult
-from problems.inelastic import InelasticIncrement, solve_inelastic
-from problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voigt_label
-from utils.devices import configure_devices
-from utils.config import field_write_mode, load_config
-from utils.io.reader import SimulationReader
-from utils.io.stats import StatsTable
-from utils.io.xdmf_writer import IncrementalWriter
-from utils.monitor import add_log_level_argument, get_monitor, monitor_from
+from fftjax.materialmodels.assembly import describe_materials
+from fftjax.materialmodels.base import MechanicalModel
+from fftjax.materialmodels.factory import build_material
+from fftjax.post.fields import field_to_grid, to_voigt
+from fftjax.problems.utils.incremental import IncrementResult
+from fftjax.problems.inelastic import InelasticIncrement, solve_inelastic
+from fftjax.problems.utils.loadcases import LoadCase, resolve_cases, select_cases, voigt_label
+from fftjax.utils.devices import configure_devices
+from fftjax.utils.config import field_write_mode, load_config
+from fftjax.utils.io.reader import SimulationReader
+from fftjax.utils.io.stats import StatsTable
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
+from fftjax.utils.monitor import add_log_level_argument, get_monitor, monitor_from
 
 def run_case(case: LoadCase, *, stem, n, L, Nv, phase, phase_np, materials, solver, src,
              write_fields="all", write_eps_p=False) -> dict:

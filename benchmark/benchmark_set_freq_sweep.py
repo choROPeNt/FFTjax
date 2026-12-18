@@ -43,14 +43,14 @@ import subprocess
 import time
 from typing import Any
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from operators.green import build_freq_grid
-from utils.benchmarking import resolve_out
-from utils.devices import machine_name
+from fftjax.operators.green import build_freq_grid
+from fftjax.utils.benchmarking import resolve_out
+from fftjax.utils.devices import machine_name
 
 try:
     import pyfftw

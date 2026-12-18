@@ -12,12 +12,12 @@ Adam and a monotonically shrinking error; loss_tol stops early.
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import numpy as np
 import pytest
 
-from calibration.calibrate import calibrate_adam, calibrate_newton
+from fftjax.calibration.calibrate import calibrate_adam, calibrate_newton
 
 TARGET = 42.0
 QUARTIC_TARGET = 5.0

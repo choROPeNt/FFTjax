@@ -29,11 +29,11 @@ sys.path.insert(0, "src")
 import numpy as np
 import pytest
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 
-from solvers.krylov.cg import cg_solve, cg_solve_pmap
+from fftjax.solvers.krylov.cg import cg_solve, cg_solve_pmap
 
 # Local length per device -- total system size is N_DEVICES * N_LOCAL.
 N_LOCAL = 6

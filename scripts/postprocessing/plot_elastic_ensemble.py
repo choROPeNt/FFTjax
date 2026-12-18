@@ -33,7 +33,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from scipy.stats import gaussian_kde  # noqa: E402
 
-from utils.plotting import plasma_colors, save_figure, use_style  # noqa: E402
+from fftjax.utils.plotting import plasma_colors, save_figure, use_style  # noqa: E402
 
 # column -> (label, scale to the plotted unit); z along the fibers (parallel), x, y perpendicular
 PROPS = {
@@ -87,7 +87,7 @@ def density(samples, data, col, out: Path, exp: list[dict]) -> None:
     fig, axs = plt.subplots(2, 4, figsize=(13, 6))
     for ax, (key, (label, scale)) in zip(axs.flat, [PHI, *PROPS.items()]):
         pooled = np.concatenate([data[s][key] for s in samples]) * scale
-        x = np.linspace(*np.percentile(pooled, [0, 100]), 300)
+        x = np.linspace(pooled.min(), pooled.max(), 300)
         pad = 0.1 * (x[-1] - x[0])
         x = np.linspace(x[0] - pad, x[-1] + pad, 300)
         for s, c in zip(samples, col):

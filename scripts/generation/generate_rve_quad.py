@@ -1,7 +1,7 @@
 """
 Square-packed (quadratic) circular-fibre RVE generator — YAML-driven.
 
-Geometry logic lives in src/generation/rve.py (make_square_composite_rve):
+Geometry logic lives in src/fftjax/generation/rve.py (make_square_composite_rve):
 a deterministic 2-fibre square-cell unit cell, not a randomly-perturbed
 packing -- no K/seed here, unlike generate_rve.py's random RVE. Reaches
 any volume fraction up to the square-packing limit (~0.7854); use
@@ -30,9 +30,9 @@ import numpy as np
 
 sys.path.insert(0, "src")
 
-from generation.rve import make_square_composite_rve
-from utils.io.xdmf_writer import IncrementalWriter
-from utils.config   import load_config
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
+from fftjax.utils.config   import load_config
 
 
 def main():

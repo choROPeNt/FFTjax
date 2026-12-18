@@ -46,7 +46,7 @@ half, so the tangent at $d=0$ is the elastic one for every strain, including $\m
 \varepsilon=0$ (pure shear) — for both splits.
 
 Either way $\psi^++\psi^-$ is the ordinary elastic energy. The staggered loop's driving force
-takes each phase's own split (`materialmodels.assembly.assemble_pff_driving_force`); a material
+takes each phase's own split (`fftjax.materialmodels.assembly.assemble_pff_driving_force`); a material
 without one (plain `LinearElasticIsotropic`) uses Amor on its isotropized $(\lambda,\mu)$.
 `PhaseFieldDruckerPrager` stays Amor-only: its return mapping relies on Amor's operator
 commuting with the deviatoric return (see below).
@@ -61,7 +61,7 @@ $\psi(\varepsilon,d) = g(d)\,\psi^+(\varepsilon) + \psi^-(\varepsilon)$ — $\si
 \partial\psi/\partial\varepsilon$ (`jax.grad`), $\mathbb{C}_{\text{tan}} =
 \partial\sigma/\partial\varepsilon$ (`jax.jacfwd` on that) — so the compressive branch is
 *structurally* undegraded (it never sees $g(d)$) rather than depending on two independently
-maintained formulas staying in sync. `materialmodels.assembly.assemble_pff_local_update` picks
+maintained formulas staying in sync. `fftjax.materialmodels.assembly.assemble_pff_local_update` picks
 whichever a material provides (duck-typed on a `psi_split` attribute), so a `materials` list can
 freely mix both kinds.
 
@@ -80,7 +80,7 @@ locking.
 
 ## Staggered solution scheme
 
-`problems.phasefield_fracture.solve_phasefield_fracture` alternates the two Euler-Lagrange sub-problems of $\Pi(u,d)$
+`fftjax.problems.phasefield_fracture.solve_phasefield_fracture` alternates the two Euler-Lagrange sub-problems of $\Pi(u,d)$
 until the coupled system converges ($\max|d_{\text{new}}-d_{\text{old}}|$ below an absolute or
 relative tolerance):
 
@@ -121,7 +121,7 @@ Plugging a per-voxel $G_c(\mathbf{x})$ pointwise into the homogeneous operator's
 would silently solve the wrong equation. The heterogeneous solve costs 3 FFT round trips per CG
 matvec (gradient, real-space multiply, divergence) instead of 1, and needs `nyquist_safe_xi` (its
 gradient/divergence are odd powers of $\boldsymbol\xi$, unlike the homogeneous operator's even-power
-Laplacian). `problems.phasefield_fracture.solve_phasefield_fracture` dispatches between the two automatically — a
+Laplacian). `fftjax.problems.phasefield_fracture.solve_phasefield_fracture` dispatches between the two automatically — a
 per-voxel $G_c$ that happens to be uniform collapses to the cheaper homogeneous solver.
 
 An optional viscous term $\eta/\Delta t$ adds resistance to rapid damage growth: without it,

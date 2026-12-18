@@ -17,16 +17,16 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.tensors import is_major_symmetric, is_minor_symmetric
-from operators.galerkin import GalerkinProjector, build_galerkin_projection_operator
-from operators.general_functions import ddot42
-from operators.green import GreenOperatorBasic, GreenOperatorWillot, build_freq_grid, build_green_operator
-from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL, apply_dc_identity
+from fftjax.materialmodels.tensors import is_major_symmetric, is_minor_symmetric
+from fftjax.operators.galerkin import GalerkinProjector, build_galerkin_projection_operator
+from fftjax.operators.general_functions import ddot42
+from fftjax.operators.green import GreenOperatorBasic, GreenOperatorWillot, build_freq_grid, build_green_operator
+from fftjax.solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL, apply_dc_identity
 
 n = (6, 5, 4)
 L = (1.0, 1.0, 1.0)

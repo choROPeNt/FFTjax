@@ -58,7 +58,7 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from typing import Any
 import jax
@@ -66,15 +66,15 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.assembly import (assemble_inelastic_pff_local_update,
+from fftjax.materialmodels.assembly import (assemble_inelastic_pff_local_update,
                                      assemble_local_update,
                                      assemble_pff_local_update)
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
-from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
-from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
-from materialmodels.phasefield.splits import amor_split
-from problems.phasefield_fracture import solve_phasefield_fracture, solve_phasefield_fracture_fixed, solve_phasefield_fracture_incremental
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
+from fftjax.materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
+from fftjax.materialmodels.phasefield.isotropic import PhaseFieldIsotropic
+from fftjax.materialmodels.phasefield.splits import amor_split
+from fftjax.problems.phasefield_fracture import solve_phasefield_fracture, solve_phasefield_fracture_fixed, solve_phasefield_fracture_incremental
 
 E, NU, SY, H = 3.76e3, 0.39, 56.1, 1.0e3
 A_F, A_G, GC = 0.13, 0.05, 6.4e-4

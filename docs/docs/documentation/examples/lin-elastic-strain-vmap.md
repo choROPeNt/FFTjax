@@ -3,7 +3,7 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/mechanics/lin-elastic_strain_vmap.ipynb)
 
 A companion to [Linear-Elastic Solve](./lin-elastic-strain.md): the same two-phase composite RVE
-and elastic solver (`problems.elastic.solve_elastic`), but solving **multiple macroscopic
+and elastic solver (`fftjax.problems.elastic.solve_elastic`), but solving **multiple macroscopic
 load cases in one call** via `jax.vmap` instead of a Python loop.
 
 `solve_elastic` was written as an ordinary single-example function — it has no batch dimension
@@ -21,10 +21,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from generation.rve import make_square_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.elastic import solve_elastic
-from post.fields import field_to_grid, von_mises
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.problems.elastic import solve_elastic
+from fftjax.post.fields import field_to_grid, von_mises
 
 # Composite RVE: same square-packed geometry as the Linear-Elastic example.
 phase_np, n, L, phi_act = make_square_composite_rve(
