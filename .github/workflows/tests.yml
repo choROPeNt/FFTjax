@@ -1,0 +1,27 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The suite is verified with 8 virtual CPU devices (the auto value on an 8+ core machine).
+      FFTJAX_CPU_DEVICES: "8"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install
+        run: pip install -e . pytest
+
+      - name: Test
+        run: python -m pytest test/ -q

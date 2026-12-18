@@ -24,19 +24,19 @@ from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import matplotlib.pyplot as plt
-from utils.plotting import save_figure, use_style
+from fftjax.utils.plotting import save_figure, use_style
 use_style()
 
-from generation.rve import make_square_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from post.fields import field_to_grid, compute_displacement
-from problems.elastic import solve_elastic
-from problems.elastic import ElasticIncrement
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.post.fields import field_to_grid, compute_displacement
+from fftjax.problems.elastic import solve_elastic
+from fftjax.problems.elastic import ElasticIncrement
 
 print("JAX backend:", jax.default_backend())
 print("Devices:", jax.devices())

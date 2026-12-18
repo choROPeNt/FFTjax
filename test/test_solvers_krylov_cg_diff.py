@@ -19,17 +19,17 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from generation.rve import make_square_composite_rve
-from materialmodels.stiffness import PhaseStiffness
-from operators.green import GreenOperatorWillot
-from operators.projection import Gamma0Operator
-from solvers.krylov.cg import cg_solve_diff, cg_solve_scan
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.stiffness import PhaseStiffness
+from fftjax.operators.green import GreenOperatorWillot
+from fftjax.operators.projection import Gamma0Operator
+from fftjax.solvers.krylov.cg import cg_solve_diff, cg_solve_scan
 
 
 @pytest.mark.parametrize("eps", [0.0, 0.02, 0.05])

@@ -20,18 +20,18 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.assembly import assemble_C_field
-from operators.green import build_freq_grid, GreenOperatorBasic
-from solvers.elliptic.vector.lippmann_schwinger import solve_lippmann_schwinger
-from solvers.elliptic.vector.displacement_based import solve_displacement_based
-from solvers.elliptic.vector.mixed_bc import _active_pairs, sm2sv, sv2sm
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.assembly import assemble_C_field
+from fftjax.operators.green import build_freq_grid, GreenOperatorBasic
+from fftjax.solvers.elliptic.vector.lippmann_schwinger import solve_lippmann_schwinger
+from fftjax.solvers.elliptic.vector.displacement_based import solve_displacement_based
+from fftjax.solvers.elliptic.vector.mixed_bc import _active_pairs, sm2sv, sv2sm
 
 jax.config.update("jax_enable_x64", True)
 
@@ -132,11 +132,11 @@ if __name__ == "__main__":
 
 def test_warm_start_same_solution_fewer_iterations():
     """u0 / eps_bar_free0 from a nearby problem (shears free too): same solution, less CG."""
-    from problems.utils.loadcases import free_surface_control
+    from fftjax.problems.utils.loadcases import free_surface_control
     phase = jnp.array(np.random.default_rng(0).integers(0, 2, size=int(np.prod(n_het))))
     C = assemble_C_field([mat, mat2], phase)
     control = free_surface_control(0, 0)
-    kw = dict(toler_lin=1e-7, maxiter=1000, return_u=True)
+    kw: dict = dict(toler_lin=1e-7, maxiter=1000, return_u=True)
     load = jnp.zeros((3, 3)).at[0, 0].set(1.0e-3)
     _, _, _, bar_1, st_1, u_1 = solve_displacement_based(n_het, C, xi_het, load, control, jnp.zeros((3, 3)), **kw)
     # Nearby problem: the load 2 % up.

@@ -1,6 +1,6 @@
 # Thermal Conduction
 
-`solvers.elliptic.scalar.solve_scalar_transport` solves steady-state heat conduction on a
+`fftjax.solvers.elliptic.scalar.solve_scalar_transport` solves steady-state heat conduction on a
 periodic voxel grid — the scalar analogue of the [displacement-based elastic
 solve](mechanical#three-formulations-one-problem), mirrored line-for-line rather than re-derived:
 the unknown rank drops from a displacement vector to a scalar temperature, so a symmetrized strain
@@ -12,7 +12,7 @@ gradient-BC `control`/rank-2 conductivity. `problems/transport.py` is the thin w
 
 The temperature field decomposes as $T(\mathbf{x}) = \overline{\nabla T}\cdot\mathbf{x} +
 T'(\mathbf{x})$, with $T'$ periodic (zero mean — a gauge choice; only $\nabla T'$ is physically
-meaningful, same reasoning `post.fields.compute_displacement` handles on the elasticity side).
+meaningful, same reasoning `fftjax.post.fields.compute_displacement` handles on the elasticity side).
 Fourier's law and equilibrium (no heat source) give
 
 $$
@@ -24,7 +24,7 @@ solved for the periodic fluctuation $T'$ by CG, with the true (possibly heteroge
 conductivity field $\mathbb{K}(\mathbf{x})$ applied directly — there is no reference-medium
 Lippmann-Schwinger analogue for this equation in this project (or in the FFTMAD reference
 implementation's own diffusion module): a heterogeneous $\nabla\!\cdot\!(\mathbb{K}\nabla\,\cdot)$
-problem is treated as a direct CG solve either way, so `problems.elastic`'s `formulation` switch
+problem is treated as a direct CG solve either way, so `fftjax.problems.elastic`'s `formulation` switch
 has no counterpart here.
 
 ## Mixed gradient/flux boundary conditions

@@ -15,17 +15,17 @@ problems/transport.py: heat conduction and diffusion, picked by the material typ
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.diffusion.fickian import DiffusivityIsotropic, DiffusivityTransverseIsotropic
-from materialmodels.base import TransportModel
-from materialmodels.factory import build_material
-from materialmodels.thermal.isotropic import ThermalConductivityIsotropic
-from problems.transport import (
+from fftjax.materialmodels.diffusion.fickian import DiffusivityIsotropic, DiffusivityTransverseIsotropic
+from fftjax.materialmodels.base import TransportModel
+from fftjax.materialmodels.factory import build_material
+from fftjax.materialmodels.thermal.isotropic import ThermalConductivityIsotropic
+from fftjax.problems.transport import (
     TransportIncrement, effective_transport_tensor, solve_transport, solve_transport_transient,
 )
 

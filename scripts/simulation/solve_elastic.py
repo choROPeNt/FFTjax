@@ -7,8 +7,8 @@ utils.io.reader.SimulationReader, then solves the mechanical equilibrium
 problem under a prescribed macroscopic strain via
 problems.elastic.solve_elastic, which also owns writing each accepted
 increment to the XDMF/HDF5 output. Geometry logic and solver
-wiring both live outside this script -- see src/generation/,
-src/materialmodels/, src/problems/elastic.py, src/problems/utils/incremental.py.
+wiring both live outside this script -- see src/fftjax/generation/,
+src/fftjax/materialmodels/, src/fftjax/problems/elastic.py, src/fftjax/problems/utils/incremental.py.
 
 ``stepping.mode`` selects how the target strain is reached:
   single    (default) -- one solve at the full eps_bar, no load stepping.
@@ -93,19 +93,19 @@ import numpy as np
 
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 
-from materialmodels.base import MechanicalModel
-from materialmodels.factory import build_material
-from problems.elastic import solve_elastic
-from problems.utils.loadcases import LoadCase, resolve_cases, select_cases
-from utils.devices import configure_devices
-from utils.config import field_write_mode, load_config
-from utils.io.reader import SimulationReader
-from utils.io.stats import StatsTable
-from utils.io.xdmf_writer import IncrementalWriter
-from utils.monitor import add_log_level_argument, monitor_from
+from fftjax.materialmodels.base import MechanicalModel
+from fftjax.materialmodels.factory import build_material
+from fftjax.problems.elastic import solve_elastic
+from fftjax.problems.utils.loadcases import LoadCase, resolve_cases, select_cases
+from fftjax.utils.devices import configure_devices
+from fftjax.utils.config import field_write_mode, load_config
+from fftjax.utils.io.reader import SimulationReader
+from fftjax.utils.io.stats import StatsTable
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
+from fftjax.utils.monitor import add_log_level_argument, monitor_from
 
 def main():
     parser = argparse.ArgumentParser(

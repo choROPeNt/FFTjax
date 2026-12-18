@@ -21,7 +21,7 @@ inelastic:
 
   # indexed by 0-based phase id (0=matrix, 1=fibre). `model` selects the
   # materialmodels.factory class; remaining keys are forwarded to its
-  # constructor -- see src/materialmodels/factory.py for the model registry.
+  # constructor -- see src/fftjax/materialmodels/factory.py for the model registry.
   # Any mix of plain elastic, j2_plasticity and drucker_prager phases works --
   # see materialmodels.assembly.assemble_local_update.
   materials:

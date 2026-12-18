@@ -72,7 +72,7 @@ from matplotlib.figure import Figure
 
 sys.path.insert(0, "src")
 
-from utils.plotting import save_figure, use_style  # noqa: E402
+from fftjax.utils.plotting import save_figure, use_style  # noqa: E402
 
 _VOIGT_NAMES = ("11", "22", "33", "12", "13", "23")  # matches homogenize.py / post.fields._VOIGT_IJ
 
@@ -199,7 +199,7 @@ def _with(runs: list[Run], *columns: str) -> list[Run]:
 
 
 def plot_stress_strain(runs: list[Run], comp: int, outdir: Path) -> Path:
-    from utils.plotting import ResponseCurve, plot_homogenized_response
+    from fftjax.utils.plotting import ResponseCurve, plot_homogenized_response
 
     c = _VOIGT_NAMES[comp]
     curves = [ResponseCurve(x=r.data[f"eps_{c}"], y=r.data[f"sigma_{c}"], marker="o-",
@@ -339,7 +339,7 @@ def plot_pressure(runs: list[Run], outdir: Path) -> Path:
 
 
 def plot_hardening(runs: list[Run], outdir: Path) -> Path:
-    from utils.plotting import ResponseCurve, plot_homogenized_response
+    from fftjax.utils.plotting import ResponseCurve, plot_homogenized_response
 
     curves = [ResponseCurve(x=r.data["plastic_strain_mean"], y=r.data["mises_stress"],
                             marker="o-", label=r.label if len(runs) > 1 else None)

@@ -22,20 +22,20 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from generation.rve import make_square_composite_rve
-from materialmodels.assembly import assemble_C_field
-from materialmodels.elastic import TransverseIsotropic
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from operators.general_functions import ddot42
-from operators.green import GreenOperatorBasic, GreenOperatorWillot, build_freq_grid, build_reference_green_operator
-from operators.projection import Gamma0Operator
-from solvers.elliptic.vector.displacement_based import solve_displacement_based
-from solvers.elliptic.vector.lippmann_schwinger import (
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.assembly import assemble_C_field
+from fftjax.materialmodels.elastic import TransverseIsotropic
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.operators.general_functions import ddot42
+from fftjax.operators.green import GreenOperatorBasic, GreenOperatorWillot, build_freq_grid, build_reference_green_operator
+from fftjax.operators.projection import Gamma0Operator
+from fftjax.solvers.elliptic.vector.displacement_based import solve_displacement_based
+from fftjax.solvers.elliptic.vector.lippmann_schwinger import (
     solve_lippmann_schwinger, solve_lippmann_schwinger_mixed_bc, LippmannSchwingerSolver,
 )
 
@@ -196,7 +196,7 @@ def test_warm_start_same_solution_fewer_iterations(rve):
 def test_mixed_bc_warm_mode_matches_cold(rve):
     """Warm mode (delta0 given) reuses each outer correction's fluctuation: same result, less CG."""
     n_rve, _, C, green, _ = rve
-    kw = dict(toler_lin=1e-6, maxiter=2000, toler_outer=1e-2, maxiter_outer=60)
+    kw: dict = dict(toler_lin=1e-6, maxiter=2000, toler_outer=1e-2, maxiter_outer=60)
     eps_c, _, _, bar_c, st_c, it_c = solve_lippmann_schwinger_mixed_bc(
         n_rve, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u, **kw)
     eps_w, _, _, bar_w, st_w, it_w = solve_lippmann_schwinger_mixed_bc(
@@ -212,8 +212,8 @@ def test_mixed_bc_warm_mode_matches_cold(rve):
 def test_mixed_bc_anderson_outer_fewer_corrections(rve):
     """Anderson on the outer loop: same free strains, far fewer outer corrections."""
     n_rve, _, C, green, _ = rve
-    kw = dict(toler_lin=1e-7, maxiter=2000, toler_outer=1e-4, maxiter_outer=200,
-              delta0=jnp.zeros((3, 3, int(np.prod(n_rve)))))
+    kw: dict = dict(toler_lin=1e-7, maxiter=2000, toler_outer=1e-4, maxiter_outer=200,
+                    delta0=jnp.zeros((3, 3, int(np.prod(n_rve)))))
     _, s_p, _, bar_p, st_p, it_p = solve_lippmann_schwinger_mixed_bc(
         n_rve, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u, **kw)
     _, s_a, _, bar_a, st_a, it_a = solve_lippmann_schwinger_mixed_bc(
@@ -228,8 +228,8 @@ def test_mixed_bc_anderson_outer_fewer_corrections(rve):
 def test_mixed_bc_anderson_outer_cracked_free_surfaces():
     """Free surfaces (shears stress-controlled too) on a cracked cell: the case the staggered
     snap step hands the outer loop. Anderson must reach the same free strains as Picard."""
-    from materialmodels.stiffness import PhaseStiffness
-    from problems.utils.loadcases import free_surface_control
+    from fftjax.materialmodels.stiffness import PhaseStiffness
+    from fftjax.problems.utils.loadcases import free_surface_control
     phase_np, n_c, L_c, _ = make_square_composite_rve(phi=0.4, r_fiber=0.005, dx=0.0005, N_min=24, nz=1)
     matrix = LinearElasticIsotropic(E=3.0e3, nu=0.35, name="matrix")
     fiber = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="fiber")
@@ -243,8 +243,8 @@ def test_mixed_bc_anderson_outer_cracked_free_surfaces():
     green = build_reference_green_operator(n_c, L_c, [matrix, fiber])
     control = free_surface_control(0, 0)
     eps_load = jnp.zeros((3, 3)).at[0, 0].set(5.0e-3)
-    kw = dict(toler_lin=1e-4, maxiter=1000, toler_outer=1e-4, maxiter_outer=300,
-              delta0=jnp.zeros((3, 3, int(np.prod(n_c)))))
+    kw: dict = dict(toler_lin=1e-4, maxiter=1000, toler_outer=1e-4, maxiter_outer=300,
+                    delta0=jnp.zeros((3, 3, int(np.prod(n_c)))))
     _, s_p, _, bar_p, st_p, it_p = solve_lippmann_schwinger_mixed_bc(
         n_c, C, green, control, eps_load, jnp.zeros((3, 3)), **kw)
     _, s_a, _, bar_a, st_a, it_a = solve_lippmann_schwinger_mixed_bc(

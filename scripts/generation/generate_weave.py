@@ -1,8 +1,8 @@
 """
 CLI for the biaxial plain-weave geometry generator -- YAML-driven.
 
-Geometry logic lives in src/generation/weave.py.
-Reading a TexGen-produced VTU back in lives in src/utils/io/reader.py.
+Geometry logic lives in src/fftjax/generation/weave.py.
+Reading a TexGen-produced VTU back in lives in src/fftjax/utils/io/reader.py.
 
 The config is self-contained: all geometry parameters (width, thickness,
 pattern_width, resin_rich_zone, voxelsize, ...) are given directly in the
@@ -34,9 +34,9 @@ import numpy as np
 
 sys.path.insert(0, "src")
 
-from generation.weave import build_weave, voxelize
-from utils.config import load_config
-from utils.io.xdmf_writer import IncrementalWriter
+from fftjax.generation.weave import build_weave, voxelize
+from fftjax.utils.config import load_config
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
 
 
 def main():

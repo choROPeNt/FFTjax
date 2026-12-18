@@ -16,13 +16,13 @@ on one microstructure). Pure config logic, no solve.
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import numpy as np
 import pytest
 
-from post.fields import _VOIGT_IJ
-from problems.utils.loadcases import (
+from fftjax.post.fields import _VOIGT_IJ
+from fftjax.problems.utils.loadcases import (
     BASE_COMPONENTS, BASE_SIX, cycle_gammas, driven_component, free_surface_control,
     resolve_cases, select_cases, strain_symbol, stress_symbol, voigt_label,
 )

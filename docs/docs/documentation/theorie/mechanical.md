@@ -16,7 +16,7 @@ $\bar\varepsilon$; they differ in which frequency-space operator (see
 involved. All three are exposed as `EllipticSolver` subclasses (`LippmannSchwingerSolver`,
 `FourierGalerkinSolver`, `DisplacementBasedSolver`) with the common, physics-neutral
 `.solve(K_field, grad_bar, flux_goal) -> EllipticSolution` interface the thermal solver shares,
-selected in `problems.elastic.solve_elastic` via
+selected in `fftjax.problems.elastic.solve_elastic` via
 `formulation="lippmann_schwinger" | "fourier_galerkin" | "displacement"`.
 
 ### Lippmann-Schwinger
@@ -95,10 +95,10 @@ stress on others (e.g. a free-lateral-surface uniaxial-stress test), selected vi
 - **`TransverseIsotropic`** — a fiber-reinforced material with 5 independent constants
   ($E_L, E_T, G_{LT}, \nu_{LT}$, plus one of $\nu_{TT}$/$G_{TT}$ — not independent for an
   isotropic transverse plane). The reference fiber axis is local $Z$; `fiber_dir` rotates the
-  reference-frame stiffness into the global frame via `materialmodels.tensors.rotate_tensor4`, and
+  reference-frame stiffness into the global frame via `fftjax.materialmodels.tensors.rotate_tensor4`, and
   accepts either one direction or a per-voxel orientation field (e.g. from TexGen VTU import), in
   which case `elastic_stiffness_tensor()` returns an already-rotated `(3,3,3,3,Nv)` field that
-  `materialmodels.assembly.assemble_C_field` mixes transparently with constant-tensor materials in
+  `fftjax.materialmodels.assembly.assemble_C_field` mixes transparently with constant-tensor materials in
   the same phase list.
 
 Both carry `k_res` (AT2 residual stiffness) and `Gc` (critical energy release rate) — read only by
@@ -106,11 +106,11 @@ fracture problems (see [Damage & Fracture Solvers](damage)); elasticity-only sol
 
 ## Nonlinear extension: J2 and Drucker-Prager plasticity
 
-`solvers.elliptic.vector.displacement_based_nonlinear.solve_displacement_based_nonlinear` generalizes the displacement-based solve
+`fftjax.solvers.elliptic.vector.displacement_based_nonlinear.solve_displacement_based_nonlinear` generalizes the displacement-based solve
 from a one-shot linear CG solve into a genuine outer Newton loop for any nonlinear local
 constitutive law exposing a `stress_and_tangent_field(eps, ...)` method — currently
-`materialmodels.inelastic.plasticity_j2.J2Plasticity` and
-`materialmodels.inelastic.plasticity_drucker_prager.DruckerPrager`. Both derive their consistent
+`fftjax.materialmodels.inelastic.plasticity_j2.J2Plasticity` and
+`fftjax.materialmodels.inelastic.plasticity_drucker_prager.DruckerPrager`. Both derive their consistent
 tangent by forward-mode autodiff (`jax.jacfwd`) on a single closed-form `stress()` return mapping,
 rather than a hand-derived formula — see `notes/AUTODIFF_CONSTITUTIVE.md` for why, and the
 recurring gotchas both files guard against (strain symmetrization inside `stress()`; a

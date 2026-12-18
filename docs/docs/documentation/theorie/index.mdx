@@ -74,14 +74,14 @@ in an Abaqus-`*STATIC`-style loop — equal increments (`solve_fixed`) or adapti
 on convergence and cut back on failure (`solve_automatic`) — independent of which physical problem
 or formulation `solve_fn` solves. Writing and stats are *observers* passed as
 `observers=[IncrementalWriter, StatsTable]`, called once per accepted increment; progress goes to
-the active `utils.monitor.Monitor` for every problem alike (one line per step with each
+the active `fftjax.utils.monitor.Monitor` for every problem alike (one line per step with each
 `SolveStatus` and the homogenized response, a `Solver :` iteration total and a `Timing :` summary
 at the end).
 
 ## Image-based discretization
 
 The computational domain is a regular voxel grid, optionally derived directly from segmented
-experimental data (e.g. TexGen VTU geometry via `utils.io.reader.read_vtu`). Material
+experimental data (e.g. TexGen VTU geometry via `fftjax.utils.io.reader.read_vtu`). Material
 heterogeneity is assigned per voxel (`materialmodels/assembly.py`), avoiding geometric
 idealization. Periodic boundary conditions are naturally satisfied within the spectral framework —
 no boundary-condition enforcement is needed beyond the macroscopic average constraint. This

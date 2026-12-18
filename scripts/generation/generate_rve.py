@@ -1,7 +1,7 @@
 """
 Randomly-packed circular-fibre RVE generator — YAML-driven.
 
-Geometry logic lives in src/generation/rve.py (make_random_composite_rve,
+Geometry logic lives in src/fftjax/generation/rve.py (make_random_composite_rve,
 Catalanotti 2016) -- reaches any volume fraction up to the hexagonal packing
 limit (~0.9069), unlike random sequential addition (RSA) which stalls well
 below realistic in-tow fibre volume fractions.
@@ -33,17 +33,17 @@ import numpy as np
 
 sys.path.insert(0, "src")
 
-from generation.rve import make_random_composite_rve
-from utils.io.xdmf_writer import IncrementalWriter
-from utils.config   import load_config
+from fftjax.generation.rve import make_random_composite_rve
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
+from fftjax.utils.config   import load_config
 
 
 def _grid_multiple(cfg: dict) -> int:
     value = cfg["geometry"].get("grid_multiple", 1)
     if str(value).strip().lower() != "auto":
         return int(value)
-    import utils.precision  # noqa: F401 -- configures JAX before it loads
-    from utils.devices import configure_devices, grid_multiple
+    import fftjax.utils.precision  # noqa: F401 -- configures JAX before it loads
+    from fftjax.utils.devices import configure_devices, grid_multiple
     print(f"Devices : {configure_devices(cfg)}")
     return grid_multiple()
 

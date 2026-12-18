@@ -3,12 +3,12 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/structure_property/structure-property_phi-sweep.ipynb)
 
 A minimal structure-property study: sweep the fibre volume fraction φ of a random-fibre RVE
-(`generation.rve.make_random_composite_rve`,
+(`fftjax.generation.rve.make_random_composite_rve`,
 [Catalanotti 2016](https://doi.org/10.1016/j.compstruct.2015.11.039)), solve for the effective
-transverse Young's modulus E(φ) at each φ via `learning.extractors.effective_modulus` (a mixed
+transverse Young's modulus E(φ) at each φ via `fftjax.learning.extractors.effective_modulus` (a mixed
 strain/stress boundary-condition displacement solve — free lateral surfaces, the same real
 tensile-test condition as [Mixed Strain/Stress Boundary Conditions](./lin-elastic-mixed-bc.md)),
-then fit a Gaussian-process surrogate E(φ) with `learning.surrogates.GPSurrogate`
+then fit a Gaussian-process surrogate E(φ) with `fftjax.learning.surrogates.GPSurrogate`
 ([GPJax](https://docs.jaxgaussianprocesses.com/) underneath, Matérn-5/2 kernel).
 
 The GP is refit **inside** the sweep loop, `N_UPDATES` times as data accumulates, rather than
@@ -20,10 +20,10 @@ more real FFT solves feed into it, without ever running a new solve at the query
 import jax.numpy as jnp
 import numpy as np
 
-from generation.rve import make_random_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from learning.extractors import effective_modulus
-from learning.surrogates import GPSurrogate
+from fftjax.generation.rve import make_random_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.learning.extractors import effective_modulus
+from fftjax.learning.surrogates import GPSurrogate
 
 r_fiber   = 0.005   # mm
 vox       = 0.001   # mm -- 5 voxels per fibre radius

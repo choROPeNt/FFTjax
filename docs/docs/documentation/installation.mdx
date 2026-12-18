@@ -106,7 +106,7 @@ resolved and installed directly, rather than installing the CPU build first and 
 to the target backend afterward.
 
 :::info[JAX auto-configuration]
-Importing any FFTjax module configures JAX automatically (`src/utils/precision.py`):
+Importing any FFTjax module configures JAX automatically (`src/fftjax/utils/precision.py`):
 - **Precision**: `float64` on CPU/GPU, `float32` on TPU — detected via `jax.default_backend()`. An
   explicit `JAX_ENABLE_X64` already set in the environment is always respected instead of the
   automatic choice.
@@ -152,7 +152,7 @@ test_problems_elastic: all checks passed
 To confirm JAX itself sees the expected backend/precision on a GPU or TPU install:
 
 ```bash
-python -c "import utils.precision, jax, jax.numpy as jnp; print(jax.default_backend(), jax.devices(), jnp.zeros(1).dtype)"
+python -c "import fftjax.utils.precision, jax, jax.numpy as jnp; print(jax.default_backend(), jax.devices(), jnp.zeros(1).dtype)"
 ```
 
 :::tip[GPU/TPU install]

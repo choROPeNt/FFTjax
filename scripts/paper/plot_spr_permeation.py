@@ -9,6 +9,7 @@ import argparse
 import csv
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
@@ -20,7 +21,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.colors import LogNorm  # noqa: E402
 
-from utils.plotting import plasma_colors, save_figure, use_style  # noqa: E402
+from fftjax.utils.plotting import plasma_colors, save_figure, use_style  # noqa: E402
 
 
 def main() -> None:
@@ -29,12 +30,12 @@ def main() -> None:
     p.add_argument("--out", type=Path, help="figure path (default <sve_dir>/permeation.png)")
     args = p.parse_args()
 
-    rows = list(csv.DictReader((args.sve_dir / "permeation.csv").open()))
+    rows: list[dict[str, Any]] = [dict(r) for r in csv.DictReader((args.sve_dir / "permeation.csv").open())]
     for r in rows:
         for k in ("increment", "eps_xx", "sigma_xx", "contrast", "P_xx", "P_yy", "P_yy_dim", "h_area"):
             r[k] = float(r[k])
     # Full response from fracture.h5 (fracture_curve.csv is missing when the run was stopped).
-    with h5py.File(args.sve_dir / "fracture.h5", "r") as f:
+    with cast(Any, h5py.File(args.sve_dir / "fracture.h5", "r")) as f:   # h5py types f[key] too loosely to index
         ks = sorted(k for k in f if k.startswith("increment"))
         curve = [(float(f[k].attrs["time"]), float(np.mean(f[k]["stress"][..., 0]))) for k in ks]
     incs = sorted({r["increment"] for r in rows})
@@ -93,7 +94,7 @@ def main() -> None:
 
     # (d) crack indicator with the flux magnitude at the written contrast.
     a = ax[1, 1]
-    with h5py.File(args.sve_dir / "permeation.h5", "r") as f:
+    with cast(Any, h5py.File(args.sve_dir / "permeation.h5", "r")) as f:
         key = sorted(k for k in f if k.startswith("increment"))[-1]
         h = np.asarray(f[key]["crack_indicator"])[0]
         q = np.linalg.norm(np.asarray(f[key]["flux"])[0], axis=-1)

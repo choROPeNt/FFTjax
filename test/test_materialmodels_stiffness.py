@@ -3,7 +3,7 @@
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from typing import Any, cast
 
@@ -11,12 +11,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
-from materialmodels.stiffness import DenseStiffness, PhaseStiffness
-from materialmodels.tensors import (mandel_to_tensor2, mandel_to_tensor4, tensor2_to_mandel,
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.elastic.transverse_isotropic import TransverseIsotropic
+from fftjax.materialmodels.stiffness import DenseStiffness, PhaseStiffness
+from fftjax.materialmodels.tensors import (mandel_to_tensor2, mandel_to_tensor4, tensor2_to_mandel,
                                     tensor4_to_mandel)
-from operators.general_functions import ddot42
+from fftjax.operators.general_functions import ddot42
 
 NV = 500
 
@@ -134,7 +134,7 @@ def test_mandel_float32_and_fields():
 
 def test_phase_stiffness_direction_and_scale():
     """Per-voxel rotation + scale == the dense rotated field (rotate_tensor4_field)."""
-    from materialmodels.tensors import rotate_tensor4_field, rotation_field_from_directions
+    from fftjax.materialmodels.tensors import rotate_tensor4_field, rotation_field_from_directions
     rng = np.random.default_rng(3)
     ti = _materials()[1]
     C_ref = ti.reference_stiffness_tensor()
@@ -158,8 +158,8 @@ def test_oriented_phase_must_be_transversely_isotropic():
     """A per-voxel direction fixes R only up to a spin about the fiber: an
     orthotropic phase must be rejected, a TransverseIsotropic one accepted."""
     import pytest
-    from materialmodels.assembly import assemble_C_field
-    from materialmodels.tensors import check_spin_invariant, voigt_to_tensor4
+    from fftjax.materialmodels.assembly import assemble_C_field
+    from fftjax.materialmodels.tensors import check_spin_invariant, voigt_to_tensor4
 
     ti = _materials()[1]
     check_spin_invariant(ti.reference_stiffness_tensor())        # no raise

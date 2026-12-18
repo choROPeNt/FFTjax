@@ -13,16 +13,16 @@ driving force (materialmodels.assembly.assemble_pff_driving_force).
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.assembly import assemble_pff_driving_force
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.phasefield.isotropic import PhaseFieldIsotropic
-from materialmodels.phasefield.splits import get_split
+from fftjax.materialmodels.assembly import assemble_pff_driving_force
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.phasefield.isotropic import PhaseFieldIsotropic
+from fftjax.materialmodels.phasefield.splits import get_split
 
 E, NU = 210e3, 0.3
 LAM = E * NU / ((1 + NU) * (1 - 2 * NU))

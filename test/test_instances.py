@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from generation.instances import coarsen_labels, min_instance_distance, separate_instances
+from fftjax.generation.instances import coarsen_labels, min_instance_distance, separate_instances
 
 
 def two_touching(shape=(20, 20)):

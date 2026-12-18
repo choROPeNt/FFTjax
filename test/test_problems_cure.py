@@ -13,17 +13,17 @@ problems.cure / materialmodels.cure: kinetics, eigenstrain mechanics, end to end
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 
-from materialmodels.assembly import assemble_C_field
-from materialmodels.cure.card import build_cure_materials, load_card
-from materialmodels.cure.kinetics import DiBenedetto
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from operators.green import build_freq_grid
-from problems.cure import TRACTION_FREE, _incremental_elastic, cure_cycle, solve_cure
-from solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
+from fftjax.materialmodels.assembly import assemble_C_field
+from fftjax.materialmodels.cure.card import build_cure_materials, load_card
+from fftjax.materialmodels.cure.kinetics import DiBenedetto
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.operators.green import build_freq_grid
+from fftjax.problems.cure import TRACTION_FREE, _incremental_elastic, cure_cycle, solve_cure
+from fftjax.solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
 
 CARD = "configs/materials/rtm6_carbon.yaml"
 
@@ -102,8 +102,8 @@ def test_cure_rve_heat_mean_temperature_bc():
     """RVE heat with cure heat: the capacity-weighted mean of theta stays 0 (the
     mean temperature is the prescribed one), the cure heat makes a small but
     nonzero spread, and the stress matches the uniform-temperature run."""
-    from materialmodels.cure.card import build_cure_thermal
-    from problems.cure import RVEHeat
+    from fftjax.materialmodels.cure.card import build_cure_thermal
+    from fftjax.problems.cure import RVEHeat
     n = (16, 16, 1)
     L = (0.016, 0.016, 0.001)
     x, y = np.meshgrid((np.arange(16) + 0.5) / 16, (np.arange(16) + 0.5) / 16, indexing="ij")

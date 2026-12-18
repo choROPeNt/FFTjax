@@ -20,13 +20,13 @@ sys.path.insert(0, "src")
 
 from typing import cast
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import pytest
 
-from generation.rve import make_square_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.elastic import ElasticIncrement, solve_elastic
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.problems.elastic import ElasticIncrement, solve_elastic
 
 phase_np, n, L, _ = make_square_composite_rve(phi=0.5, r_fiber=0.005, dx=0.0002, N_min=32, nz=10)
 phase = jnp.array(phase_np.reshape(-1))

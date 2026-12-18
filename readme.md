@@ -43,7 +43,8 @@ Built for modern computational mechanics, FFTjax bridges:
 
 ## News
 
-- First doc implementation
+- **v0.1.0**: one installable package. Every import is now `from fftjax.<package> import ...`
+  (previously `from solvers...`, `from utils...`).
 
 ## Getting Started
 
@@ -63,9 +64,9 @@ macroscopic strain:
 
 ```python
 import jax.numpy as jnp
-from generation.rve import make_square_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.elastic import solve_elastic
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.problems.elastic import solve_elastic
 
 # Square-packed glass-fiber/epoxy RVE
 phase_np, n, L, phi_act = make_square_composite_rve(phi=0.5, r_fiber=0.005, dx=0.0002, N_min=32, nz=1)

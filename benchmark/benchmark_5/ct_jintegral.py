@@ -21,9 +21,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from post.jintegral import box_weight, crack_tip, j_integral  # noqa: E402
-from utils.io.reader import read_increment  # noqa: E402
-from utils.plotting import save_figure, use_style  # noqa: E402
+from fftjax.post.jintegral import box_weight, crack_tip, j_integral  # noqa: E402
+from fftjax.utils.io.reader import read_increment  # noqa: E402
+from fftjax.utils.plotting import save_figure, use_style  # noqa: E402
 
 # (x_range, y_range) of q = 1, in units of the cell edge w; ramp RAMP w. The
 # left ramp (0.06-0.10 w) crosses only the broken, stress-free crack band: a box

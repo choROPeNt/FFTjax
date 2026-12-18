@@ -16,7 +16,7 @@ of --local-edges (the fiber fractions to draw SVEs at). Lengths in d.
 Writes <out>.json and <out>.png (A(R), D2(V), local phi distribution).
 """
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64, no GPU prealloc)
 
 import argparse
 import json
@@ -27,11 +27,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from descriptors import two_point_correlation  # noqa: E402
-from descriptors.representative import (  # noqa: E402
+from fftjax.descriptors import two_point_correlation  # noqa: E402
+from fftjax.descriptors.representative import (  # noqa: E402
     fit_integral_range, integral_range_covariance, n_realizations, rve_volume, window_fractions,
 )
-from utils.io.reader import read_segmentation  # noqa: E402
+from fftjax.utils.io.reader import read_segmentation  # noqa: E402
 
 FIT_MIN_V = 9.0   # fit D2(V) on windows of at least 3 d x 3 d
 
@@ -115,7 +115,7 @@ def summarize(images: list[dict], eps: list[float], sve_edges: list[float]) -> d
 def plot(results: dict, out: Path) -> None:
     import matplotlib.pyplot as plt
 
-    from utils.plotting import plasma_colors, save_figure, use_style
+    from fftjax.utils.plotting import plasma_colors, save_figure, use_style
 
     use_style()
     fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(15, 4.2))

@@ -32,13 +32,13 @@ import numpy as np
 import pytest
 from typing import cast
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.elastic import solve_elastic
-from problems.elastic import ElasticIncrement
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.problems.elastic import solve_elastic
+from fftjax.problems.elastic import ElasticIncrement
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)

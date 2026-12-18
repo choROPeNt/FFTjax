@@ -36,10 +36,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-import utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64, no GPU prealloc)
 
-from learning.surrogates import GPSurrogate  # noqa: E402
-from utils.config import load_config  # noqa: E402
+from fftjax.learning.surrogates import GPSurrogate  # noqa: E402
+from fftjax.utils.config import load_config  # noqa: E402
 
 SIMULATE = Path(__file__).with_name("spr_simulate.py")
 UNITS = {"sigma_f": "MPa", "E22": "MPa", "eps_f": "-"}
@@ -92,7 +92,7 @@ def plot(X: np.ndarray, names: list[str], mean: np.ndarray, std: np.ndarray, his
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import matplotlib.ticker  # noqa: F401
-    from utils.plotting import SEQUENTIAL_CMAP, plasma_colors, save_figure, use_style
+    from fftjax.utils.plotting import SEQUENTIAL_CMAP, plasma_colors, save_figure, use_style
 
     use_style()
     unit = UNITS.get(qoi, "-")
@@ -112,11 +112,11 @@ def plot(X: np.ndarray, names: list[str], mean: np.ndarray, std: np.ndarray, his
         fig.colorbar(sc, ax=ax, label=label)
         ax.legend(loc="best")
 
+    y = np.array([h[qoi] for h in acq])
+    m = np.array([h["gp_mean"] for h in acq])
+    s = np.array([h["gp_std"] for h in acq])
     ax = axes[2]
     if acq:
-        y = np.array([h[qoi] for h in acq])
-        m = np.array([h["gp_mean"] for h in acq])
-        s = np.array([h["gp_std"] for h in acq])
         ax.errorbar(y, m, yerr=2.0 * s, fmt="o", color=c0, capsize=3, label="acquired, ±2 std")
         lim = [min(y.min(), (m - 2 * s).min()), max(y.max(), (m + 2 * s).max())]
         ax.plot(lim, lim, color="k", lw=0.8)

@@ -58,21 +58,21 @@ import subprocess
 import time
 from typing import Any
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from utils.plotting import save_figure, use_style
+from fftjax.utils.plotting import save_figure, use_style
 use_style()
 
-from calibration.calibrate import calibrate_adam
-from generation.rve import make_random_composite_rve
-from materialmodels.elastic.transverse_isotropic import TransverseIsotropic
-from operators.green import build_freq_grid
-from solvers.elliptic.vector.displacement_based import solve_displacement_based
+from fftjax.calibration.calibrate import calibrate_adam
+from fftjax.generation.rve import make_random_composite_rve
+from fftjax.materialmodels.elastic.transverse_isotropic import TransverseIsotropic
+from fftjax.operators.green import build_freq_grid
+from fftjax.solvers.elliptic.vector.displacement_based import solve_displacement_based
 
 # -- reference data (notebook: "Configuration") --------------------------------
 REF_CSV           = "benchmark/benchmark_1/assets/load_22_tension_phi_0.35_.csv"

@@ -49,17 +49,17 @@ import numpy as np
 
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 
-from materialmodels.cure.card import build_cure_materials, build_cure_thermal, load_card
-from problems.cure import TRACTION_FREE, RVEHeat, cure_cycle, solve_cure
-from utils.config import field_write_mode, load_config
-from utils.devices import configure_devices
-from utils.io.reader import SimulationReader
-from utils.io.stats import StatsTable
-from utils.io.xdmf_writer import IncrementalWriter
-from utils.monitor import add_log_level_argument, monitor_from
+from fftjax.materialmodels.cure.card import build_cure_materials, build_cure_thermal, load_card
+from fftjax.problems.cure import TRACTION_FREE, RVEHeat, cure_cycle, solve_cure
+from fftjax.utils.config import field_write_mode, load_config
+from fftjax.utils.devices import configure_devices
+from fftjax.utils.io.reader import SimulationReader
+from fftjax.utils.io.stats import StatsTable
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
+from fftjax.utils.monitor import add_log_level_argument, monitor_from
 
 _BOUNDARY = {"traction_free": TRACTION_FREE, "constrained": ((0, 0, 0), (0, 0, 0), (0, 0, 0))}
 

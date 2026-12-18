@@ -15,12 +15,12 @@ FFT solve via `jax.jacfwd`, then step $E_m$ downhill with `optax`.
 
 ## Why forward-mode (`jax.jacfwd`), not `jax.grad`
 
-`solvers.krylov.cg.cg_solve` (the production CG solve every solver in this project uses) is built
+`fftjax.solvers.krylov.cg.cg_solve` (the production CG solve every solver in this project uses) is built
 on `jax.lax.while_loop` for early-exit speed. Reverse-mode autodiff (`jax.grad`) has no rule for
 `while_loop` and silently gives a **wrong** gradient here — verified in
 [`notebooks/archiv/lin-elastic_gradient-check.ipynb`](https://github.com/choROPeNt/FFTjax/blob/main/notebooks/archiv/lin-elastic_gradient-check.ipynb),
 off by 10 orders of magnitude on this exact class of operator. That notebook's fix
-(`solvers.krylov.cg.cg_solve_scan`, a `lax.scan`-based CG with a well-defined reverse-mode rule) is
+(`fftjax.solvers.krylov.cg.cg_solve_scan`, a `lax.scan`-based CG with a well-defined reverse-mode rule) is
 one option, but not needed here: **forward-mode** (`jax.jvp`/`jax.jacfwd`) differentiates through
 `while_loop` correctly regardless. Since we're calibrating a single scalar ($E_m$), forward-mode is
 also the cheaper tool anyway (cost scales with input count, not output count) — so this example
@@ -32,9 +32,9 @@ import jax.numpy as jnp
 import numpy as np
 import optax
 
-from generation.rve import make_random_composite_rve
-from operators.green import build_freq_grid, build_green_operator
-from solvers.krylov.cg import cg_solve
+from fftjax.generation.rve import make_random_composite_rve
+from fftjax.operators.green import build_freq_grid, build_green_operator
+from fftjax.solvers.krylov.cg import cg_solve
 
 # Randomly-packed RVE, phi~0.55 -- small on purpose: the calibration loop below
 # calls the forward solver many times (once per strain level, per optimizer

@@ -14,15 +14,15 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import pytest
 
-from problems.elastic import ElasticIncrement
-from problems.transport import TransportIncrement
-from solvers.elliptic.base import EllipticSolver
-from solvers.types import EllipticSolution, SolveStatus
+from fftjax.problems.elastic import ElasticIncrement
+from fftjax.problems.transport import TransportIncrement
+from fftjax.solvers.elliptic.base import EllipticSolver
+from fftjax.solvers.types import EllipticSolution, SolveStatus
 
 
 class _Incomplete(EllipticSolver):

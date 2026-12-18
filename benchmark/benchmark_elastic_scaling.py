@@ -76,21 +76,21 @@ if args.cpu_devices is not None:
     os.environ["FFTJAX_CPU_DEVICES"] = str(args.cpu_devices)
 
 sys.path.insert(0, "src")
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from generation.rve import make_random_composite_rve, make_square_composite_rve
-from materialmodels.assembly import assemble_C_field
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from operators.fft_distributed import choose_device_count
-from utils.benchmarking import resolve_out
-from utils.devices import machine_name
-from problems.elastic import build_elastic_solver
-from solvers.elliptic.base import EllipticSolver
-from solvers.types import EllipticSolution
+from fftjax.generation.rve import make_random_composite_rve, make_square_composite_rve
+from fftjax.materialmodels.assembly import assemble_C_field
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.operators.fft_distributed import choose_device_count
+from fftjax.utils.benchmarking import resolve_out
+from fftjax.utils.devices import machine_name
+from fftjax.problems.elastic import build_elastic_solver
+from fftjax.solvers.elliptic.base import EllipticSolver
+from fftjax.solvers.types import EllipticSolution
 
 MATRIX = LinearElasticIsotropic(E=3.0e3, nu=0.35, name="epoxy matrix")
 FIBER = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="glass fiber")

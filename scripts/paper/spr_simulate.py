@@ -44,26 +44,25 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-import utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
-from generation.sve import FIBER, INTERPHASE, MATRIX, gap_voxels, select_indices, sve_geometry  # noqa: E402
-from materialmodels.assembly import assemble_pff_local_update  # noqa: E402
-from materialmodels.base import PhaseFieldMaterial  # noqa: E402
-from materialmodels.cure.card import build_cure_materials, build_cure_thermal, load_card  # noqa: E402
-from materialmodels.factory import build_material  # noqa: E402
-from materialmodels.tensors import mandel_to_tensor2, tensor2_to_mandel  # noqa: E402
-from operators.green import build_freq_grid  # noqa: E402
-from problems.cure import TRACTION_FREE, RVEHeat, cure_cycle, solve_cure  # noqa: E402
-from problems.phasefield_fracture import (  # noqa: E402
+from fftjax.generation.sve import FIBER, INTERPHASE, MATRIX, gap_voxels, select_indices, sve_geometry  # noqa: E402
+from fftjax.materialmodels.assembly import assemble_pff_local_update  # noqa: E402
+from fftjax.materialmodels.base import PhaseFieldMaterial  # noqa: E402
+from fftjax.materialmodels.cure.card import build_cure_materials, build_cure_thermal, load_card  # noqa: E402
+from fftjax.materialmodels.factory import build_material  # noqa: E402
+from fftjax.materialmodels.tensors import mandel_to_tensor2, tensor2_to_mandel  # noqa: E402
+from fftjax.problems.cure import TRACTION_FREE, RVEHeat, cure_cycle, solve_cure  # noqa: E402
+from fftjax.problems.phasefield_fracture import (  # noqa: E402
     solve_phasefield_fracture, solve_phasefield_fracture_incremental)
-from problems.utils.loadcases import free_surface_control  # noqa: E402
-from utils.config import load_config  # noqa: E402
-from utils.devices import configure_devices  # noqa: E402
-from utils.io.stats import StatsTable  # noqa: E402
-from utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
-from utils.monitor import add_log_level_argument, monitor_from  # noqa: E402
+from fftjax.problems.utils.loadcases import free_surface_control  # noqa: E402
+from fftjax.utils.config import load_config  # noqa: E402
+from fftjax.utils.devices import configure_devices  # noqa: E402
+from fftjax.utils.io.stats import StatsTable  # noqa: E402
+from fftjax.utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
+from fftjax.utils.monitor import add_log_level_argument, monitor_from  # noqa: E402
 
 # ---- materials --------------------------------------------------------------
 

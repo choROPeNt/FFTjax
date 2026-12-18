@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fftjax"
-version = "0.0.1"
+version = "0.1.0"
 description = "Fully differentiable, GPU-accelerated FFT-based homogenization of periodic microstructures in JAX, with domain decomposition across multiple GPUs or CPU cores"
 readme = "readme.md"
 license = "Apache-2.0"
@@ -13,14 +13,26 @@ requires-python = ">=3.10"
 authors = [
     { name = "Christian Düreth", email = "christian.duereth@tu-dresden.de" },
 ]
+keywords = [
+    "FFT", "homogenization", "micromechanics", "JAX", "differentiable programming",
+    "composites", "phase-field fracture", "spectral methods",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = [
     "jax",
     "numpy",
+    "scipy",
     "h5py",
     "pyyaml",
     "matplotlib",
     "optax",
-    "gpjax"
+    "gpjax",
 ]
 
 [project.optional-dependencies]
@@ -31,6 +43,8 @@ benchmark = ["pyfftw"]          # FFTW3 column of benchmark/benchmark_set_freq_s
 [project.urls]
 Homepage = "https://github.com/choROPeNt/FFTjax"
 Documentation = "https://choROPeNt.github.io/FFTjax/"
+Repository = "https://github.com/choROPeNt/FFTjax"
+Issues = "https://github.com/choROPeNt/FFTjax/issues"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
@@ -39,9 +53,17 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-utils = ["*.mplstyle"]
+fftjax = ["py.typed"]
+"fftjax.utils" = ["*.mplstyle"]
 
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.pyright]
+include = ["src", "scripts", "examples", "benchmark", "test"]
+exclude = ["**/archive", "**/archiv", "**/__pycache__", "**/node_modules"]
+extraPaths = ["src"]
+venvPath = "."
+venv = ".venv"

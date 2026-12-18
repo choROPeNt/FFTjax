@@ -32,7 +32,6 @@ Dependencies
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -43,8 +42,8 @@ import numpy as np
 import yaml
 
 sys.path.insert(0, "src")
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
-from utils.config import load_config
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+from fftjax.utils.config import load_config
 
 # ── GPJax ────────────────────────────────────────────────────────────────────
 
@@ -56,7 +55,7 @@ try:
 except ImportError:
     raise SystemExit("gpjax / jax not found.  pip install gpjax optax")
 
-from learning.surrogates import GPSurrogate
+from fftjax.learning.surrogates import GPSurrogate
 
 
 # ── Step 1: load patch index ──────────────────────────────────────────────────
@@ -264,7 +263,7 @@ def save_gpr_figure(
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from utils.plotting import save_figure, use_style
+    from fftjax.utils.plotting import save_figure, use_style
     use_style()
     import matplotlib.cm as cm
     from matplotlib.colors import Normalize

@@ -27,7 +27,7 @@ RANDOM_SIZES=${RANDOM_SIZES:-"128 256 512 1024"}
 OUT=${OUT_DIR:-'docs/static/data/{machine}'}
 
 machine=$(PYTHONPATH=src "$PYTHON" -c \
-    "import utils.precision; from utils.benchmarking import machine_slug, machine_label; print(machine_slug()); print(machine_label())")
+    "import fftjax.utils.precision; from fftjax.utils.benchmarking import machine_slug, machine_label; print(machine_slug()); print(machine_label())")
 slug=$(echo "$machine" | head -1)
 echo "Machine: $(echo "$machine" | tail -1)  ->  docs/static/data/$slug/"
 "$PYTHON" -c "import pyfftw" 2>/dev/null \

@@ -35,20 +35,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-import utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 
-from generation.sve import FIBER, select_indices, sve_geometry  # noqa: E402
-from materialmodels.base import MechanicalModel  # noqa: E402
-from materialmodels.factory import build_material  # noqa: E402
-from problems.elastic import ElasticIncrement, solve_elastic_batch  # noqa: E402
-from problems.utils.incremental import IncrementResult  # noqa: E402
-from problems.utils.loadcases import free_surface_control  # noqa: E402
-from solvers.batch import batch_layout  # noqa: E402
-from utils.config import load_config  # noqa: E402
-from utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
+from fftjax.generation.sve import FIBER, select_indices, sve_geometry  # noqa: E402
+from fftjax.materialmodels.base import MechanicalModel  # noqa: E402
+from fftjax.materialmodels.factory import build_material  # noqa: E402
+from fftjax.problems.elastic import ElasticIncrement, solve_elastic_batch  # noqa: E402
+from fftjax.problems.utils.incremental import IncrementResult  # noqa: E402
+from fftjax.problems.utils.loadcases import free_surface_control  # noqa: E402
+from fftjax.solvers.batch import batch_layout  # noqa: E402
+from fftjax.utils.config import load_config  # noqa: E402
+from fftjax.utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
 
 # name -> (i, j, sign): driven component and its sign; i != j is an engineering shear.
 CASES = {

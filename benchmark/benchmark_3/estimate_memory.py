@@ -35,18 +35,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import argparse
 from math import prod
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from elastic_solve import EPS_BAR, MAXITER, SOLVER_CONFIGS, TOLER_LIN, build_materials
-from materialmodels.assembly import assemble_C_field
-from operators.galerkin import build_galerkin_projector
-from operators.green import build_freq_grid, build_reference_green_operator
-from solvers.elliptic.vector.displacement_based import _solve_displacement_based_local
-from solvers.elliptic.vector.lippmann_schwinger import _ls_local_jit
-from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL, _solve_mixed_bc_dc_identity_local
+from fftjax.materialmodels.assembly import assemble_C_field
+from fftjax.operators.galerkin import build_galerkin_projector
+from fftjax.operators.green import build_freq_grid, build_reference_green_operator
+from fftjax.solvers.elliptic.vector.displacement_based import _solve_displacement_based_local
+from fftjax.solvers.elliptic.vector.lippmann_schwinger import _ls_local_jit
+from fftjax.solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL, _solve_mixed_bc_dc_identity_local
 
 jax.config.update("jax_enable_x64", True)
 

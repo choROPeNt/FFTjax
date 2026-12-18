@@ -15,13 +15,13 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from solvers.krylov.cg import cg_solve, cg_solve_best
+from fftjax.solvers.krylov.cg import cg_solve, cg_solve_best
 
 jax.config.update("jax_enable_x64", True)
 

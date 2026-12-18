@@ -37,16 +37,16 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401
+import fftjax.utils.precision  # noqa: F401
 
 from typing import Any
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
-from problems.phasefield_fracture import solve_phasefield_fracture
-from solvers.fixed_point.anderson import (AndersonAccelerator, NGMRESAccelerator,
+from fftjax.materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
+from fftjax.problems.phasefield_fracture import solve_phasefield_fracture
+from fftjax.solvers.fixed_point.anderson import (AndersonAccelerator, NGMRESAccelerator,
                                      build_accelerator)
 
 rng = np.random.default_rng(0)

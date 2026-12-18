@@ -4,13 +4,13 @@ import sys
 
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 from typing import cast
 
 import numpy as np
 
-from descriptors import (
+from fftjax.descriptors import (
     chord_lengths, cluster_labels, interface_density, lineal_path, radial_average,
     three_point_correlation, two_point_cluster_function, two_point_correlation, volume_fractions,
 )
@@ -105,7 +105,7 @@ def test_radial_average_zero_and_tail():
 
 
 def test_pca_matches_covariance_and_reconstructs():
-    from descriptors import pca
+    from fftjax.descriptors import pca
 
     X = RNG.standard_normal((20, 3)) @ RNG.standard_normal((3, 50)) + 5.0   # rank 3 + offset
     basis, Z = pca(X)
@@ -120,7 +120,7 @@ def test_pca_matches_covariance_and_reconstructs():
 
 
 def test_pca_separates_s2_of_two_ensembles():
-    from descriptors import pca
+    from fftjax.descriptors import pca
 
     maps = [two_point_correlation(random_grid((16, 16, 1), p), (16, 16, 1))
             for p in [0.2] * 5 + [0.5] * 5]
@@ -139,7 +139,7 @@ def test_s2_nonperiodic_matches_pair_count():
 
 
 def test_integral_range_of_independent_voxels_is_one_voxel():
-    from descriptors.representative import (
+    from fftjax.descriptors.representative import (
         fit_integral_range, integral_range_covariance, window_variance,
     )
 
@@ -153,7 +153,7 @@ def test_integral_range_of_independent_voxels_is_one_voxel():
 
 
 def test_rve_volume_and_realizations_are_consistent():
-    from descriptors.representative import n_realizations, rve_volume
+    from fftjax.descriptors.representative import n_realizations, rve_volume
 
     A, phi, eps = 2.0, 0.5, 0.02
     V1 = rve_volume(A, phi * (1 - phi), phi, eps)

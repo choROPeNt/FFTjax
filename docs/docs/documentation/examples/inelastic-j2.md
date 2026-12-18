@@ -3,7 +3,7 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/mechanics/in-elastic_J2.ipynb)
 
 FFTjax's rate-independent J2 (von Mises) plasticity material model
-(`materialmodels.inelastic.plasticity_j2.J2Plasticity`, linear isotropic hardening),
+(`fftjax.materialmodels.inelastic.plasticity_j2.J2Plasticity`, linear isotropic hardening),
 demonstrated on the same two-phase composite RVE as the
 [Linear-Elastic examples](./lin-elastic-strain.md): an elastic glass fiber embedded in a
 plastic epoxy matrix.
@@ -20,7 +20,7 @@ is obtained by **automatic differentiation** of the closed-form radial-return st
 (`jax.jacfwd`), not a hand-derived consistent elastoplastic tangent. Because that tangent
 depends on the unknown strain, this can't go through the plain linear solvers the way the
 elastic examples do — it uses a Newton-outer/CG-inner driver instead,
-`solvers.elliptic.vector.displacement_based_nonlinear.solve_displacement_based_nonlinear`: at each Newton iteration it
+`fftjax.solvers.elliptic.vector.displacement_based_nonlinear.solve_displacement_based_nonlinear`: at each Newton iteration it
 evaluates the actual (nonlinear) stress and tangent at the current strain guess via a
 per-voxel `local_update` callable, and uses CG only for the linearized correction.
 
@@ -33,11 +33,11 @@ shear response, even though only the matrix phase is plastic.
 import jax.numpy as jnp
 import numpy as np
 
-from generation.rve import make_square_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from materialmodels.inelastic.plasticity_j2 import J2Plasticity
-from operators.green import build_freq_grid
-from solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.materialmodels.inelastic.plasticity_j2 import J2Plasticity
+from fftjax.operators.green import build_freq_grid
+from fftjax.solvers.elliptic.vector.displacement_based_nonlinear import solve_displacement_based_nonlinear
 
 # Composite RVE: square-packed 2-fiber geometry, same as the Linear-Elastic examples.
 phase_np, n, L, phi_act = make_square_composite_rve(

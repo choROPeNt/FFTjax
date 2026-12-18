@@ -14,14 +14,14 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from operators.green import build_freq_grid
-from solvers.elliptic.scalar import solve_damage_helmholtz_cg
+from fftjax.operators.green import build_freq_grid
+from fftjax.solvers.elliptic.scalar import solve_damage_helmholtz_cg
 
 jax.config.update("jax_enable_x64", True)
 

@@ -3,9 +3,9 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/mechanics/lin-elastic_strain.ipynb)
 
 A minimal walkthrough of FFTjax's strain-based Newton-CG elastic solver
-(`problems.elastic.solve_elastic`) on a **two-phase composite**: a glass-fiber
+(`fftjax.problems.elastic.solve_elastic`) on a **two-phase composite**: a glass-fiber
 reinforcement in an epoxy matrix, arranged in a square-packed pattern via
-`generation.rve.make_square_composite_rve`, under a prescribed macroscopic strain.
+`fftjax.generation.rve.make_square_composite_rve`, under a prescribed macroscopic strain.
 
 We want to solve the mechanical equilibrium problem on this composite subject to its governing
 PDE constraints:
@@ -31,7 +31,7 @@ naive DFT discretization, it converges markedly better under high stiffness cont
 
 ```python
 import os
-import utils.precision  # side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -42,10 +42,10 @@ print("Devices:", jax.devices())
 print("X64 enabled:", utils.precision.X64_ENABLED,
       "-> dtype:", jnp.zeros(1).dtype)
 
-from generation.rve import make_square_composite_rve
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from problems.elastic import solve_elastic
-from post.fields import field_to_grid, von_mises, compute_displacement, to_voigt
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.problems.elastic import solve_elastic
+from fftjax.post.fields import field_to_grid, von_mises, compute_displacement, to_voigt
 
 # Composite RVE: square-packed 2-fibre geometry (Vf~0.5, 5 um fibre radius), a 1-voxel-thick slab
 # along Z -- combined with an in-plane-only eps_bar below, this gives a plane-strain solve.

@@ -17,20 +17,20 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 import sys
 sys.path.insert(0, "src")
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from generation.rve import make_square_composite_rve
-from materialmodels.assembly import assemble_C_field
-from materialmodels.elastic.isotropic import LinearElasticIsotropic
-from operators.galerkin import build_galerkin_projector
-from operators.general_functions import ddot42
-from operators.green import GreenOperatorWillot
-from operators.projection import Gamma0Operator
-from solvers.elliptic.vector.fourier_galerkin import solve_fourier_galerkin, FourierGalerkinSolver
-from solvers.elliptic.vector.lippmann_schwinger import solve_lippmann_schwinger, solve_lippmann_schwinger_dc
+from fftjax.generation.rve import make_square_composite_rve
+from fftjax.materialmodels.assembly import assemble_C_field
+from fftjax.materialmodels.elastic.isotropic import LinearElasticIsotropic
+from fftjax.operators.galerkin import build_galerkin_projector
+from fftjax.operators.general_functions import ddot42
+from fftjax.operators.green import GreenOperatorWillot
+from fftjax.operators.projection import Gamma0Operator
+from fftjax.solvers.elliptic.vector.fourier_galerkin import solve_fourier_galerkin, FourierGalerkinSolver
+from fftjax.solvers.elliptic.vector.lippmann_schwinger import solve_lippmann_schwinger, solve_lippmann_schwinger_dc
 
 eps_bar = jnp.array([[0.0, 1.0e-3, 0.0], [1.0e-3, 0.0, 0.0], [0.0, 0.0, 0.0]])
 

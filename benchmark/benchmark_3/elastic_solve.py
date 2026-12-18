@@ -90,26 +90,26 @@ import subprocess
 import time
 from typing import cast
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from materialmodels.assembly    import assemble_C_field
-from materialmodels.elastic     import LinearElasticIsotropic, TransverseIsotropic
-from operators.fft_distributed  import choose_device_count
-from utils.devices              import device_cap
-from post.fields                import homogenize
-from problems.elastic           import solve_elastic
-from problems.elastic           import ElasticIncrement
-from utils.io.reader            import SimulationReader
-from utils.io.xdmf_writer       import IncrementalWriter
+from fftjax.materialmodels.assembly    import assemble_C_field
+from fftjax.materialmodels.elastic     import LinearElasticIsotropic, TransverseIsotropic
+from fftjax.operators.fft_distributed  import choose_device_count
+from fftjax.utils.devices              import device_cap
+from fftjax.post.fields                import homogenize
+from fftjax.problems.elastic           import solve_elastic
+from fftjax.problems.elastic           import ElasticIncrement
+from fftjax.utils.io.reader            import SimulationReader
+from fftjax.utils.io.xdmf_writer       import IncrementalWriter
 
 OUT_DIR = "output/benchmark/benchmark_3"
 
 # Float-only, so ** unpacking type-checks; names apart.
-MATRIX = dict(E=3.354e3, nu=0.38)
-YARN   = dict(E_L=176.905e3, E_T=10.814e3, G_LT=6.9e3, nu_LT=0.245, G_TT=4.245e3)
+MATRIX: dict = dict(E=3.354e3, nu=0.38)
+YARN: dict = dict(E_L=176.905e3, E_T=10.814e3, G_LT=6.9e3, nu_LT=0.245, G_TT=4.245e3)
 MATRIX_NAME, YARN_NAME = "epoxy matrix", "carbon fiber yarn fvc75"
 
 

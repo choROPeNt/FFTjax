@@ -42,21 +42,22 @@ import csv
 import sys
 import time
 from pathlib import Path
+from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-import utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
 import h5py  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 
-from operators.green import build_freq_grid  # noqa: E402
-from post.fields import crack_indicator, scalar_potential_field, vector_field_to_grid  # noqa: E402
-from solvers.elliptic.scalar import ScalarTransportSolver  # noqa: E402
-from utils.config import load_config  # noqa: E402
-from utils.devices import configure_devices  # noqa: E402
-from utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
+from fftjax.operators.green import build_freq_grid  # noqa: E402
+from fftjax.post.fields import crack_indicator, scalar_potential_field, vector_field_to_grid  # noqa: E402
+from fftjax.solvers.elliptic.scalar import ScalarTransportSolver  # noqa: E402
+from fftjax.utils.config import load_config  # noqa: E402
+from fftjax.utils.devices import configure_devices  # noqa: E402
+from fftjax.utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
 
 MATRIX, FIBER, INTERPHASE = 0, 1, 2
 AX = "xyz"
@@ -67,7 +68,7 @@ EYE = jnp.eye(3)
 
 def read_fracture(path: Path):
     """(phase (Nx, Ny), [(increment, t, sigma_xx, d (Nx, Ny))]) from a fracture.h5."""
-    with h5py.File(path, "r") as f:
+    with cast(Any, h5py.File(path, "r")) as f:   # h5py types f[key] too loosely to index
         keys = sorted(k for k in f if k.startswith("increment_"))
         # Stored (z, y, x): transposed to (x, y), z = 1. Static, linked into written increments.
         phase = np.asarray(f[keys[-1]]["phase"])[0].T.astype(int)
@@ -91,16 +92,15 @@ def permeability(solver, K_flat: np.ndarray, warm=None):
     gradient along j. ``warm``: the ``starts`` of an earlier call on a nearby K (a lower
     contrast, the previous increment), the CG start per direction; None = from zero."""
     K = jnp.asarray(K_flat)[None, None, :] * EYE[:, :, None]
-    P, it, ok, sol, starts = np.zeros((3, 3)), [], True, None, []
+    P, it, ok, sols, starts = np.zeros((3, 3)), [], True, [], []
     for j in range(3):
         s = solver.solve(K, EYE[j], warm=None if warm is None else warm[j])
         P[:, j] = -np.asarray(jnp.mean(s.flux, axis=1))
         it.append(int(s.status.iterations))
         ok = ok and bool(s.status.converged)
         starts.append((s.potential, s.grad_bar))
-        if j == 1:
-            sol = s
-    return P, tuple(it), ok, sol, starts
+        sols.append(s)
+    return P, tuple(it), ok, sols[1], starts
 
 
 def main() -> None:
@@ -177,6 +177,7 @@ def main() -> None:
                     continue
                 line = []
                 chain = last_direct
+                Pd = P0   # replaced by the largest direct contrast below
                 for k_c, c in enumerate(contrasts):
                     P, it, ok, s, chain_new = permeability(solver, base + h * (c - base), chain)
                     if use_warm:

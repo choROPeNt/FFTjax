@@ -52,7 +52,7 @@ Writes to --out (default output/paper/spr_active_learning/):
     gmm.png               PC1-PC2 with per-FVC mixture contours, pooled density, BIC
 """
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64, no GPU prealloc)
 
 import argparse
 import csv
@@ -66,10 +66,10 @@ from scipy.special import logsumexp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from descriptors import pca, radial_average, two_point_cluster_function, two_point_correlation  # noqa: E402
-from descriptors.correlation import cluster_labels  # noqa: E402
-from generation.instances import coarsen_labels, relabel  # noqa: E402
-from utils.io.reader import read_segmentation  # noqa: E402
+from fftjax.descriptors import pca, radial_average, two_point_cluster_function, two_point_correlation  # noqa: E402
+from fftjax.descriptors.correlation import cluster_labels  # noqa: E402
+from fftjax.generation.instances import coarsen_labels, relabel  # noqa: E402
+from fftjax.utils.io.reader import read_segmentation  # noqa: E402
 
 
 def segmentation_grid(path: Path, px_per_d: float) -> tuple[np.ndarray, float]:
@@ -130,7 +130,7 @@ def plot_window_size(rows: list[dict], target: float, edge: float | None, n_sim:
                      edge_um, path: Path) -> None:
     import matplotlib.pyplot as plt
 
-    from utils.plotting import plasma_colors, save_figure, use_style
+    from fftjax.utils.plotting import plasma_colors, save_figure, use_style
 
     use_style()
     names = list(dict.fromkeys(r["sample"] for r in rows))
@@ -226,7 +226,7 @@ def nominal(name: str) -> str:
 def plot(ens: dict, r_grid: np.ndarray, path: Path) -> None:
     import matplotlib.pyplot as plt
 
-    from utils.plotting import plasma_colors, save_figure, use_style
+    from fftjax.utils.plotting import plasma_colors, save_figure, use_style
 
     use_style()
     names = list(dict.fromkeys(ens["sample"]))
@@ -282,7 +282,7 @@ def plot_reduction(ens: dict, r_grid: np.ndarray, basis, scores: np.ndarray, fea
                    path: Path) -> None:
     import matplotlib.pyplot as plt
 
-    from utils.plotting import plasma_colors, save_figure, use_style
+    from fftjax.utils.plotting import plasma_colors, save_figure, use_style
 
     use_style()
     names = list(dict.fromkeys(ens["sample"]))
@@ -361,6 +361,7 @@ def fit_gmm(X: np.ndarray, k: int, n_init: int = 10, max_iter: int = 1000, tol: 
             centers.append(X[rng.choice(N, p=d2 / d2.sum())])
         resp = np.eye(k)[np.argmin([np.sum((X - c) ** 2, axis=1) for c in centers], axis=0)]
         ll_old = -np.inf
+        g, ll = None, -np.inf
         for _ in range(max_iter):
             nk = resp.sum(axis=0) + 1e-12                           # M step
             means = resp.T @ X / nk[:, None]
@@ -396,7 +397,7 @@ def plot_gmm(ens: dict, Z: np.ndarray, fits: dict, pooled: GMM, bics: dict, path
     import matplotlib.pyplot as plt
     from matplotlib.patches import Ellipse
 
-    from utils.plotting import plasma_colors, save_figure, use_style
+    from fftjax.utils.plotting import plasma_colors, save_figure, use_style
 
     use_style()
     names = list(dict.fromkeys(ens["sample"]))

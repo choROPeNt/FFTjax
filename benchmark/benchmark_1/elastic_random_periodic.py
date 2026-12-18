@@ -45,20 +45,20 @@ import csv
 import time
 from typing import cast
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
+import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from generation.rve           import make_random_composite_rve
-from materialmodels.elastic   import LinearElasticIsotropic, TransverseIsotropic
-from problems.elastic         import solve_elastic, solve_elastic_batch
-from problems.utils.incremental import IncrementResult
-from problems.utils.loadcases import free_surface_control
-from problems.elastic         import ElasticIncrement
-from utils.io.xdmf_writer     import IncrementalWriter
-from solvers.batch            import batch_layout
-from utils.devices            import describe
+from fftjax.generation.rve           import make_random_composite_rve
+from fftjax.materialmodels.elastic   import LinearElasticIsotropic, TransverseIsotropic
+from fftjax.problems.elastic         import solve_elastic, solve_elastic_batch
+from fftjax.problems.utils.incremental import IncrementResult
+from fftjax.problems.utils.loadcases import free_surface_control
+from fftjax.problems.elastic         import ElasticIncrement
+from fftjax.utils.io.xdmf_writer     import IncrementalWriter
+from fftjax.solvers.batch            import batch_layout
+from fftjax.utils.devices            import describe
 
 jax.config.update("jax_enable_x64", True)
 
@@ -167,6 +167,7 @@ def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str, batch: in
     print(f"Grid: {n}   Domain: {tuple(f'{v:.4g}' for v in L)} mm")
 
     rows: list[dict] = []
+    label = "G_eff" if is_shear else "E_eff"
     for k, (sol, wall) in enumerate(solve_realizations(n, L, phase_raw_list, eps_bar, control, batch)):
         real_path = f"{case_dir}/{name}_real{k}"
         static = {"phase": np.asarray(phase_raw_list[k]).reshape(n).astype(np.float32)}
@@ -178,7 +179,6 @@ def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str, batch: in
         driven_eps = float(eps_bar_out[i, j])
         driven_sig = float(sigma_bar[i, j])
         modulus = driven_sig / (driven_eps if not is_shear else 2.0 * driven_eps)
-        label = "G_eff" if is_shear else "E_eff"
 
         print(f"  realization {k}: eps={driven_eps:.4e}  sigma={driven_sig:8.3f} MPa  "
               f"{label}={modulus:9.2f} MPa  converged={bool(sol.converged)}  "

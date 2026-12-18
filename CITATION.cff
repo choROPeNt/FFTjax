@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use FFTjax, please cite it as below."
+title: "FFTjax: differentiable, GPU-accelerated FFT-based homogenization of periodic microstructures in JAX"
+type: software
+authors:
+  - family-names: Düreth
+    given-names: Christian
+    affiliation: "TU Dresden"
+version: 0.1.0
+license: Apache-2.0
+repository-code: "https://github.com/choROPeNt/FFTjax"
+url: "https://choROPeNt.github.io/FFTjax/"
+keywords:
+  - FFT-based homogenization
+  - micromechanics
+  - JAX
+  - differentiable programming
+  - phase-field fracture

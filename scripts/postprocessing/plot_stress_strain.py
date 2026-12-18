@@ -12,6 +12,7 @@ import argparse
 import csv
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
@@ -22,14 +23,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-from utils.plotting import plasma_colors, save_figure, use_style  # noqa: E402
+from fftjax.utils.plotting import plasma_colors, save_figure, use_style  # noqa: E402
 
 VOIGT = {"xx": 0, "yy": 1, "zz": 2, "yz": 3, "xz": 4, "xy": 5}
 
 
 def read_curve(path: Path, k: int, matrix_id: int = 0) -> dict[str, np.ndarray]:
     rows = {key: [] for key in ("eps", "sig", "sig_m", "plastic_fraction", "alpha_m")}
-    with h5py.File(path, "r") as f:
+    with cast(Any, h5py.File(path, "r")) as f:   # h5py types f[key] too loosely to index
         incs = sorted(g for g in f if g.startswith("increment_"))
         phase = f[incs[0]]["phase"][()]
         matrix = phase == matrix_id
@@ -48,7 +49,7 @@ def read_curve(path: Path, k: int, matrix_id: int = 0) -> dict[str, np.ndarray]:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    p = argparse.ArgumentParser(description=(__doc__ or "").strip().splitlines()[0])
     p.add_argument("result", type=Path, help="solve_inelastic.py .h5 of one load case")
     p.add_argument("--component", default="xx", choices=list(VOIGT))
     a = p.parse_args()
