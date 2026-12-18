@@ -163,6 +163,9 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
         maxiter_helm=int(fcfg.get("maxiter_helm", 300)), eta=float(fcfg.get("eta", 0.0)),
         d_thres=float(fcfg.get("d_thres", 0.95)), toler_st_abs=float(fcfg.get("toler_st_abs", 1e-2)),
         toler_st_rel=float(fcfg.get("toler_st_rel", 1e-3)), maxiter_st=int(fcfg.get("maxiter_st", 200)),
+        rise_abort=int(fcfg.get("rise_abort", 0)),
+        warm_start=bool(fcfg.get("warm_start", False)),
+        accel_outer=bool(fcfg.get("accel_outer", False)),
         d_cap=float(fcfg.get("d_cap", 1.0)), eps_star=eps_star,
         toler_outer=None if fcfg.get("toler_outer") is None else float(fcfg["toler_outer"]))
     # Staggered accelerator (solvers.fixed_point.anderson): none | anderson | ngmres.
@@ -187,6 +190,7 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
                 dt_max=float(scfg.get("dt_max", 0.1)), factor_inc=float(scfg.get("factor_inc", 1.5)),
                 factor_dec=float(scfg.get("factor_dec", 0.5)), max_cutbacks=int(scfg.get("max_cutbacks", 5)),
                 max_steps=int(scfg.get("max_steps", 1000)), observers=[w, stats, stop],
+                snap_maxiter_st=int(fcfg.get("snap_maxiter_st", 0)),
                 **accel_kw, **solver_kw)
         except _Failed:
             pass

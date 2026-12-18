@@ -326,6 +326,10 @@ def main():
             toler_st_abs = float(fcfg.get("toler_st_abs", 1e-2)),
             toler_st_rel = float(fcfg.get("toler_st_rel", 1e-3)),
             maxiter_st   = int(fcfg.get("maxiter_st", 200)),
+            rise_abort   = int(fcfg.get("rise_abort", 0)),   # 0 = off; see solve_phasefield_fracture
+            snap_maxiter_st = int(fcfg.get("snap_maxiter_st", 0)),   # sweeps at dt_min; 0 = off
+            warm_start   = bool(fcfg.get("warm_start", False)),   # LS mechanics CG from the last sweep
+            accel_outer=bool(fcfg.get("accel_outer", False)),
             # Newton (mechanical) controls -- only used when a phase is a
             # stateful phase-field material, which is what makes
             # problems.phasefield_fracture switch to its nonlinear sub-solve. Harmless

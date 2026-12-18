@@ -309,6 +309,9 @@ def solve_phasefield_fracture(
     setup:        PhaseFieldFractureSetup | None = None,
     eps_star:     jnp.ndarray | None = None,
     toler_outer:  float | None = None,
+    rise_abort:   int = 0,
+    warm_start:   bool = False,
+    accel_outer:  bool = False,
 ) -> PhaseFieldFractureIncrement:
     """
     One staggered mechanics/phase-field increment. Per sweep: degraded tangent
@@ -347,6 +350,15 @@ def solve_phasefield_fracture(
     d_thres     : hybrid irreversibility threshold
     k_res       : residual stiffness; None gathers each material's k_res
     toler_st_abs, toler_st_rel, maxiter_st : staggered convergence
+    rise_abort  : give up on the increment (the stepper cuts back) once the
+                  staggered error has risen in this many consecutive sweeps and
+                  is above twice its minimum; 0 = off, only maxiter_st ends it
+    warm_start  : linear path, lippmann_schwinger: each mechanical CG starts from
+                  the previous sweep's (first: increment's) fluctuation and
+                  resolved free strains instead of zero. Same stopping test;
+                  results change within toler_lin (off: bit for bit as before)
+    accel_outer : lippmann_schwinger with stress-controlled components: Anderson
+                  on the outer loop that drives their mean stress to the goal
     d_cap       : damage ceiling (1.0 = AT2). Below 1 a conditioning
                   regularization that changes the model: a crack keeps
                   g(d_cap) = (1 - d_cap)^2 + k_res stiffness (6.3e-4 at 0.975),
@@ -428,7 +440,8 @@ def solve_phasefield_fracture(
         accelerator=accelerator, d_cap=d_cap, eps_init=eps_init,
         line_search=line_search, linear_solver=linear_solver,
         damage_bounds=damage_bounds, irreversibility=irreversibility, eps_star=eps_star,
-        toler_outer=toler_outer,
+        toler_outer=toler_outer, rise_abort=rise_abort, warm_start=warm_start,
+        accel_outer=accel_outer,
     )
 
 
@@ -447,6 +460,9 @@ def _staggered_loop(
     newton_kernels=None,
     eps_star=None,
     toler_outer=None,
+    rise_abort: int = 0,
+    warm_start: bool = False,
+    accel_outer: bool = False,
 ) -> PhaseFieldFractureIncrement:
     """
     The staggered loop shared by solve_phasefield_fracture (``early_exit``: Python break,
@@ -478,7 +494,8 @@ def _staggered_loop(
             "eps_star needs the linear (non-plastic) path with formulation='lippmann_schwinger', "
             f"got mechanics={mechanics!r}, formulation={formulation!r}")
     elastic_solver = (elastic_solver_from_op(formulation, n, elastic_op, xi_flat, control,
-                                             toler_lin, maxiter_cg, toler_outer=toler_outer)
+                                             toler_lin, maxiter_cg, toler_outer=toler_outer,
+                                             accel_outer=accel_outer)
                       if mechanics == "linear" else None)
     d_st = d_init
     H_st = H_init
@@ -512,6 +529,7 @@ def _staggered_loop(
 
     nr_stall = 0
     nr_diverged = 0
+    n_rise, err_last, err_min = 0, np.inf, np.inf
     mech_iterations = damage_iterations = 0
     for iter_st in range(1, maxiter_st + 1):
         with mon.stage("sweep", iter_st) as sw:
@@ -545,18 +563,30 @@ def _staggered_loop(
                 state_st = state_new
             else:
                 assert elastic_solver is not None
+                # Warm start (LS only): a sweep changes C_eff near the crack tip
+                # alone, yet a cold CG redoes the whole cell, and with free
+                # surfaces once per outer correction.
+                warm_kw = {}
+                if warm_start and isinstance(elastic_solver, LippmannSchwingerSolver):
+                    if delta_st is None:
+                        delta_st = jnp.zeros((3, 3, Nv), dtype=eps_bar.dtype)
+                        eps_bar_free_st = control_arr * eps_bar
+                    warm_kw = {"warm": (delta_st, eps_bar_free_st)}
                 if eps_star is None:
                     _, C_eff = pff_local_update(eps_prev, d_st)
-                    mech_sol = elastic_solver.solve(C_eff, eps_bar, stress_goal_arr)
+                    mech_sol = elastic_solver.solve(C_eff, eps_bar, stress_goal_arr, **warm_kw)
                 else:
                     # The Amor stress is 1-homogeneous in the elastic strain, so the
                     # tangent is also the secant: sigma = C_eff : eps - C_eff : eps*.
                     assert isinstance(elastic_solver, LippmannSchwingerSolver)
                     _, C_eff = pff_local_update(eps_prev - eps_star, d_st)
                     mech_sol = elastic_solver.solve(C_eff, eps_bar, stress_goal_arr,
-                                                    prestress=as_stiffness(C_eff).apply(eps_star))
+                                                    prestress=as_stiffness(C_eff).apply(eps_star),
+                                                    **warm_kw)
                 eps, sigma, delta = mech_sol.grad, mech_sol.flux, mech_sol.delta
                 eps_bar_cur, mech_status = mech_sol.grad_bar, mech_sol.status
+                if warm_kw:
+                    delta_st, eps_bar_free_st = delta, control_arr * eps_bar_cur
             eps_prev = eps
             converged_mech = mech_status.converged
             mech_iterations = mech_iterations + mech_status.iterations
@@ -652,6 +682,17 @@ def _staggered_loop(
                 # rejects and the stepper cuts back.
                 nr_stall = nr_stall + 1 if staggered_converged else 0
                 if nr_stall >= _NR_STALL_SWEEPS:
+                    break
+                # A rising error is the crack running at fixed load: a cutback converges
+                # in 1-2 sweeps where the attempt would burn maxiter_st (spr 288 runs:
+                # 14-63 % of the solve time). Twice the minimum spares a crack that
+                # grows and arrests (hex_small: 2.0e-2 -> 1.1e-1 in 7 rising sweeps, then
+                # converged; rise_abort <= 6 cuts that one back).
+                n_rise = n_rise + 1 if err_abs > err_last else 0
+                err_last, err_min = err_abs, min(err_min, err_abs)
+                if rise_abort and n_rise >= rise_abort and err_abs > 2.0 * err_min:
+                    mon.log("sweep", f"staggered error rose in {n_rise} consecutive sweeps "
+                                     f"({err_min:.2e} -> {err_abs:.2e}) -- giving up on the increment")
                     break
                 # A DIVERGED Newton is absorbing (each sweep warm-starts from the failed
                 # iterate) and never reaches the guard above: tangled 152^3 PP RVE ran 80+
@@ -889,6 +930,10 @@ def solve_phasefield_fracture_incremental(
     first_step:   int = 1,
     eps_star:     jnp.ndarray | None = None,
     toler_outer:  float | None = None,
+    rise_abort:   int = 0,
+    snap_maxiter_st: int = 0,
+    warm_start:   bool = False,
+    accel_outer:  bool = False,
 ) -> list[IncrementResult[PhaseFieldFractureIncrement]]:
     """
     solve_phasefield_fracture, load-stepped via problems.utils.incremental (as solve_elastic).
@@ -898,6 +943,11 @@ def solve_phasefield_fracture_incremental(
     ``observers``, once per accepted increment: cutback attempts must all
     start from the last accepted state. The damage viscosity step is the
     actual increment ``t - t_prev``, not ``dt_step``.
+
+    ``snap_maxiter_st`` > 0 (automatic stepping): an increment at ``dt_min`` gets
+    this many sweeps instead of ``maxiter_st`` and no ``rise_abort``, so an
+    unstable crack runs to arrest at fixed load once the cutbacks have located
+    its onset; 0 = off (the stepper raises there).
 
     Parameters as solve_phasefield_fracture plus the load-stepping arguments and
     ``observers`` of solve_elastic; ``dt_step`` is the load increment
@@ -945,19 +995,30 @@ def solve_phasefield_fracture_incremental(
         linear_solver=linear_solver)
 
     def solve_fn(t: float) -> PhaseFieldFractureIncrement:
+        # Snap step: at the dt floor a cutback cannot help any more (the load is
+        # resolved to dt_min), so the unstable crack is left to run at fixed load
+        # until it arrests -- many sweeps, and no rise_abort (a running crack IS a
+        # rising error). A stable floor step still ends after its 1-2 sweeps.
+        dt_cur = t - _state["t_prev"]
+        snap = (snap_maxiter_st > 0 and stepping == "automatic"
+                and dt_cur <= dt_min * (1.0 + 1e-9))
+        if snap:
+            get_monitor().note(f"snap budget {snap_maxiter_st} sweeps", kind="solve")
         sol = solve_phasefield_fracture(
             n, L, phase, materials, t * eps_bar, l0, Gc, setup=setup,
             d_init=_state["d"], H_init=_state["H"],
             formulation=formulation, scheme=scheme, control=control, stress_goal=stress_goal,
             toler_lin=toler_lin, maxiter_cg=maxiter_cg,
             toler_helm=toler_helm, maxiter_helm=maxiter_helm,
-            eta=eta, dt=t - _state["t_prev"], d_thres=d_thres, k_res=k_res,
-            toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
+            eta=eta, dt=dt_cur, d_thres=d_thres, k_res=k_res,
+            toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel,
+            maxiter_st=snap_maxiter_st if snap else maxiter_st,
             state_init=_state["plastic"], toler_nr=toler_nr, maxiter_nr=maxiter_nr,
             line_search=line_search, linear_solver=linear_solver,
             damage_bounds=damage_bounds, irreversibility=irreversibility,
             accelerator=accel, d_cap=d_cap, eps_init=_state["eps"], eps_star=eps_star,
-            toler_outer=toler_outer,
+            toler_outer=toler_outer, rise_abort=0 if snap else rise_abort,
+            warm_start=warm_start, accel_outer=accel_outer,
         )
         if accel is not None:
             get_monitor().note(f"accel={accel.n_accelerated}/{accel.n_steps}  rej={accel.n_rejected}",
