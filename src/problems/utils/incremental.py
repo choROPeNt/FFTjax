@@ -223,7 +223,8 @@ def solve_automatic(
     """
     Adaptive step from ``t_start`` to 1: grown by ``factor_inc`` after a
     converged increment (capped at ``dt_max``), cut by ``factor_dec`` and
-    retried up to ``max_cutbacks`` times otherwise (floored at ``dt_min``).
+    retried up to ``max_cutbacks`` times otherwise (floored at ``dt_min``; a
+    failure at the floor is not retried).
     Only accepted increments are observed. Raises RuntimeError when the
     cutbacks or ``max_steps`` (increments taken in this call) run out.
 
@@ -258,15 +259,21 @@ def solve_automatic(
                     if _require_concrete(converged, "automatic"):
                         break
                     dt_failed, dt = dt, max(dt * factor_dec, dt_min)
+                    # A retry at the floor is the same solve again (solve_fn restarts
+                    # from the accepted state): it cannot converge either.
+                    at_floor = dt_failed <= dt_min
                     # At the default level: otherwise a run of cutbacks reads
                     # as one very slow increment.
                     mon.log("increment", f"cutback: t={t_trial:.5f} not converged, "
-                                         + (f"retrying dt {dt_failed:.5f} -> {dt:.5f}"
+                                         + ("dt at the floor" if at_floor else
+                                            f"retrying dt {dt_failed:.5f} -> {dt:.5f}"
                                             if attempt < max_cutbacks else "no cutbacks left"))
+                    if at_floor:
+                        break
 
                 if not converged:
                     raise RuntimeError(
-                        f"Increment {step} did not converge after {max_cutbacks} cutbacks "
+                        f"Increment {step} did not converge after {attempt} cutbacks "
                         f"at t={t:.4f} (dt floored at {dt_min})"
                     )
 

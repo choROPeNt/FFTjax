@@ -24,7 +24,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-from problems.utils.incremental import solve_fixed, solve_path, solve_stepping
+from problems.utils.incremental import solve_automatic, solve_fixed, solve_path, solve_stepping
 from utils.monitor import Monitor, get_monitor
 
 
@@ -116,3 +116,18 @@ def test_traced_converged():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_automatic_no_retry_at_dt_floor():
+    """A failure at dt_min is not retried: the retry would be the same solve."""
+    calls = []
+
+    def solve_fn(t):
+        calls.append(t)
+        return _Sol(t=t, converged=False)
+
+    with pytest.raises(RuntimeError, match="dt floored"):
+        solve_automatic(solve_fn, dt_init=0.1, dt_min=0.025, dt_max=0.1,
+                        factor_dec=0.5, max_cutbacks=5)
+    # 0.1 -> 0.05 -> 0.025 (floor), then stop: 3 attempts, not 6.
+    assert calls == pytest.approx([0.1, 0.05, 0.025])
