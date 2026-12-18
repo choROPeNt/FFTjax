@@ -87,7 +87,8 @@ def main() -> None:
     cmap = plt.get_cmap("plasma").copy()
     cmap.set_bad("0.85")
     vmax = np.quantile(alpha.compressed(), 0.99)
-    im = ax[2].imshow(alpha.T, origin="lower", cmap=cmap, vmin=0.0, vmax=vmax)
+    # The file stores (z, y, x): rows are y, columns x, as ParaView shows it.
+    im = ax[2].imshow(alpha, origin="lower", cmap=cmap, vmin=0.0, vmax=vmax)
     fig.colorbar(im, ax=ax[2], fraction=0.046, pad=0.04, label=r"$\alpha$ [-] (99th pct. cap)")
     ax[2].set_xticks([])
     ax[2].set_yticks([])

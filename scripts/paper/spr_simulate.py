@@ -206,12 +206,16 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
 
 # ---- driver -----------------------------------------------------------------
 
-def peak(results) -> dict:
-    """E22 from the first increment, eps_f and sigma_f at the peak of <sigma_xx>."""
+def peak(sol0, results) -> dict:
+    """E22 as the secant from step 0 to the first increment, eps_f and sigma_f at the peak
+    of <sigma_xx>. From step 0, not the origin: after cure the unloaded cell carries a
+    residual mean stress, and sigma / eps of the first increment is then not a stiffness."""
     eps = np.array([float(r.solution.eps_bar[0, 0]) for r in results])
     sig = np.array([float(jnp.mean(r.solution.sigma[0, 0])) for r in results])
+    eps0, sig0 = float(jnp.mean(sol0.eps[0, 0])), float(jnp.mean(sol0.sigma[0, 0]))
     k = int(np.argmax(sig))
-    return {"E22": sig[0] / eps[0], "eps_f": eps[k], "sigma_f": sig[k], "peak_step": results[k].step,
+    return {"E22": (sig[0] - sig0) / (eps[0] - eps0), "eps_f": eps[k], "sigma_f": sig[k],
+            "peak_step": results[k].step,
             "peak_interior": k < len(results) - 1}
 
 
@@ -320,7 +324,7 @@ def main() -> int:
             t0 = time.perf_counter()
             sol0, results, unstable = run_fracture(fcfg, n, L, phase, materials, l0, eps_star, sdir / "fracture")
             row["wall_fracture"] = time.perf_counter() - t0
-            pk = peak(results)
+            pk = peak(sol0, results)
             write_curve(sdir / "fracture_curve.csv", sol0, results)
             converged = all(bool(r.solution.converged) for r in results)
             row.update(d_max_0=float(jnp.max(sol0.d)), increments=len(results),

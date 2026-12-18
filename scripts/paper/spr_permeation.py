@@ -86,18 +86,21 @@ def chosen(steps, every: int) -> list[int]:
     return sorted(set(range(0, len(steps), every)) | set(range(k, len(steps))))
 
 
-def permeability(solver, K_flat: np.ndarray):
-    """(P_eff (3, 3), iterations (3,), converged, y-solution): column j from a unit gradient along j."""
+def permeability(solver, K_flat: np.ndarray, warm=None):
+    """(P_eff (3, 3), iterations (3,), converged, y-solution, starts): column j from a unit
+    gradient along j. ``warm``: the ``starts`` of an earlier call on a nearby K (a lower
+    contrast, the previous increment), the CG start per direction; None = from zero."""
     K = jnp.asarray(K_flat)[None, None, :] * EYE[:, :, None]
-    P, it, ok, sol = np.zeros((3, 3)), [], True, None
+    P, it, ok, sol, starts = np.zeros((3, 3)), [], True, None, []
     for j in range(3):
-        s = solver.solve(K, EYE[j])
+        s = solver.solve(K, EYE[j], warm=None if warm is None else warm[j])
         P[:, j] = -np.asarray(jnp.mean(s.flux, axis=1))
         it.append(int(s.status.iterations))
         ok = ok and bool(s.status.converged)
+        starts.append((s.potential, s.grad_bar))
         if j == 1:
             sol = s
-    return P, tuple(it), ok, sol
+    return P, tuple(it), ok, sol, starts
 
 
 def main() -> None:
@@ -136,12 +139,19 @@ def main() -> None:
         base = P_phase[phase.reshape(-1)]
         # Cracks open in every non-fiber phase: matrix and interphase (debonding).
         polymer = (phase != FIBER).reshape(-1)
-        P0, it0, ok0, _ = permeability(solver, base)
+        P0, it0, ok0, _, start0 = permeability(solver, base)
         print(f"  uncracked: P_xx {P0[0, 0]:.4g}  P_yy {P0[1, 1]:.4g}  P_zz {P0[2, 2]:.4g}  "
               f"it {it0}  converged {ok0}")
 
         rows = []
         t_all = time.perf_counter()
+        # Warm starts (permeation.warm_start, default on). Direct solves: the first
+        # contrast of an increment from the last cracked increment at that contrast (the
+        # uncracked cell before any), each further contrast from the one below it. Crack
+        # network solves: floor f1 from the previous increment, f2 from f1.
+        use_warm = bool(pcfg.get("warm_start", True))
+        last_direct = start0 if use_warm else None
+        last_G = None
 
         def row(inc, t, sig, h, c, method, connected, P, it, ok):
             r = {"increment": inc, "eps_xx": t * eps_xx, "sigma_xx": sig,
@@ -166,8 +176,13 @@ def main() -> None:
                     print(f"  inc {inc:4d}  eps {100 * t * eps_xx:.3f} %  sigma {sig:6.2f}  no crack", flush=True)
                     continue
                 line = []
-                for c in contrasts:
-                    P, it, ok, s = permeability(solver, base + h * (c - base))
+                chain = last_direct
+                for k_c, c in enumerate(contrasts):
+                    P, it, ok, s, chain_new = permeability(solver, base + h * (c - base), chain)
+                    if use_warm:
+                        chain = chain_new
+                        if k_c == 0:
+                            last_direct = chain_new
                     row(inc, t, sig, h, c, "direct", "", P, it, ok)
                     line.append(f"c {c:.0e}: {P[0, 0]:.4g}/{P[1, 1]:.4g} ({it[1]} it{'' if ok else ' NOT CONV'})")
                     if c == max(contrasts):
@@ -179,8 +194,10 @@ def main() -> None:
                             "crack_indicator": h.reshape(n).astype(np.float32),
                             "damage": d.reshape(n).astype(np.float32)}, time=t * eps_xx)
                 f1, f2 = G_floor, G_floor / 10.0
-                PG1, it1, ok1, _ = permeability(solver, np.maximum(h, f1))
-                PG2, itG, ok2, _ = permeability(solver, np.maximum(h, f2))
+                PG1, it1, ok1, _, startG = permeability(solver, np.maximum(h, f1), last_G)
+                PG2, itG, ok2, _, _ = permeability(solver, np.maximum(h, f2), startG if use_warm else None)
+                if use_warm:
+                    last_G = startG
                 okG = ok1 and ok2
                 # Floor subtracted from the diagonal, then linear in f to f = 0.
                 g1, g2 = PG1 - f1 * np.eye(3), PG2 - f2 * np.eye(3)
