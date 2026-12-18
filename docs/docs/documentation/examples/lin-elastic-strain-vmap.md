@@ -53,7 +53,7 @@ load_case_labels = ["xy shear", "uniaxial x", "uniaxial y"]
 def solve_one(eps_bar):
     return solve_elastic(
         n, L, phase, materials, eps_bar,
-        scheme="rotated", toler_lin=1e-6, maxiter=1000,
+        scheme="rotated", toler_lin=1e-6, maxiter_lin=1000,
     )
 
 solve_batch = jax.jit(jax.vmap(solve_one))

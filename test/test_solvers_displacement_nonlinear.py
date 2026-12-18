@@ -76,7 +76,7 @@ def linear_local_update(eps_field, state):
 
 def plastic_local_update(eps_field, state) -> tuple[jnp.ndarray, Any, Any]:
     eps_p_field, alpha_field = state
-    sigma_pl, C_pl, (eps_p_new, alpha_new) = matrix_pl.stress_and_tangent_field(eps_field, eps_p_field, alpha_field)
+    sigma_pl, C_pl, (eps_p_new, alpha_new) = matrix_pl.stress_and_tangent_field(eps_field, (eps_p_field, alpha_field))
     sigma_el = jnp.einsum("ijkl,klm->ijm", C_fiber, eps_field)
     C_el = tensor4_to_mandel(C_fiber)[..., None]   # C_pl is a (6, 6, Nv) Mandel tangent
     is_matrix = (phase == 0)
@@ -110,7 +110,7 @@ def plastic_solve():
 
 def test_linear_reproduction():
     eps_lin, _, _, _, status = solve_displacement_based(
-        n, C_field, xi_flat, eps_bar, NO_CONTROL, jnp.zeros((3, 3)), toler_lin=1e-10, maxiter=2000)
+        n, C_field, xi_flat, eps_bar, NO_CONTROL, jnp.zeros((3, 3)), toler_lin=1e-10, maxiter_lin=2000)
     assert bool(status.converged)
     eps_nl, _, _, converged, _ = solve_displacement_based_nonlinear(
         n, xi_flat, eps_bar, linear_local_update, state_init=None,
@@ -148,7 +148,7 @@ def test_returned_state_is_one_return_mapping(plastic_solve):
 def test_mixed_bc_linear_reproduction():
     eps_bar_mixed = jnp.zeros((3, 3)).at[0, 0].set(1.0e-3)
     eps_lin, _, _, eps_bar_lin, status = solve_displacement_based(
-        n, C_field, xi_flat, eps_bar_mixed, control_mixed, jnp.zeros((3, 3)), toler_lin=1e-10, maxiter=2000)
+        n, C_field, xi_flat, eps_bar_mixed, control_mixed, jnp.zeros((3, 3)), toler_lin=1e-10, maxiter_lin=2000)
     assert bool(status.converged)
     eps_nl, _, _, converged, _ = solve_displacement_based_nonlinear(
         n, xi_flat, eps_bar_mixed, linear_local_update, state_init=None,
@@ -249,7 +249,7 @@ def test_compiled_kernels_reused():
             local_args=(scale,), kernels=kern)
         eps_ref, _, _, _, status_ref = solve_displacement_based(
             n, C_field * scale[None, None, None, None, :], xi_flat, eps_bar, NO_CONTROL,
-            jnp.zeros((3, 3)), toler_lin=1e-10, maxiter=2000)
+            jnp.zeros((3, 3)), toler_lin=1e-10, maxiter_lin=2000)
         traces_after.append(traces["n"])
         assert converged and bool(status_ref.converged)
         assert float(jnp.max(jnp.abs(eps - eps_ref))) < 1e-8

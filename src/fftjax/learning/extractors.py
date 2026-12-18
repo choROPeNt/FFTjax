@@ -13,7 +13,7 @@ def effective_modulus(
     component: tuple[int, int] = (0, 0),
     eps0: float = 1.0e-3,
     toler_lin: float = 1e-6,
-    maxiter: int = 200,
+    maxiter_lin: int = 200,
 ) -> tuple[float, dict[int, float], bool]:
     """
     Engineering modulus E_ii and Poisson's ratios from one uniaxial test:
@@ -25,7 +25,7 @@ def effective_modulus(
     phase, materials, n, L : as solve_elastic
     component : (i, i); shear is not supported
     eps0      : applied strain
-    toler_lin, maxiter : CG tolerance and cap
+    toler_lin, maxiter_lin : CG tolerance and cap
 
     Returns
     -------
@@ -47,7 +47,7 @@ def effective_modulus(
     results = solve_elastic(
         n, L, phase, materials, eps_bar,
         formulation="displacement", control=control, stress_goal=stress_goal,
-        toler_lin=toler_lin, maxiter=maxiter,
+        toler_lin=toler_lin, maxiter_lin=maxiter_lin,
     )
     sol = results[0].solution
 

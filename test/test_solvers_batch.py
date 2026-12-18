@@ -72,11 +72,11 @@ def test_solve_elastic_batch_matches_sequential(rves):
     eps = jnp.zeros((3, 3)).at[1, 1].set(0.01)
     control = free_surface_control(1, 1)
     b = solve_elastic_batch(n, L, jnp.stack(phases), MATERIALS, eps, control=control,
-                            toler_lin=1e-8, maxiter=2000)
+                            toler_lin=1e-8, maxiter_lin=2000)
     assert b.sigma.shape == (3, 3, 3, np.prod(n))
     for k, p in enumerate(phases):
         r = solve_elastic(n, L, p, MATERIALS, eps, formulation="displacement", control=control,
-                          toler_lin=1e-8, maxiter=2000, n_devices=1)[0].solution
+                          toler_lin=1e-8, maxiter_lin=2000, n_devices=1)[0].solution
         np.testing.assert_allclose(b.sigma[k], r.sigma, rtol=0, atol=1e-10 * float(jnp.max(jnp.abs(r.sigma))))
         np.testing.assert_allclose(b.eps_bar[k], r.eps_bar, atol=1e-12)
         assert int(jnp.asarray(b.solution.status.iterations)[k]) == int(r.solution.status.iterations)

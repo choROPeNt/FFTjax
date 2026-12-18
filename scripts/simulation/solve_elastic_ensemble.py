@@ -47,7 +47,7 @@ from fftjax.problems.elastic import ElasticIncrement, solve_elastic_batch  # noq
 from fftjax.problems.utils.incremental import IncrementResult  # noqa: E402
 from fftjax.problems.utils.loadcases import free_surface_control  # noqa: E402
 from fftjax.solvers.batch import batch_layout  # noqa: E402
-from fftjax.utils.config import load_config  # noqa: E402
+from fftjax.utils.config import config_maxiter_lin, load_config  # noqa: E402
 from fftjax.utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
 
 # name -> (i, j, sign): driven component and its sign; i != j is an engineering shear.
@@ -118,7 +118,7 @@ def main() -> int:
     gcfg, ecfg = cfg["geometry"], cfg["elastic"]
     materials = [build_material(m, kind=MechanicalModel) for m in ecfg["materials"]]
     gamma = float(ecfg.get("strain", 0.01))
-    toler, maxiter = float(ecfg.get("toler_lin", 1e-6)), int(ecfg.get("maxiter_cg", 2000))
+    toler, maxiter_lin = float(ecfg.get("toler_lin", 1e-6)), config_maxiter_lin(ecfg, 2000)
     batch = int(args.batch or ecfg.get("batch", 8))
 
     ens = np.load(cfg["ensemble"])
@@ -154,7 +154,7 @@ def main() -> int:
             i, j, sign = CASES[case]
             res = solve_elastic_batch(n, L, phases, materials, eps_bar_for(i, j, sign * gamma),
                                       formulation="displacement", control=free_surface_control(i, j),
-                                      toler_lin=toler, maxiter=maxiter)
+                                      toler_lin=toler, maxiter_lin=maxiter_lin)
             jax.block_until_ready(res)
             for m, (k, row) in enumerate(zip(chunk, rows)):
                 sol = ElasticIncrement(jax.tree_util.tree_map(lambda x, m=m: x[m], res.solution))

@@ -26,6 +26,7 @@ from fftjax.materialmodels.assembly import (assemble_C_field,
                                      assemble_inelastic_pff_local_update,
                                      assemble_pff_driving_force,
                                      assemble_pff_local_update)
+from fftjax.materialmodels.base import has_history, is_damageable
 from fftjax.materialmodels.phasefield.degradation import Gc_field, k_res_field
 from fftjax.materialmodels.phasefield.driving_force import update_history_hybrid
 from fftjax.materialmodels.stiffness import as_stiffness
@@ -145,16 +146,15 @@ class PhaseFieldFractureIncrement(NamedTuple):
 def _has_plastic_pff(materials) -> bool:
     """
     Whether a material is a stateful phase-field material (plastic and
-    damageable), duck-typed on ``driving_force_field`` as the assembly layer
-    does; static.
+    damageable), as the assembly layer decides it; static.
     """
-    return any(hasattr(m, "driving_force_field") for m in materials)
+    return any((is_damageable(m) and has_history(m)) for m in materials)
 
 
 def _require_newton_compatible(formulation: str, materials) -> None:
     """Raise for the combinations the nonlinear mechanical path cannot do."""
     if formulation != "displacement":
-        names = [str(m) for m in materials if hasattr(m, "driving_force_field")]
+        names = [str(m) for m in materials if (is_damageable(m) and has_history(m))]
         raise ValueError(
             f"formulation={formulation!r} cannot be used with a stateful "
             f"phase-field material ({names[0]}) -- its mechanical sub-solve is "
@@ -183,10 +183,10 @@ class PhaseFieldFractureSetup(NamedTuple):
     elastic_op:       object | None    # reference Green operator / Galerkin projector
 
 
-def _setup_key(n, formulation, control, maxiter_cg, linear_solver):
+def _setup_key(n, formulation, control, maxiter_lin, linear_solver, n_devices):
     return (tuple(int(v) for v in n), formulation,
             tuple(tuple(int(c) for c in row) for row in control),
-            int(maxiter_cg), linear_solver)
+            int(maxiter_lin), linear_solver, n_devices)
 
 
 def prepare_phasefield_fracture(
@@ -199,8 +199,9 @@ def prepare_phasefield_fracture(
     formulation:   str = "lippmann_schwinger",
     scheme:        str = "rotated",
     control:       Tuple[Tuple[int, ...], ...] | None = None,
-    maxiter_cg:    int = 1000,
+    maxiter_lin:   int = 1000,
     linear_solver: str = "cg",
+    n_devices:     int | None = None,
 ) -> PhaseFieldFractureSetup:
     """
     Build once what every increment shares: material callables, frequency
@@ -238,8 +239,8 @@ def prepare_phasefield_fracture(
         # _staggered_loop's docstring for why not the default.
         C0 = assemble_C_field(materials, phase).mean()
         newton_kernels = build_newton_kernels(
-            n, nl_local_update, control=control, maxiter_lin=maxiter_cg,
-            linear_solver=linear_solver)
+            n, nl_local_update, control=control, maxiter_lin=maxiter_lin,
+            n_devices=n_devices, linear_solver=linear_solver)
         pff_local_update = pff_driving_force = None
     else:
         nl_local_update = nl_driving_force = state0 = C0 = newton_kernels = None
@@ -267,7 +268,7 @@ def prepare_phasefield_fracture(
         elastic_op = None
 
     return PhaseFieldFractureSetup(
-        key=_setup_key(n, formulation, control, maxiter_cg, linear_solver),
+        key=_setup_key(n, formulation, control, maxiter_lin, linear_solver, n_devices),
         mechanics=mechanics, nl_local_update=nl_local_update,
         nl_driving_force=nl_driving_force, state0=state0, C0=C0,
         newton_kernels=newton_kernels, pff_local_update=pff_local_update,
@@ -291,7 +292,7 @@ def solve_phasefield_fracture(
     control:      Tuple[Tuple[int, ...], ...] | None = None,
     stress_goal:  jnp.ndarray | None = None,
     toler_lin:    float = 1e-6,
-    maxiter_cg:   int = 1000,
+    maxiter_lin:   int = 1000,
     toler_helm:   float = 1e-4,
     maxiter_helm: int = 300,
     eta:          float = 0.0,
@@ -318,6 +319,7 @@ def solve_phasefield_fracture(
     warm_start:   bool = False,
     accel_outer:  bool = False,
     u_init:       jnp.ndarray | None = None,
+    n_devices:    int | None = None,
 ) -> PhaseFieldFractureIncrement:
     """
     One staggered mechanics/phase-field increment. Per sweep: degraded tangent
@@ -341,7 +343,7 @@ def solve_phasefield_fracture(
     scheme      : "standard" or "rotated"
     control     : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
     stress_goal : (3, 3) target stress, stress-controlled entries only
-    toler_lin, maxiter_cg    : mechanical CG tolerance and cap
+    toler_lin, maxiter_lin    : mechanical CG tolerance and cap
     toler_outer : lippmann_schwinger mixed-BC outer tolerance, relative to the
                   mean stress (None = the solver's 1e-6). Once a crack spans the
                   cell the mean stress is near zero and 1e-6 sits below what a
@@ -364,6 +366,8 @@ def solve_phasefield_fracture(
                   fluctuation and resolved free strains instead of zero. Same
                   stopping test; results change within toler_lin (off: bit for
                   bit as before)
+    n_devices   : device cap for domain decomposition (None = all); the bounded
+                  damage solve (damage_bounds="solve") stays on one device
     u_init      : (3, Nv) displacement fluctuation the first sweep's warm start
                   uses (displacement formulation; the last increment's
                   ``mechanics.potential``)
@@ -422,13 +426,13 @@ def solve_phasefield_fracture(
     if setup is None:
         setup = prepare_phasefield_fracture(
             n, L, phase, materials, Gc=Gc, k_res=k_res, formulation=formulation,
-            scheme=scheme, control=control, maxiter_cg=maxiter_cg,
-            linear_solver=linear_solver)
-    elif setup.key != _setup_key(n, formulation, control, maxiter_cg, linear_solver):
+            scheme=scheme, control=control, maxiter_lin=maxiter_lin,
+            linear_solver=linear_solver, n_devices=n_devices)
+    elif setup.key != _setup_key(n, formulation, control, maxiter_lin, linear_solver, n_devices):
         raise ValueError(
             "setup was prepared for a different problem than this call: "
-            f"(n, formulation, control, maxiter_cg, linear_solver) = {setup.key}, "
-            f"called with {_setup_key(n, formulation, control, maxiter_cg, linear_solver)}")
+            f"(n, formulation, control, maxiter_lin, linear_solver, n_devices) = {setup.key}, "
+            f"called with {_setup_key(n, formulation, control, maxiter_lin, linear_solver, n_devices)}")
     if setup.mechanics == "newton" and state_init is None:
         state_init = setup.state0
 
@@ -438,7 +442,7 @@ def solve_phasefield_fracture(
         xi_flat=setup.xi_flat, k_res_arr=setup.k_res_arr,
         Gc=setup.Gc, elastic_op=setup.elastic_op,
         eps_bar=eps_bar, d_init=d_init, H_init=H_init,
-        toler_lin=toler_lin, maxiter_cg=maxiter_cg,
+        toler_lin=toler_lin, maxiter_lin=maxiter_lin,
         toler_helm=toler_helm, maxiter_helm=maxiter_helm,
         eta=eta, dt=dt, d_thres=d_thres,
         toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
@@ -451,7 +455,7 @@ def solve_phasefield_fracture(
         line_search=line_search, linear_solver=linear_solver,
         damage_bounds=damage_bounds, irreversibility=irreversibility, eps_star=eps_star,
         toler_outer=toler_outer, rise_abort=rise_abort, warm_start=warm_start,
-        accel_outer=accel_outer, u_init=u_init,
+        accel_outer=accel_outer, u_init=u_init, n_devices=n_devices,
     )
 
 
@@ -459,7 +463,7 @@ def _staggered_loop(
     n, l0, formulation, control, stress_goal_arr,
     pff_local_update, pff_driving_force, xi_flat, k_res_arr, Gc, elastic_op,
     eps_bar, d_init, H_init,
-    toler_lin, maxiter_cg, toler_helm, maxiter_helm, eta, dt, d_thres,
+    toler_lin, maxiter_lin, toler_helm, maxiter_helm, eta, dt, d_thres,
     toler_st_abs, toler_st_rel, maxiter_st, early_exit: bool,
     mechanics: str = "linear",
     nl_local_update=None, nl_driving_force=None, state_init=None,
@@ -474,6 +478,7 @@ def _staggered_loop(
     warm_start: bool = False,
     accel_outer: bool = False,
     u_init=None,
+    n_devices: int | None = None,
 ) -> PhaseFieldFractureIncrement:
     """
     The staggered loop shared by solve_phasefield_fracture (``early_exit``: Python break,
@@ -505,8 +510,8 @@ def _staggered_loop(
             "eps_star needs the linear (non-plastic) path with formulation='lippmann_schwinger', "
             f"got mechanics={mechanics!r}, formulation={formulation!r}")
     elastic_solver = (elastic_solver_from_op(formulation, n, elastic_op, xi_flat, control,
-                                             toler_lin, maxiter_cg, toler_outer=toler_outer,
-                                             accel_outer=accel_outer)
+                                             toler_lin, maxiter_lin, n_devices=n_devices,
+                                             toler_outer=toler_outer, accel_outer=accel_outer)
                       if mechanics == "linear" else None)
     d_st = d_init
     H_st = H_init
@@ -557,12 +562,12 @@ def _staggered_loop(
                 eps, sigma, state_new, converged_mech, iter_nr, res_nr = (
                     solve_displacement_based_nonlinear(
                         n, xi_flat, eps_bar, nl_local_update, state_init,
-                        toler_lin=toler_lin, maxiter_lin=maxiter_cg,
+                        toler_lin=toler_lin, maxiter_lin=maxiter_lin,
                         toler_nr=toler_nr, maxiter_nr=maxiter_nr, C0=C0,
                         delta_init=delta_st, eps_bar_free_init=eps_bar_free_st,
                         control=control, stress_goal=stress_goal_arr,
                         line_search=line_search, return_residual=True,
-                        linear_solver=linear_solver,
+                        linear_solver=linear_solver, n_devices=n_devices,
                         local_args=(d_st,), kernels=newton_kernels,
                         state_on_failure="trial",
                     )
@@ -647,14 +652,14 @@ def _staggered_loop(
                 # Bound-constrained minimizer over floor <= d <= d_cap, from the current iterate.
                 d_picard, damage = solve_damage_helmholtz_bounded(
                     H_st, xi_flat, n, l0, Gc, d_init, floor, d_cap,
-                    toler_cg=toler_helm, maxiter=maxiter_helm, eta=eta, dt=dt,
+                    toler_lin=toler_helm, maxiter_lin=maxiter_helm, eta=eta, dt=dt,
                     k=k_res_arr, x0=d_prev_st,
                 )
             else:
                 d_picard, damage = solve_damage_helmholtz_cg(
                     H_st, xi_flat, n, l0, Gc, d_init,
-                    toler_cg=toler_helm, maxiter=maxiter_helm, eta=eta, dt=dt, k=k_res_arr,
-                    d_floor=floor,
+                    toler_lin=toler_helm, maxiter_lin=maxiter_helm, eta=eta, dt=dt, k=k_res_arr,
+                    n_devices=n_devices, d_floor=floor,
                 )
 
                 # Cap before the iterate, so fixed point and accelerator see the capped map.
@@ -774,7 +779,7 @@ def solve_phasefield_fracture_fixed(
     control:      Tuple[Tuple[int, ...], ...] | None = None,
     stress_goal:  jnp.ndarray | None = None,
     toler_lin:    float = 1e-6,
-    maxiter_cg:   int = 1000,
+    maxiter_lin:   int = 1000,
     toler_helm:   float = 1e-4,
     maxiter_helm: int = 300,
     eta:          float = 0.0,
@@ -836,7 +841,7 @@ def solve_phasefield_fracture_fixed(
         pff_local_update=pff_local_update, pff_driving_force=pff_driving_force, xi_flat=xi_flat, k_res_arr=k_res_arr,
         Gc=Gc, elastic_op=elastic_op,
         eps_bar=eps_bar, d_init=d_init, H_init=H_init,
-        toler_lin=toler_lin, maxiter_cg=maxiter_cg,
+        toler_lin=toler_lin, maxiter_lin=maxiter_lin,
         toler_helm=toler_helm, maxiter_helm=maxiter_helm,
         eta=eta, dt=dt, d_thres=d_thres,
         toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
@@ -860,7 +865,7 @@ def solve_phasefield_fracture_incremental_fixed(
     control:      Tuple[Tuple[int, ...], ...] | None = None,
     stress_goal:  jnp.ndarray | None = None,
     toler_lin:    float = 1e-6,
-    maxiter_cg:   int = 1000,
+    maxiter_lin:   int = 1000,
     toler_helm:   float = 1e-4,
     maxiter_helm: int = 300,
     eta:          float = 0.0,
@@ -893,7 +898,7 @@ def solve_phasefield_fracture_incremental_fixed(
         sol = solve_phasefield_fracture_fixed(
             n, L, phase, materials, t * eps_bar, l0, Gc, d, H,
             formulation=formulation, scheme=scheme, control=control, stress_goal=stress_goal,
-            toler_lin=toler_lin, maxiter_cg=maxiter_cg,
+            toler_lin=toler_lin, maxiter_lin=maxiter_lin,
             toler_helm=toler_helm, maxiter_helm=maxiter_helm,
             eta=eta, dt=dt_actual, d_thres=d_thres, k_res=k_res,
             toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
@@ -920,7 +925,7 @@ def solve_phasefield_fracture_incremental(
     control:      Tuple[Tuple[int, ...], ...] | None = None,
     stress_goal:  jnp.ndarray | None = None,
     toler_lin:    float = 1e-6,
-    maxiter_cg:   int = 1000,
+    maxiter_lin:   int = 1000,
     toler_helm:   float = 1e-4,
     maxiter_helm: int = 300,
     eta:          float = 0.0,
@@ -958,6 +963,7 @@ def solve_phasefield_fracture_incremental(
     snap_maxiter_st: int = 0,
     warm_start:   bool = False,
     accel_outer:  bool = False,
+    n_devices:    int | None = None,
 ) -> list[IncrementResult[PhaseFieldFractureIncrement]]:
     """
     solve_phasefield_fracture, load-stepped via problems.utils.incremental (as solve_elastic).
@@ -1016,8 +1022,8 @@ def solve_phasefield_fracture_incremental(
 
     setup = prepare_phasefield_fracture(
         n, L, phase, materials, Gc=Gc, k_res=k_res, formulation=formulation,
-        scheme=scheme, control=control, maxiter_cg=maxiter_cg,
-        linear_solver=linear_solver)
+        scheme=scheme, control=control, maxiter_lin=maxiter_lin,
+        linear_solver=linear_solver, n_devices=n_devices)
 
     def solve_fn(t: float) -> PhaseFieldFractureIncrement:
         # Snap step: at the dt floor a cutback cannot help any more (the load is
@@ -1033,7 +1039,7 @@ def solve_phasefield_fracture_incremental(
             n, L, phase, materials, t * eps_bar, l0, Gc, setup=setup,
             d_init=_state["d"], H_init=_state["H"],
             formulation=formulation, scheme=scheme, control=control, stress_goal=stress_goal,
-            toler_lin=toler_lin, maxiter_cg=maxiter_cg,
+            toler_lin=toler_lin, maxiter_lin=maxiter_lin,
             toler_helm=toler_helm, maxiter_helm=maxiter_helm,
             eta=eta, dt=dt_cur, d_thres=d_thres, k_res=k_res,
             toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel,
@@ -1044,6 +1050,7 @@ def solve_phasefield_fracture_incremental(
             accelerator=accel, d_cap=d_cap, eps_init=_state["eps"], eps_star=eps_star,
             toler_outer=toler_outer, rise_abort=0 if snap else rise_abort,
             warm_start=warm_start, accel_outer=accel_outer, u_init=_state["u"],
+            n_devices=n_devices,
         )
         if accel is not None:
             get_monitor().note(f"accel={accel.n_accelerated}/{accel.n_steps}  rej={accel.n_rejected}",
@@ -1061,7 +1068,7 @@ def solve_phasefield_fracture_incremental(
             _state["plastic"] = (sol.eps_p, sol.alpha, sol.W_p)
 
     return solve_stepping(
-        solve_fn, stepping, [advance, *observers], dt=dt_step,
+        solve_fn, stepping, [advance, *observers], dt_step=dt_step,
         dt_init=dt_init, dt_min=dt_min, dt_max=dt_max, factor_inc=factor_inc,
         factor_dec=factor_dec, max_cutbacks=max_cutbacks, max_steps=max_steps,
         **({"t_start": t_start, "first_step": first_step} if stepping == "automatic" else {}),

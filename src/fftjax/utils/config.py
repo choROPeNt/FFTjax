@@ -84,3 +84,15 @@ def load_config(path: str | Path) -> dict:
         cfg = _walk(cfg, cfg)   # type: ignore[assignment]
 
     return cfg
+
+
+def config_maxiter_lin(block: dict, default: int) -> int:
+    """
+    ``maxiter_lin`` (linear-solve iteration cap) of a solver config block. The
+    keys it replaced, ``maxiter_cg`` and ``maxiter``, are still read so that
+    older configs keep their setting instead of silently getting the default.
+    """
+    for key in ("maxiter_lin", "maxiter_cg", "maxiter"):
+        if key in block:
+            return int(block[key])
+    return int(default)

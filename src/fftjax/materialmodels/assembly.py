@@ -6,7 +6,7 @@ from typing import Any, cast
 import jax
 import jax.numpy as jnp
 
-from fftjax.materialmodels.base import MechanicalModel, TransportModel
+from fftjax.materialmodels.base import MechanicalModel, TransportModel, has_history, is_damageable
 from fftjax.materialmodels.phasefield.degradation import degradation_at2
 from fftjax.materialmodels.phasefield.driving_force import strain_energy_split
 from fftjax.materialmodels.stiffness import MandelStiffness, PhaseStiffness
@@ -121,8 +121,8 @@ def assemble_local_update(materials: Sequence[MechanicalModel], phase: jnp.ndarr
     ``local_update(eps_field, state) -> (sigma, C_tan, new_state)`` for
     ``solve_displacement_based_nonlinear``.
 
-    Stateful materials are those with ``stress_and_tangent_field(eps,
-    eps_p, alpha)`` (e.g. J2Plasticity, DruckerPrager); the rest are elastic.
+    Stateful materials are StatefulMechanicalModels with history (J2Plasticity,
+    DruckerPrager: state ``(eps_p, alpha)``); the rest are elastic.
     One shared ``(eps_p, alpha)`` state spans the grid; each material updates
     only its own phase's voxels.
 
@@ -147,7 +147,7 @@ def assemble_local_update(materials: Sequence[MechanicalModel], phase: jnp.ndarr
 
         for i, m in enumerate(cast(Sequence[Any], materials)):
             mask = (phase == i)
-            if hasattr(m, "driving_force_field"):
+            if is_damageable(m):
                 raise TypeError(
                     f"materials[{i}] ({m}) is a phase-field material: its stress "
                     "depends on the damage field, which this combinator has no "
@@ -157,9 +157,9 @@ def assemble_local_update(materials: Sequence[MechanicalModel], phase: jnp.ndarr
                     "(problems.phasefield_fracture), or swap the material for a plain "
                     "DruckerPrager if damage is not wanted"
                 )
-            if hasattr(m, "stress_and_tangent_field"):
+            if has_history(m):
                 sigma_i, C_i, (eps_p_i, alpha_i) = m.stress_and_tangent_field(
-                    eps_field, eps_p_field, alpha_field
+                    eps_field, (eps_p_field, alpha_field)
                 )
                 eps_p_out = jnp.where(mask, eps_p_i, eps_p_out)
                 alpha_out = jnp.where(mask, alpha_i, alpha_out)
@@ -180,7 +180,7 @@ def assemble_pff_local_update(materials: Sequence[MechanicalModel], phase: jnp.n
     """
     ``local_update(eps_field, d_field) -> (sigma, C_tan)`` for the phase-field staggered loop.
 
-    Materials with ``psi_split`` (PhaseFieldIsotropic) use their autodiff
+    Damageable models (PhaseFieldIsotropic) use their own
     ``stress_and_tangent_field``; others use ``degradation_at2(d) * C``.
 
     Parameters
@@ -200,17 +200,16 @@ def assemble_pff_local_update(materials: Sequence[MechanicalModel], phase: jnp.n
 
         for i, m in enumerate(cast(Sequence[Any], materials)):
             mask = (phase == i)
-            if hasattr(m, "driving_force_field"):
+            if is_damageable(m) and has_history(m):
                 raise TypeError(
                     f"materials[{i}] ({m}) is a stateful phase-field material "
-                    "(it carries plastic state), which this combinator cannot "
-                    "drive -- its stress_and_tangent_field takes (eps, d, eps_p, "
-                    "alpha, W_p), not (eps, d). Use "
+                    "(it carries plastic state), which this combinator has no "
+                    "state to give. Use "
                     "assemble_inelastic_pff_local_update, which problems.phasefield_fracture "
                     "selects automatically for such a material"
                 )
-            if hasattr(m, "psi_split"):
-                sigma_i, C_i, _psi_pos_i = m.stress_and_tangent_field(eps_field, d_field)
+            if is_damageable(m):
+                sigma_i, C_i, _ = m.stress_and_tangent_field(eps_field, (), d_field)
             else:
                 g = degradation_at2(d_field, k=m.k_res)
                 C_elastic = m.elastic_stiffness_tensor()
@@ -261,7 +260,7 @@ def assemble_inelastic_pff_local_update(
 ):
     """
     Callables for problems.phasefield_fracture when a phase is both plastic and damageable
-    (PhaseFieldDruckerPrager, duck-typed on ``driving_force_field``); other
+    (PhaseFieldDruckerPrager: damageable with history); other
     materials fall back and leave the plastic slots untouched, so phases mix
     freely.
 
@@ -281,17 +280,17 @@ def assemble_inelastic_pff_local_update(
 
         for i, m in enumerate(cast(Sequence[Any], materials)):
             mask = (phase == i)
-            if hasattr(m, "driving_force_field"):
+            if is_damageable(m) and has_history(m):
                 sigma_i, C_i, (eps_p_i, alpha_i, W_p_i) = m.stress_and_tangent_field(
-                    eps_field, d_field, eps_p_field, alpha_field, W_p_field
+                    eps_field, (eps_p_field, alpha_field, W_p_field), d_field
                 )
                 eps_p_out = jnp.where(mask, eps_p_i, eps_p_out)
                 alpha_out = jnp.where(mask, alpha_i, alpha_out)
                 W_p_out   = jnp.where(mask, W_p_i, W_p_out)
-            elif hasattr(m, "psi_split"):
+            elif is_damageable(m):
                 # PhaseFieldIsotropic-style: damage but no plastic state, so
                 # its state slots stay exactly as they came in.
-                sigma_i, C_i, _psi_pos_i = m.stress_and_tangent_field(eps_field, d_field)
+                sigma_i, C_i, _ = m.stress_and_tangent_field(eps_field, (), d_field)
             else:
                 # Plain elastic: uniform AT2 degradation of a constant
                 # stiffness, identical to assemble_pff_local_update's fallback.
@@ -305,17 +304,15 @@ def assemble_inelastic_pff_local_update(
         return sigma, MandelStiffness(C_tan), (eps_p_out, alpha_out, W_p_out)
 
     def driving_force(eps_field, state):
-        eps_p_field, _alpha_field, W_p_field = state
         drive   = jnp.zeros(Nv)
         psi_pos = jnp.zeros(Nv)
 
         for i, m in enumerate(cast(Sequence[Any], materials)):
             mask = (phase == i)
-            if hasattr(m, "driving_force_field"):
+            if is_damageable(m) and has_history(m):
                 # Evaluated on the ELASTIC strain, and carrying the plastic
                 # work -- the material owns both, since only it knows beta_p.
-                drive_i, psi_pos_i = m.driving_force_field(
-                    eps_field, eps_p_field, W_p_field)
+                drive_i, psi_pos_i = m.driving_force_field(eps_field, state)
             else:
                 # No plastic strain in this phase, so elastic strain IS the
                 # total strain and psi_pos alone drives the crack.

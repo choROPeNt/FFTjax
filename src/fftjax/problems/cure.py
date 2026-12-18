@@ -154,7 +154,7 @@ class RVEHeat:
     the surrounding part that keeps <c theta> = 0. SI units (L in m).
     """
 
-    def __init__(self, n, L_m, phase, resin, fiber: dict, fiber_dir, toler_lin=1e-10, maxiter=1000,
+    def __init__(self, n, L_m, phase, resin, fiber: dict, fiber_dir, toler_lin=1e-10, maxiter_lin=1000,
                  n_devices: int | None = None):
         self.n, self.phase = n, jnp.asarray(phase)
         self.resin, self.fiber = resin, fiber
@@ -162,7 +162,7 @@ class RVEHeat:
         Nv = math.prod(n)
         self.K_fiber = jnp.broadcast_to(
             transverse_isotropic_tensor2(fiber["k_L"], fiber["k_T"], fiber_dir).reshape(3, 3, -1), (3, 3, Nv))
-        self.toler_lin, self.maxiter, self.n_devices = toler_lin, maxiter, n_devices
+        self.toler_lin, self.maxiter, self.n_devices = toler_lin, maxiter_lin, n_devices
 
     def step(self, theta0, alpha0, alpha1, T_bar0, T_bar1, dt):
         """theta at the step end, and the heat-solve status."""
@@ -177,7 +177,7 @@ class RVEHeat:
         Q = -jnp.mean(c * theta0 / dt + src)
         theta, *_, status = solve_backward_euler_step(
             self.n, K, c, self.xi, jnp.zeros(3), theta0, dt, src + Q,
-            toler_lin=self.toler_lin, maxiter=self.maxiter, n_devices=self.n_devices)
+            toler_lin=self.toler_lin, maxiter_lin=self.maxiter, n_devices=self.n_devices)
         return theta, status
 
 

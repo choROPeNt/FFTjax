@@ -97,9 +97,9 @@ def test_degenerate_strains(split, case):
 def test_miehe_compression_undegraded_tension_degraded():
     m = PhaseFieldIsotropic(E=E, nu=NU, Gc=2.7, k_res=1e-6, split="miehe")
     eps_c = jnp.asarray(-1e-3 * I)
-    np.testing.assert_allclose(m.stress(eps_c, jnp.array(1.0)), m.stress(eps_c, jnp.array(0.0)), rtol=1e-12)
+    np.testing.assert_allclose(m.stress(eps_c, (), jnp.array(1.0))[0], m.stress(eps_c, (), jnp.array(0.0))[0], rtol=1e-12)
     eps_t = jnp.asarray(np.diag([1e-3, -NU * 1e-3, -NU * 1e-3]))
-    s1, s0 = m.stress(eps_t, jnp.array(1.0)), m.stress(eps_t, jnp.array(0.0))
+    s1, s0 = m.stress(eps_t, (), jnp.array(1.0))[0], m.stress(eps_t, (), jnp.array(0.0))[0]
     assert abs(float(s1[0, 0])) < 1e-3 * abs(float(s0[0, 0]))
 
 

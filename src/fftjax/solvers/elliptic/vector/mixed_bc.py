@@ -146,9 +146,9 @@ def solve_mixed_bc_dc_identity(
     elastic_op:       FrequencyOperator,
     control:          Tuple[Tuple[int, ...], ...],
     eps_bar:          jnp.ndarray,
-    macro_stress_goal: jnp.ndarray,
+    stress_goal: jnp.ndarray,
     toler_lin:        float = 1e-4,
-    maxiter:          int = 1000,
+    maxiter_lin:          int = 1000,
     n_devices:      int | None = None,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
@@ -167,8 +167,8 @@ def solve_mixed_bc_dc_identity(
     elastic_op        : GreenOperatorBasic/Willot or GalerkinProjector
     control           : (3, 3) 0/1 mask, 1 = stress-controlled
     eps_bar           : (3, 3) macroscopic strain; stress-controlled entries ignored
-    macro_stress_goal : (3, 3) target stress; only stress-controlled entries used
-    toler_lin, maxiter: CG tolerance and iteration cap
+    stress_goal : (3, 3) target stress; only stress-controlled entries used
+    toler_lin, maxiter_lin: CG tolerance and iteration cap
     n_devices         : device cap for domain decomposition (None = all)
 
     Returns
@@ -183,23 +183,23 @@ def solve_mixed_bc_dc_identity(
         return _solve_mixed_bc_dc_identity_sharded(
             tuple(int(v) for v in n), C, elastic_op,
             tuple(tuple(int(c) for c in row) for row in control),
-            jnp.asarray(eps_bar), jnp.asarray(macro_stress_goal),
-            float(toler_lin), int(maxiter), resolved_n_devices,
+            jnp.asarray(eps_bar), jnp.asarray(stress_goal),
+            float(toler_lin), int(maxiter_lin), resolved_n_devices,
         )
 
     return _solve_mixed_bc_dc_identity_local(
-        C, elastic_op, jnp.asarray(eps_bar), jnp.asarray(macro_stress_goal), toler_lin,
+        C, elastic_op, jnp.asarray(eps_bar), jnp.asarray(stress_goal), toler_lin,
         tuple(int(v) for v in n), tuple(tuple(int(c) for c in row) for row in control),
-        int(maxiter),
+        int(maxiter_lin),
     )
 
 
 # Jitted for the same reason as the sharded body below: run eagerly, the CG
 # while_loop is retraced and recompiled on every call (FG slower on GPU than CPU,
 # benchmark_4 job 4657146). toler_lin stays traced.
-@partial(jax.jit, static_argnames=("n", "control", "maxiter"))
-def _solve_mixed_bc_dc_identity_local(C, elastic_op, eps_bar, macro_stress_goal, toler_lin,
-                                      n, control, maxiter):
+@partial(jax.jit, static_argnames=("n", "control", "maxiter_lin"))
+def _solve_mixed_bc_dc_identity_local(C, elastic_op, eps_bar, stress_goal, toler_lin,
+                                      n, control, maxiter_lin):
     """Single-device body of ``solve_mixed_bc_dc_identity``."""
     Nv = prod(n)
     control_arr = jnp.asarray(control, dtype=eps_bar.dtype)
@@ -213,12 +213,12 @@ def _solve_mixed_bc_dc_identity_local(C, elastic_op, eps_bar, macro_stress_goal,
         return gamma0(Cv).reshape(-1)
 
     eps0 = jnp.ones((3, 3, Nv)) * (eps_bar * (1.0 - control_arr))[:, :, None]
-    sg = jnp.ones((3, 3, Nv)) * macro_stress_goal[:, :, None]
+    sg = jnp.ones((3, 3, Nv)) * stress_goal[:, :, None]
     sigma0 = C.apply(eps0)
     bb = -gamma0(sigma0 - sg).reshape(-1)
 
     x0 = jnp.zeros_like(bb)
-    delta_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter)
+    delta_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter_lin)
 
     delta = delta_flat.reshape(3, 3, Nv)
     eps = eps0 + delta
@@ -230,16 +230,16 @@ def _solve_mixed_bc_dc_identity_local(C, elastic_op, eps_bar, macro_stress_goal,
 
 # Jitted like _ls_sharded_jit: an eager shard_map runs op by op (~25x slower,
 # 9 s vs 0.4 s per Galerkin solve at 250^2 on 2 CPU devices).
-@partial(jax.jit, static_argnames=("n", "control", "toler_lin", "maxiter", "n_devices"))
+@partial(jax.jit, static_argnames=("n", "control", "toler_lin", "maxiter_lin", "n_devices"))
 def _solve_mixed_bc_dc_identity_sharded(
     n:                 Tuple[int, ...],
     C_field:           StiffnessField,
     elastic_op:        FrequencyOperator,
     control:           Tuple[Tuple[int, ...], ...],
     eps_bar:           jnp.ndarray,
-    macro_stress_goal: jnp.ndarray,
+    stress_goal: jnp.ndarray,
     toler_lin:         float,
-    maxiter:           int,
+    maxiter_lin:           int,
     n_devices:         int,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
@@ -276,12 +276,12 @@ def _solve_mixed_bc_dc_identity_sharded(
             return gamma0_local(Cv).reshape(-1)
 
         eps0_local = jnp.ones((3, 3, Nv_local)) * (eps_bar * (1.0 - control_arr))[:, :, None]
-        sg_local = jnp.ones((3, 3, Nv_local)) * macro_stress_goal[:, :, None]
+        sg_local = jnp.ones((3, 3, Nv_local)) * stress_goal[:, :, None]
         sigma0_local = C_local.apply(eps0_local)
         bb = -gamma0_local(sigma0_local - sg_local).reshape(-1)
 
         x0 = jnp.zeros_like(bb)
-        delta_flat, status = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter, axis_name="i")
+        delta_flat, status = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter_lin, axis_name="i")
 
         delta_local = delta_flat.reshape(3, 3, Nv_local)
         eps_local = eps0_local + delta_local

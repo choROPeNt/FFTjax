@@ -65,7 +65,7 @@ fracture:
   d_cap: 1.0                # damage ceiling; < 1 keeps (1 - d_cap)^2 + k_res stiffness (changes the model)
   d_thres: 0.95
   toler_lin: 1.0e-2           # prototyping: mechanical CG (1e-3 for results)
-  maxiter_cg: 1000
+  maxiter_lin: 1000
   toler_helm: 1.0e-3          # damage CG; 10x below toler_st_abs (1e-2)
   maxiter_helm: 300
   maxiter_st: 10            # fail fast at the crack onset, then cut back
@@ -91,7 +91,7 @@ permeation:                 # scripts/paper/spr_permeation.py on the stored frac
   P_interphase: 1.0         # as the matrix
   P_matrix: 3.0e-16         # mol/(m s Pa): He in neat epoxy (HM-EP-1, HM 2023), range 2.3-3.0e-16
   toler_lin: 1.0e-6
-  maxiter: 20000
+  maxiter_lin: 20000
 
 devices:
   decompose: auto

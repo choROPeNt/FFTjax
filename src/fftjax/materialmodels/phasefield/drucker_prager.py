@@ -1,7 +1,7 @@
 """
 Phase-field fracture of a Drucker-Prager matrix: a pressure-sensitive
 elastoplastic material that also cracks (epoxy yields before it fails). The
-return mapping is DruckerPrager's, called through super().
+return mapping is DruckerPrager's (``_return_map``).
 
 Coupling through the effective stress: the return runs undegraded, then
 
@@ -45,10 +45,10 @@ Gotchas:
   nothing; eps_p and alpha inside a crack are not meaningful.
 
 State is ``(eps_p, alpha, W_p)``, carried by the caller; d is never stored.
-``driving_force_field`` is the duck-type marker of a stateful phase-field
-material (materialmodels.assembly.assemble_inelastic_pff_local_update). The
-methods deliberately shadow DruckerPrager's with ``d`` added, so a call
-written for the undamaged signature raises instead of running undegraded.
+The call is StatefulMechanicalModel's, ``stress(eps, state, d)``; ``d`` is
+required here and refused by the undamaged DruckerPrager, so neither can be
+driven with the other's arguments (materialmodels.assembly dispatches on
+``damageable`` and ``state_names``).
 """
 
 import copy
@@ -61,7 +61,7 @@ from fftjax.materialmodels.inelastic.hardening import OffsetHardening
 from fftjax.materialmodels.inelastic.plasticity_drucker_prager import DruckerPrager
 from fftjax.materialmodels.phasefield.degradation import degradation_at2
 from fftjax.materialmodels.phasefield.splits import amor_split
-from fftjax.materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
+from fftjax.materialmodels.base import StatefulMechanicalModel
 
 
 class PhaseFieldDruckerPrager(DruckerPrager):
@@ -148,47 +148,52 @@ class PhaseFieldDruckerPrager(DruckerPrager):
         """
         return amor_split(eps_e, self.lam, self.mu)
 
-    def driving_force(self, eps, eps_p, W_p):
+    def driving_force(self, eps, state: tuple):
         """
         One voxel: ``drive = max(psi_pos + beta_p W_p - psi_c, 0)`` and ``psi_pos``
-        of sym(eps) - eps_p. Both are returned: drive feeds the damage solve,
-        psi_pos is written as ``strain_energy_pos``.
+        of sym(eps) - eps_p, from ``state = (eps_p, alpha, W_p)``. Both are
+        returned: drive feeds the damage solve, psi_pos is written as
+        ``strain_energy_pos``.
         """
+        eps_p, _alpha, W_p = state
         eps_e = 0.5 * (eps + eps.T) - eps_p
         psi_pos, _ = self.psi_split(eps_e)
         drive = jnp.maximum(psi_pos + self.beta_p * W_p - self.psi_c, 0.0)
         return drive, psi_pos
 
-    def driving_force_field(self, eps_field, eps_p_field, W_p_field):
+    def driving_force_field(self, eps_field, state: tuple):
         """
-        ``driving_force`` per voxel: (3, 3, Nv) eps, (3, 3, Nv) eps_p, (Nv,) W_p ->
-        (drive, psi_pos), (Nv,) each. Its presence is the assembly layer's dispatch
-        marker; renaming it changes the path this material takes.
+        ``driving_force`` per voxel: (3, 3, Nv) eps and the state field ->
+        (drive, psi_pos), (Nv,) each.
         """
         return jax.vmap(self.driving_force)(
-            eps_field.transpose(2, 0, 1), eps_p_field.transpose(2, 0, 1), W_p_field
-        )
+            jnp.moveaxis(eps_field, -1, 0), tuple(jnp.moveaxis(x, -1, 0) for x in state))
 
     # ── degraded stress / tangent ───────────────────────────────────────
-    def stress(self, eps, d, eps_p_prev, alpha_prev, W_p_prev):  # pyright: ignore[reportIncompatibleMethodOverride]
+    state_names = ("eps_p", "alpha", "W_p")
+    state_shapes = ((3, 3), (), ())
+    damageable = True
+
+    def stress(self, eps, state: tuple, d=None):
         """
-        One-voxel degraded return mapping -> (sigma, (eps_p, alpha, W_p)). ``d`` is
-        the second argument so a DruckerPrager-style (eps, eps_p, alpha) call
-        cannot line up by accident.
+        One-voxel degraded return mapping: ``state = (eps_p, alpha, W_p)`` (W_p
+        the plastic work) and the damage ``d`` -> (sigma, (eps_p, alpha, W_p)).
         """
+        self._check_damage(d)
+        assert d is not None
+        eps_p_prev, alpha_prev, W_p_prev = state
         eps = 0.5 * (eps + eps.T)
         I3 = jnp.eye(3)
 
         # The undegraded return: d appears nowhere in it.
         if self.plastic_freeze is None:
-            sigma_eff, (eps_p, alpha) = super().stress(eps, eps_p_prev, alpha_prev)
+            sigma_eff, (eps_p, alpha) = self._return_map(eps, eps_p_prev, alpha_prev)
         else:
             # Yield curve lifted by _freeze_offset(d), zero below the onset; a shallow
             # copy carries the lifted law so nothing on self mutates while tracing.
             lifted = copy.copy(self)
             lifted.hardening = OffsetHardening(self.hardening, self._freeze_offset(d))
-            sigma_eff, (eps_p, alpha) = DruckerPrager.stress(
-                lifted, eps, eps_p_prev, alpha_prev)
+            sigma_eff, (eps_p, alpha) = lifted._return_map(eps, eps_p_prev, alpha_prev)
 
         p_eff = jnp.trace(sigma_eff) / 3.0
         s_eff = sigma_eff - p_eff * I3
@@ -221,36 +226,14 @@ class PhaseFieldDruckerPrager(DruckerPrager):
         s = jnp.clip((d - d0) / (d1 - d0), 0.0, 1.0)
         return 1.0e3 * self.sigma_y0 * s * s
 
-    def stress_and_tangent(self, eps, d, eps_p_prev, alpha_prev, W_p_prev):  # pyright: ignore[reportIncompatibleMethodOverride]
+    def stress_and_tangent_mandel(self, eps, state: tuple, d=None):
         """
-        One-voxel degraded stress, consistent tangent (jax.jacfwd at fixed d, the
-        staggered sub-solve's tangent) and updated state -> (sigma, C_tan,
-        (eps_p, alpha, W_p)). Non-symmetric, see the module docstring.
+        Degraded stress, (6, 6) Mandel consistent tangent (jax.jacfwd at fixed d,
+        the staggered sub-solve's tangent) and updated state. Non-symmetric, see
+        the module docstring. The plain jacfwd, without DruckerPrager's NaN
+        marking of unreachable states.
         """
-        sigma, C6, new_state = self.stress_and_tangent_mandel(eps, d, eps_p_prev, alpha_prev, W_p_prev)
-        return sigma, mandel_to_tensor4(C6), new_state
-
-    def stress_and_tangent_mandel(self, eps, d, eps_p_prev, alpha_prev, W_p_prev):  # pyright: ignore[reportIncompatibleMethodOverride]
-        """``stress_and_tangent`` with the tangent as a (6, 6) Mandel matrix."""
-        return stress_and_mandel_tangent(
-            lambda e: self.stress(e, d, eps_p_prev, alpha_prev, W_p_prev), eps)
-
-    def stress_and_tangent_field(self, eps_field, d_field, eps_p_field,  # pyright: ignore[reportIncompatibleMethodOverride]
-                                 alpha_field, W_p_field):
-        """
-        ``stress_and_tangent_mandel`` per voxel: eps (3, 3, Nv), d, eps_p, alpha, W_p ->
-        (sigma (3, 3, Nv), C6 (6, 6, Nv), state). Five arguments on purpose:
-        not call-compatible with DruckerPrager's, so assemble_local_update cannot
-        drive it undegraded.
-        """
-        sigma_vox, C_vox, (eps_p_vox, alpha_new, W_p_new) = jax.vmap(
-            self.stress_and_tangent_mandel
-        )(eps_field.transpose(2, 0, 1), d_field,
-          eps_p_field.transpose(2, 0, 1), alpha_field, W_p_field)
-
-        return (sigma_vox.transpose(1, 2, 0),
-                C_vox.transpose(1, 2, 0),
-                (eps_p_vox.transpose(1, 2, 0), alpha_new, W_p_new))
+        return StatefulMechanicalModel.stress_and_tangent_mandel(self, eps, state, d)
 
     def __repr__(self) -> str:
         tag = f" ({self.name})" if self.name else ""

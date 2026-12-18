@@ -12,7 +12,7 @@ src/fftjax/materialmodels/, src/fftjax/problems/elastic.py, src/fftjax/problems/
 
 ``stepping.mode`` selects how the target strain is reached:
   single    (default) -- one solve at the full eps_bar, no load stepping.
-  fixed     -- equal load-fraction increments of size stepping.dt.
+  fixed     -- equal load-fraction increments of size stepping.dt_step.
   automatic -- adaptive load-fraction step, grown on convergence, cut back
                and retried on non-convergence, Abaqus-*STATIC style.
 Writes one XDMF/HDF5 increment per accepted step (time = load fraction
@@ -101,7 +101,7 @@ from fftjax.materialmodels.factory import build_material
 from fftjax.problems.elastic import solve_elastic
 from fftjax.problems.utils.loadcases import LoadCase, resolve_cases, select_cases
 from fftjax.utils.devices import configure_devices
-from fftjax.utils.config import field_write_mode, load_config
+from fftjax.utils.config import config_maxiter_lin, field_write_mode, load_config
 from fftjax.utils.io.reader import SimulationReader
 from fftjax.utils.io.stats import StatsTable
 from fftjax.utils.io.xdmf_writer import IncrementalWriter
@@ -291,8 +291,8 @@ def run_case(*, name, stem, eps_bar, control, stress_goal, n, L, phase, phase_np
             control      = control,
             stress_goal  = stress_goal,
             toler_lin    = float(mcfg.get("toler_lin", 1e-6)),
-            maxiter      = int(mcfg.get("maxiter", 1000)),
-            dt           = scfg.get("dt"),
+            maxiter_lin      = config_maxiter_lin(mcfg, 1000),
+            dt_step      = scfg.get("dt_step", scfg.get("dt")),   # "dt": the key before dt_step
             dt_init      = float(scfg.get("dt_init", 0.1)),
             dt_min       = float(scfg.get("dt_min", 1e-4)),
             dt_max       = float(scfg.get("dt_max", 0.5)),
@@ -324,7 +324,7 @@ def run_case(*, name, stem, eps_bar, control, stress_goal, n, L, phase, phase_np
         f.attrs["formulation"] = mcfg.get("formulation", "lippmann_schwinger")
         f.attrs["scheme"]      = mcfg.get("scheme", "rotated")
         f.attrs["toler_lin"]   = float(mcfg.get("toler_lin", 1e-6))
-        f.attrs["maxiter"]     = int(mcfg.get("maxiter", 1000))
+        f.attrs["maxiter_lin"]     = config_maxiter_lin(mcfg, 1000)
         f.attrs["stepping_mode"] = mode
         f.attrs["converged"]   = bool(final_sol.converged)
         f.attrs["t_final"]     = float(final.t)

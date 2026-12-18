@@ -159,8 +159,8 @@ def test_j2_degeneracy():
     eps_p_r = 0.5 * (eps_p_r + eps_p_r.transpose(0, 2, 1))
     alpha_r = jnp.abs(jnp.array(rng.normal(scale=0.01, size=N)))
 
-    s_j2, C_j2, (ep_j2, al_j2) = jax.jit(jax.vmap(j2.stress_and_tangent))(eps_r, eps_p_r, alpha_r)
-    s_dp, C_dp, (ep_dp, al_dp) = jax.jit(jax.vmap(dp0.stress_and_tangent))(eps_r, eps_p_r, alpha_r)
+    s_j2, C_j2, (ep_j2, al_j2) = jax.jit(jax.vmap(j2.stress_and_tangent))(eps_r, (eps_p_r, alpha_r))
+    s_dp, C_dp, (ep_dp, al_dp) = jax.jit(jax.vmap(dp0.stress_and_tangent))(eps_r, (eps_p_r, alpha_r))
 
     d_sigma = float(jnp.max(jnp.abs(s_j2 - s_dp)))
     d_C     = float(jnp.max(jnp.abs(C_j2 - C_dp)))
@@ -183,7 +183,7 @@ def test_tension_compression_asymmetry():
     def _uniaxial_yield(model, sign, n_scan=40001, e_max=0.05):
         """Last stress before the plastic branch engages along uniaxial stress-free-lateral strain."""
         scan = jax.jit(jax.vmap(lambda exx: model.stress(
-            jnp.diag(jnp.array([exx, -NU * exx, -NU * exx])), jnp.zeros((3, 3)), jnp.array(0.0),
+            jnp.diag(jnp.array([exx, -NU * exx, -NU * exx])), (jnp.zeros((3, 3)), jnp.array(0.0)),
         )))
         xs = jnp.array(np.linspace(0.0, sign * e_max, n_scan))
         sigma, (_, alpha) = scan(xs)
@@ -209,7 +209,7 @@ def test_consistency_and_apex_return():
     M = 2000
     eps_big = jnp.array(rng.normal(scale=0.05, size=(M, 3, 3)))
     sigma_m, C_m, (eps_p_m, alpha_m) = jax.jit(jax.vmap(dp.stress_and_tangent))(
-        eps_big, jnp.zeros((M, 3, 3)), jnp.zeros(M)
+        eps_big, (jnp.zeros((M, 3, 3)), jnp.zeros(M))
     )
     q_m, p_m = _q_p(sigma_m)
     f_m = q_m + 3.0 * dp.a_f * p_m - dp.hardening.sigma_y(alpha_m)
@@ -229,7 +229,7 @@ def test_consistency_and_apex_return():
 
     # the virgin state (eps = eps_p = 0) is the exact point where d/deps sqrt(s:s)
     # is singular -- it must give the plain elastic tangent, not NaN.
-    s_v, C_v, _ = dp.stress_and_tangent(jnp.zeros((3, 3)), jnp.zeros((3, 3)), jnp.array(0.0))
+    s_v, C_v, _ = dp.stress_and_tangent(jnp.zeros((3, 3)), (jnp.zeros((3, 3)), jnp.array(0.0)))
     assert bool(jnp.all(s_v == 0.0)) and bool(jnp.all(jnp.isfinite(C_v)))
     C_e = dp.elastic_stiffness_tensor()   # equal up to the Mandel sqrt(2) round trip (~1 ulp)
     assert float(jnp.max(jnp.abs(C_v - C_e))) <= 1e-14 * float(jnp.max(jnp.abs(C_e))), \
@@ -238,7 +238,7 @@ def test_consistency_and_apex_return():
     eps_hyd = jnp.eye(3) * 0.05  # far past the cone vertex in hydrostatic tension
     for a_g in (A_F, 0.05, 0.0):
         m = DruckerPrager(E=E, nu=NU, sigma_y0=SY, H=H, a_f=A_F, a_g=a_g)
-        s_a, C_a, (_, al_a) = m.stress_and_tangent(eps_hyd, jnp.zeros((3, 3)), jnp.array(0.0))
+        s_a, C_a, (_, al_a) = m.stress_and_tangent(eps_hyd, (jnp.zeros((3, 3)), jnp.array(0.0)))
         q_a, p_a = _q_p(s_a)
         f_a = float(q_a) + 3.0 * A_F * float(p_a) - (SY + H * float(al_a))
         print(f"[4] apex return a_g={a_g:.2f}: q={float(q_a):.3e}  p={float(p_a):.4f}  "
@@ -258,7 +258,7 @@ def test_consistent_tangent():
         for _ in range(n_samples):
             e = jnp.array(rng.normal(scale=0.03, size=(3, 3)))
             e = 0.5 * (e + e.T)
-            sigma, C, (_, alpha) = model.stress_and_tangent(e, jnp.zeros((3, 3)), jnp.array(0.0))
+            sigma, C, (_, alpha) = model.stress_and_tangent(e, (jnp.zeros((3, 3)), jnp.array(0.0)))
             if float(alpha) <= 1e-14:
                 continue  # elastic: tangent is trivially the elastic stiffness
             q, _ = _q_p(sigma)
@@ -269,8 +269,8 @@ def test_consistent_tangent():
                 for j in range(3):
                     d = np.zeros((3, 3)); d[i, j] += 0.5; d[j, i] += 0.5
                     d = jnp.array(d)
-                    sp, _ = model.stress(e + h * d, jnp.zeros((3, 3)), jnp.array(0.0))
-                    sm, _ = model.stress(e - h * d, jnp.zeros((3, 3)), jnp.array(0.0))
+                    sp, _ = model.stress(e + h * d, (jnp.zeros((3, 3)), jnp.array(0.0)))
+                    sm, _ = model.stress(e - h * d, (jnp.zeros((3, 3)), jnp.array(0.0)))
                     err = max(err, float(jnp.max(jnp.abs(
                         (sp - sm) / (2.0 * h) - jnp.einsum("ijkl,kl->ij", C, d)
                     ))))
@@ -357,7 +357,7 @@ def test_tip_rounding_recovers_sharp_cone():
     errs7 = []
     for a_rel in (0.01, 0.003, 0.001):
         dp_r = DruckerPrager(E=E, nu=NU, sigma_y0=SY, H=H, a_f=A_F, a_g=0.05, a_tip=a_rel * SY)
-        errs7.append(max(float(jnp.max(jnp.abs(dp_r.stress(*st)[0] - dp_sharp.stress(*st)[0])))
+        errs7.append(max(float(jnp.max(jnp.abs(dp_r.stress(st[0], st[1:])[0] - dp_sharp.stress(st[0], st[1:])[0])))
                          for st in deep7))
     rate7 = np.log(errs7[0] / errs7[-1]) / np.log(10.0)
     print(f"[7] a_tip -> 0 on {len(deep7)} deep-cone states: "
@@ -379,7 +379,7 @@ def test_rounded_consistency():
     worst_f8 = worst_el8 = 0.0
     n_pl8 = n_el8 = 0
     for e8, ep8, al8 in states7:
-        sig8, (epn8, aln8) = dp_h.stress(e8, ep8, al8)
+        sig8, (epn8, aln8) = dp_h.stress(e8, (ep8, al8))
         assert bool(jnp.all(jnp.isfinite(sig8))) and bool(jnp.all(jnp.isfinite(epn8))), \
             "non-finite stress/state from the rounded return"
         p8 = jnp.trace(sig8) / 3.0
@@ -413,11 +413,11 @@ def test_rounded_consistent_tangent():
     h9 = 1e-6
     worst9 = 0.0
     for e9, ep9, al9 in states7[:60]:
-        _, C9, _ = dp_h.stress_and_tangent(e9, ep9, al9)
+        _, C9, _ = dp_h.stress_and_tangent(e9, (ep9, al9))
         for i9 in range(3):
             for j9 in range(3):
-                fd9 = (dp_h.stress(e9.at[i9, j9].add(h9), ep9, al9)[0]
-                       - dp_h.stress(e9.at[i9, j9].add(-h9), ep9, al9)[0]) / (2.0 * h9)
+                fd9 = (dp_h.stress(e9.at[i9, j9].add(h9), (ep9, al9))[0]
+                       - dp_h.stress(e9.at[i9, j9].add(-h9), (ep9, al9))[0]) / (2.0 * h9)
                 sym9 = 0.5 * (C9[:, :, i9, j9] + C9[:, :, j9, i9])
                 worst9 = max(worst9, float(jnp.max(jnp.abs(fd9 - sym9)))
                              / max(float(jnp.max(jnp.abs(sym9))), 1.0))
@@ -457,8 +457,8 @@ def test_nonsingular_tangent():
     sharp_min = rounded_min = None
     for e11 in (0.030, 0.045, 0.060):
         eps10 = jnp.zeros((3, 3)).at[0, 0].set(e11)
-        ms = _min_eig_sym(dp_s10.stress_and_tangent(eps10, z10, a10)[1])
-        mh = _min_eig_sym(dp_h10.stress_and_tangent(eps10, z10, a10)[1])
+        ms = _min_eig_sym(dp_s10.stress_and_tangent(eps10, (z10, a10))[1])
+        mh = _min_eig_sym(dp_h10.stress_and_tangent(eps10, (z10, a10))[1])
         sharp_min = ms if sharp_min is None else max(sharp_min, ms)
         rounded_min = mh if rounded_min is None else min(rounded_min, mh)
         print(f"[10] eps_11={e11:.3f}  min eig(sym C): sharp={ms:8.2f}  rounded={mh:8.2f}")
@@ -482,7 +482,7 @@ def test_tabulated_hardening():
     # search rather than assuming alpha stays put.
 
 
-    sig11, (epn11, aln11) = jax.jit(jax.vmap(dp_pw.stress))(eps11_b, epp11_b, al11_b)
+    sig11, (epn11, aln11) = jax.jit(jax.vmap(dp_pw.stress))(eps11_b, (epp11_b, al11_b))
     assert bool(jnp.all(jnp.isfinite(sig11))) and bool(jnp.all(jnp.isfinite(epn11))), \
         "non-finite stress/state from the tabulated return"
     q11, p11 = _q_p(sig11)
@@ -513,7 +513,7 @@ def test_tabulated_hardening_with_tip_rounding():
     dp_pw_h = DruckerPrager(E=E, nu=NU, hardening={"law": "piecewise_linear", "table": TABLE},
                             a_f=A_F, a_g=0.05, a_tip=0.1 * SY)
     stress12 = jax.jit(jax.vmap(dp_pw_h.stress))
-    sig12, (epn12, aln12) = stress12(eps11_b, epp11_b, al11_b)
+    sig12, (epn12, aln12) = stress12(eps11_b, (epp11_b, al11_b))
     assert bool(jnp.all(jnp.isfinite(sig12))) and bool(jnp.all(jnp.isfinite(epn12)))
     q12, p12 = _q_p(sig12)
     f12 = jnp.sqrt(q12 ** 2 + dp_pw_h.a_tip ** 2) + 3.0 * A_F * p12 - pw_law.sigma_y(aln12)
@@ -536,14 +536,14 @@ def test_tabulated_hardening_with_tip_rounding():
     sel12 = np.flatnonzero(np.asarray(inside12))[:120]
     n_t12 = len(sel12)
     e_s, p_s, a_s = eps11_b[sel12], epp11_b[sel12], al11_b[sel12]
-    C12 = jax.jit(jax.vmap(dp_pw_h.stress_and_tangent))(e_s, p_s, a_s)[1]
+    C12 = jax.jit(jax.vmap(dp_pw_h.stress_and_tangent))(e_s, (p_s, a_s))[1]
     assert bool(jnp.all(jnp.isfinite(C12)))
     h12 = 1e-6
     worst_t12 = 0.0
     for i in range(3):
         for j in range(3):
             dE = jnp.zeros((3, 3)).at[i, j].add(h12)
-            fd = (stress12(e_s + dE, p_s, a_s)[0] - stress12(e_s - dE, p_s, a_s)[0]) / (2.0 * h12)
+            fd = (stress12(e_s + dE, (p_s, a_s))[0] - stress12(e_s - dE, (p_s, a_s))[0]) / (2.0 * h12)
             scale = jnp.maximum(jnp.max(jnp.abs(fd), axis=(1, 2)), 1.0)
             worst_t12 = max(worst_t12, float(jnp.max(
                 jnp.max(jnp.abs(fd - C12[:, :, :, i, j]), axis=(1, 2)) / scale)))
@@ -571,8 +571,8 @@ def test_response_follows_table():
     seen_plateau = False
     for k in range(1, 61):
         eps13 = jnp.zeros((3, 3)).at[0, 0].set(0.004 * k)
-        sig_pw, st_pw = step_pw(eps13, *st_pw)
-        sig_ln, st_ln = step_ln(eps13, *st_ln)
+        sig_pw, st_pw = step_pw(eps13, st_pw)
+        sig_ln, st_ln = step_ln(eps13, st_ln)
         al_pw = st_pw[1]
         if float(al_pw) <= 1e-14:
             continue
@@ -614,7 +614,7 @@ def test_unreachable_states_nan():
         eps14, bad = jnp.array(eps14[keep]), margin[keep] < 0.0
         m14 = int(keep.sum())
         sig14, C14, (ep14, al14) = jax.vmap(dp14.stress_and_tangent)(
-            eps14, jnp.zeros((m14, 3, 3)), jnp.zeros(m14))
+            eps14, (jnp.zeros((m14, 3, 3)), jnp.zeros(m14)))
         for name, out in (("sigma", sig14), ("C_tan", C14), ("eps_p", ep14), ("alpha", al14)):
             flat = np.asarray(out).reshape(m14, -1)
             assert np.array_equal(np.all(np.isnan(flat), axis=1), bad), (
@@ -676,7 +676,7 @@ def test_smooth_hardening_law():
             eps15 = 0.5 * (eps15 + jnp.transpose(eps15, (0, 2, 1)))
             al15 = jnp.array(rng.uniform(0.0, 0.05, size=240))
             sig15, C15, (ep15, alnew15) = jax.vmap(dp15.stress_and_tangent)(
-                eps15, jnp.zeros((240, 3, 3)), al15)
+                eps15, (jnp.zeros((240, 3, 3)), al15))
             # Unreachable states are NaN by design (see DruckerPrager._unreachable);
             # exclude them, and require that the rest are genuinely finite.
             ok = jnp.all(jnp.isfinite(sig15), axis=(1, 2))
@@ -727,8 +727,8 @@ def test_rereturn_is_noop():
         for a_tip16 in (0.0, 0.1 * SY):
             dp16 = DruckerPrager(E=E, nu=NU, a_f=A_F, a_g=0.05, a_tip=a_tip16, **law16)
             st16 = jax.jit(jax.vmap(dp16.stress))
-            s1_16, (ep1_16, a1_16) = st16(eps16, epp16, al16)
-            s2_16, (ep2_16, a2_16) = st16(eps16, ep1_16, a1_16)
+            s1_16, (ep1_16, a1_16) = st16(eps16, (epp16, al16))
+            s2_16, (ep2_16, a2_16) = st16(eps16, (ep1_16, a1_16))
             move16 = jnp.max(jnp.abs(s2_16 - s1_16), axis=(1, 2)) / (
                 1.0 + jnp.max(jnp.abs(s1_16), axis=(1, 2)))
             q16, p16 = _q_p(s1_16)
@@ -756,15 +756,15 @@ def test_rereturn_is_noop():
     dp16x = DruckerPrager(E=E, nu=NU, a_f=A_F, a_g=0.05, a_tip=0.1 * SY,
                           **laws16["table, exp tail"])
     st16x = jax.jit(jax.vmap(dp16x.stress))
-    s16x, (_, a16x) = st16x(eps16, epp16, al16)
+    s16x, (_, a16x) = st16x(eps16, (epp16, al16))
     sel16 = np.flatnonzero(np.asarray((al16 > 0.035) & (a16x > al16 + 1e-6)))[:80]
     e_s16, p_s16, a_s16 = eps16[sel16], epp16[sel16], al16[sel16]
-    C16 = jax.jit(jax.vmap(dp16x.stress_and_tangent))(e_s16, p_s16, a_s16)[1]
+    C16 = jax.jit(jax.vmap(dp16x.stress_and_tangent))(e_s16, (p_s16, a_s16))[1]
     worst_t16 = 0.0
     for i in range(3):
         for j in range(3):
             dE = jnp.zeros((3, 3)).at[i, j].add(1e-6)
-            fd = (st16x(e_s16 + dE, p_s16, a_s16)[0] - st16x(e_s16 - dE, p_s16, a_s16)[0]) / 2e-6
+            fd = (st16x(e_s16 + dE, (p_s16, a_s16))[0] - st16x(e_s16 - dE, (p_s16, a_s16))[0]) / 2e-6
             scale = jnp.maximum(jnp.max(jnp.abs(fd), axis=(1, 2)), 1.0)
             worst_t16 = max(worst_t16, float(jnp.max(
                 jnp.max(jnp.abs(fd - C16[:, :, :, i, j]), axis=(1, 2)) / scale)))

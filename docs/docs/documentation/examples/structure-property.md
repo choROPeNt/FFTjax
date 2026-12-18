@@ -58,7 +58,7 @@ for k, phi in enumerate(phis, start=1):
     # engineering modulus, not the stiffer constrained coefficient a pure-strain
     # BC would give.
     E_val, nu_val, converged = effective_modulus(
-        phase, materials, n, L, component=(0, 0), eps0=eps0, toler_lin=1e-6, maxiter=200,
+        phase, materials, n, L, component=(0, 0), eps0=eps0, toler_lin=1e-6, maxiter_lin=200,
     )
     phi_obs.append(phi_act)
     E_obs.append(E_val)

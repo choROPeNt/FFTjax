@@ -44,7 +44,9 @@ Built for modern computational mechanics, FFTjax bridges:
 ## News
 
 - **v0.1.0**: one installable package. Every import is now `from fftjax.<package> import ...`
-  (previously `from solvers...`, `from utils...`).
+  (previously `from solvers...`, `from utils...`). Solver arguments are unified (`toler_lin` /
+  `maxiter_lin`, `stress_goal`, `dt_step`, `n_devices`), and plasticity and phase-field models share
+  one call, `stress(eps, state, d=None)`.
 
 ## Getting Started
 

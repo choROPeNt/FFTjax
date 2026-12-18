@@ -43,7 +43,7 @@ def test_uniform_driving_force():
     l0, d_target = 1.0, 0.4
     L0 = d_target * (Gc / l0) / (2.0 * (1.0 - d_target))
     d, status = solve_damage_helmholtz_cg(jnp.full((Nv,), L0), xi_flat, n, l0, Gc, jnp.zeros(Nv),
-                                          toler_cg=1e-10, maxiter=500)
+                                          toler_lin=1e-10, maxiter_lin=500)
     assert bool(status.converged)
     d_exact = 2.0 * L0 / (Gc / l0 + 2.0 * L0)
     assert abs(float(jnp.mean(d)) - d_exact) / d_exact < 1e-6
@@ -52,9 +52,9 @@ def test_uniform_driving_force():
 def test_crack_line_irreversible():
     l0 = 1.0
     d, status = solve_damage_helmholtz_cg(_crack_line(Gc / (2.0 * l0)), xi_flat, n, l0, Gc, jnp.zeros(Nv),
-                                          toler_cg=1e-8, maxiter=500)
+                                          toler_lin=1e-8, maxiter_lin=500)
     assert bool(status.converged)
-    d_again, _ = solve_damage_helmholtz_cg(jnp.zeros(Nv), xi_flat, n, l0, Gc, d, toler_cg=1e-8, maxiter=500)
+    d_again, _ = solve_damage_helmholtz_cg(jnp.zeros(Nv), xi_flat, n, l0, Gc, d, toler_lin=1e-8, maxiter_lin=500)
     assert bool(jnp.all(d_again >= d - 1e-12))
 
 
@@ -63,7 +63,7 @@ def test_half_width_grows_with_l0():
     widths = []
     for l0 in (0.5, 1.0, 2.0, 4.0):
         d, status = solve_damage_helmholtz_cg(_crack_line(Gc / l0), xi_flat, n, l0, Gc, jnp.zeros(Nv),
-                                              toler_cg=1e-8, maxiter=500)
+                                              toler_lin=1e-8, maxiter_lin=500)
         assert bool(status.converged)
         profile = np.asarray(d).reshape(n)[40, :, 0]
         widths.append(float(r[profile / profile[j_crack] > np.exp(-1.0)].max()))

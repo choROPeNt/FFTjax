@@ -140,7 +140,7 @@ for label, material in CASES:
         sol = solve_phasefield_fracture(
             n, L, phase, [material], eps_bar, l0, None, d, Hh,
             formulation="displacement",
-            toler_lin=1e-8, maxiter_cg=800,
+            toler_lin=1e-8, maxiter_lin=800,
             toler_helm=1e-6, maxiter_helm=300,
             eta=0.0, d_thres=0.95,
             toler_st_abs=1e-4, toler_st_rel=1e-5, maxiter_st=30,

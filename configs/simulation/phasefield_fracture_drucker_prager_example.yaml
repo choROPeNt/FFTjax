@@ -115,7 +115,7 @@ phasefield_fracture:
   # config must NOT copy this toler_lin -- there it is the accuracy of the
   # mechanics solve itself.
   toler_lin:    1.0e-3
-  maxiter_cg:   4000
+  maxiter_lin:   4000
   newton_line_search: 4           # max step halvings; 0 = full Newton steps
 
   toler_nr:     1.0e-7            # Newton (mechanical) convergence

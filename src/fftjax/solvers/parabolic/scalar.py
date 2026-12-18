@@ -34,7 +34,7 @@ from fftjax.solvers.slabs import Slab, run_on_slabs
 from fftjax.solvers.types import EllipticSolution, SolveStatus
 
 
-@partial(jax.jit, static_argnames=("n", "maxiter", "n_devices"))
+@partial(jax.jit, static_argnames=("n", "maxiter_lin", "n_devices"))
 def solve_backward_euler_step(
     n:         tuple[int, ...],
     K_field:   jnp.ndarray,
@@ -45,7 +45,7 @@ def solve_backward_euler_step(
     dt:        float,
     source:    jnp.ndarray | float = 0.0,
     toler_lin: float = 1e-8,
-    maxiter:   int = 1000,
+    maxiter_lin:   int = 1000,
     n_devices: int | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
@@ -62,7 +62,7 @@ def solve_backward_euler_step(
     dt        : step size
     source    : (Nv,) or scalar volumetric source s
     toler_lin : CG relative tolerance
-    maxiter   : CG iteration cap (static)
+    maxiter_lin   : CG iteration cap (static)
     n_devices : device cap for domain decomposition (None = all)
 
     Returns
@@ -107,7 +107,7 @@ def solve_backward_euler_step(
         def M(r):
             return ifft_(inv_hat * fft_(r))
 
-        u, status = slab.cg(A_op, b, u_prev, toler_lin, maxiter, M=M)
+        u, status = slab.cg(A_op, b, u_prev, toler_lin, maxiter_lin, M=M)
         delta = grad_of(u)
         grad = grad0 + delta
         return u, grad, flux_of(grad), delta, status
@@ -151,7 +151,7 @@ class BackwardEulerScalarSolver:
         K_field:   jnp.ndarray,
         capacity:  jnp.ndarray,
         toler_lin: float = 1e-8,
-        maxiter:   int = 1000,
+        maxiter_lin:   int = 1000,
         n_devices: int | None = None,
     ):
         self.n = n
@@ -159,7 +159,7 @@ class BackwardEulerScalarSolver:
         self.K_field = K_field
         self.capacity = capacity
         self.toler_lin = toler_lin
-        self.maxiter = maxiter
+        self.maxiter = maxiter_lin
         self.n_devices = n_devices
 
     def step(
@@ -171,7 +171,7 @@ class BackwardEulerScalarSolver:
     ) -> EllipticSolution:
         u, grad, flux, delta, status = solve_backward_euler_step(
             self.n, self.K_field, self.capacity, self.xi_flat, grad_bar, u_prev, dt, source,
-            toler_lin=self.toler_lin, maxiter=self.maxiter, n_devices=self.n_devices,
+            toler_lin=self.toler_lin, maxiter_lin=self.maxiter, n_devices=self.n_devices,
         )
         return EllipticSolution(grad, flux, delta, grad_bar, status, potential=u)
 

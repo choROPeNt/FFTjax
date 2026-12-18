@@ -39,7 +39,7 @@ eps_bar = jnp.array([[0.0, 1.0e-3, 0.0], [1.0e-3, 0.0, 0.0], [0.0, 0.0, 0.0]])
 
 def _solve(eps=eps_bar, **kw) -> ElasticIncrement:
     kw.setdefault("toler_lin", 1e-6)
-    kw.setdefault("maxiter", 2000)
+    kw.setdefault("maxiter_lin", 2000)
     return cast(ElasticIncrement, solve_elastic(n, L, phase, materials, eps, **kw)[0].solution)
 
 
@@ -49,7 +49,7 @@ def _tau_xy(sol):
 
 @pytest.fixture(scope="module")
 def sol_ls():
-    return _solve(formulation="lippmann_schwinger", scheme="rotated", maxiter=1000)
+    return _solve(formulation="lippmann_schwinger", scheme="rotated", maxiter_lin=1000)
 
 
 @pytest.fixture(scope="module")
@@ -90,7 +90,7 @@ def test_unknown_formulation_or_scheme_raises():
 
 
 def test_zero_control_ignores_leftover_stress_goal(sol_ls):
-    sol = _solve(formulation="lippmann_schwinger", scheme="rotated", maxiter=1000,
+    sol = _solve(formulation="lippmann_schwinger", scheme="rotated", maxiter_lin=1000,
                  control=((0, 0, 0), (0, 0, 0), (0, 0, 0)), stress_goal=jnp.zeros((3, 3)))
     assert bool(sol.converged)
     assert jnp.array_equal(sol.eps_bar, eps_bar)

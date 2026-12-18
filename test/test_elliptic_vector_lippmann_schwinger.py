@@ -10,7 +10,7 @@ solvers/elliptic/vector/lippmann_schwinger.py.
    (a) homogeneous uniaxial stress: closed-form eps_bar;
    (b) composite RVE: within 10% of the displacement formulation;
    (c) zero stress target (free surface) still converges: the outer tolerance
-       once scaled by |macro_stress_goal|, which collapsed to its 1e-30 floor.
+       once scaled by |stress_goal|, which collapsed to its 1e-30 floor.
 5. Transversely isotropic phase under mixed BC: the outer loop's default
    reference stiffness is the voxel-mean C, not the isotropized green_op
    medium (which made the undamped correction diverge to ~1e21).
@@ -72,7 +72,7 @@ def rve():
     fiber = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="glass fiber")
     C = assemble_C_field([matrix, fiber], jnp.array(phase_np.reshape(-1)))
     green = GreenOperatorWillot(n_rve, L_rve, 0.5 * (matrix.lam + fiber.lam), 0.5 * (matrix.mu + fiber.mu), dx_rve)
-    solution = solve_lippmann_schwinger(n_rve, C, green, eps_bar, None, toler_lin=1e-6, maxiter=1000)
+    solution = solve_lippmann_schwinger(n_rve, C, green, eps_bar, None, toler_lin=1e-6, maxiter_lin=1000)
     return n_rve, L_rve, C, green, solution
 
 
@@ -96,7 +96,7 @@ def test_composite_tau_xy(rve):
 
 def test_solver_class_matches_function(rve):
     n_rve, _, C, green, (eps, sigma, delta, status) = rve
-    result = LippmannSchwingerSolver(n_rve, green, toler_lin=1e-6, maxiter=1000).solve(C, eps_bar)
+    result = LippmannSchwingerSolver(n_rve, green, toler_lin=1e-6, maxiter_lin=1000).solve(C, eps_bar)
     # allclose: two independent CG solves are not bit-identical on a multi-threaded CPU
     assert bool(result.converged) == bool(status.converged)
     assert jnp.allclose(result.grad, eps, atol=1e-12)
@@ -111,7 +111,7 @@ def test_mixed_bc_homogeneous_closed_form():
     green = GreenOperatorWillot(n_h, L_h, mat.lam, mat.mu, tuple(Li / ni for Li, ni in zip(L_h, n_h)))
     _, sigma, _, eps_bar_out, status, _ = solve_lippmann_schwinger_mixed_bc(
         n_h, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u,
-        toler_lin=1e-10, maxiter=2000, toler_outer=1e-8, maxiter_outer=50)
+        toler_lin=1e-10, maxiter_lin=2000, toler_outer=1e-8, maxiter_outer=50)
     assert bool(status.converged)
     assert abs(float(eps_bar_out[0, 0]) - sigma_11_goal / mat.E) < 1e-8
     assert abs(float(eps_bar_out[1, 1]) + mat.nu * sigma_11_goal / mat.E) < 1e-8
@@ -125,10 +125,10 @@ def test_mixed_bc_composite_matches_displacement(rve):
     n_rve, L_rve, C, green, _ = rve
     _, _, _, eps_bar_ls, status, _ = solve_lippmann_schwinger_mixed_bc(
         n_rve, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u,
-        toler_lin=1e-6, maxiter=2000, toler_outer=1e-2, maxiter_outer=60)
+        toler_lin=1e-6, maxiter_lin=2000, toler_outer=1e-2, maxiter_outer=60)
     _, _, _, eps_bar_disp, _ = solve_displacement_based(
         n_rve, C, build_freq_grid(n_rve, L_rve), jnp.zeros((3, 3)), control_u, stress_goal_u,
-        toler_lin=1e-6, maxiter=2000)
+        toler_lin=1e-6, maxiter_lin=2000)
     assert bool(status.converged)
     assert float(jnp.max(jnp.abs(eps_bar_ls - eps_bar_disp))) / float(jnp.max(jnp.abs(eps_bar_disp))) < 0.10
 
@@ -139,7 +139,7 @@ def test_mixed_bc_zero_target_converges():
     _, sigma, _, _, status, n_iter = solve_lippmann_schwinger_mixed_bc(
         n, C_field, SCHEMES["willot"], ((0, 0, 0), (0, 1, 0), (0, 0, 1)),
         jnp.zeros((3, 3)).at[0, 0].set(1.0e-3), jnp.zeros((3, 3)),
-        toler_lin=1e-8, maxiter=2000, toler_outer=1e-6, maxiter_outer=50)
+        toler_lin=1e-8, maxiter_lin=2000, toler_outer=1e-6, maxiter_outer=50)
     sigma_mean = jnp.mean(sigma, axis=-1)
     assert bool(status.converged), f"n_iter_outer={n_iter}"
     scale = abs(float(sigma_mean[0, 0]))
@@ -164,12 +164,12 @@ def test_mixed_bc_anisotropic_converges():
 
     _, _, _, eps_bar_ls, status, n_iter = solve_lippmann_schwinger_mixed_bc(
         n_a, C, green, control, eps_guess, jnp.zeros((3, 3)),
-        toler_lin=1e-6, maxiter=2000, toler_outer=1e-4, maxiter_outer=100)
+        toler_lin=1e-6, maxiter_lin=2000, toler_outer=1e-4, maxiter_outer=100)
     assert bool(status.converged), f"n_iter_outer={n_iter}, eps_bar={np.asarray(eps_bar_ls).tolist()}"
     assert bool(jnp.all(jnp.abs(eps_bar_ls) < 1.0))
 
     _, _, _, eps_bar_disp, status_disp = solve_displacement_based(
-        n_a, C, build_freq_grid(n_a, L_a), eps_guess, control, jnp.zeros((3, 3)), toler_lin=1e-6, maxiter=2000)
+        n_a, C, build_freq_grid(n_a, L_a), eps_guess, control, jnp.zeros((3, 3)), toler_lin=1e-6, maxiter_lin=2000)
     assert bool(status_disp.converged)
     assert float(jnp.max(jnp.abs(eps_bar_ls - eps_bar_disp))) / float(jnp.max(jnp.abs(eps_bar_disp))) < 0.10
 
@@ -184,8 +184,8 @@ def test_warm_start_same_solution_fewer_iterations(rve):
     eps_cold, _, delta_cold, st_cold = solution
     # Nearby problem: the load 2 % up (as one staggered sweep or outer correction changes it).
     eps_bar_2 = 1.02 * eps_bar
-    eps_c, _, _, st_c = solve_lippmann_schwinger(n_rve, C, green, eps_bar_2, None, toler_lin=1e-6, maxiter=1000)
-    eps_w, _, _, st_w = solve_lippmann_schwinger(n_rve, C, green, eps_bar_2, None, toler_lin=1e-6, maxiter=1000,
+    eps_c, _, _, st_c = solve_lippmann_schwinger(n_rve, C, green, eps_bar_2, None, toler_lin=1e-6, maxiter_lin=1000)
+    eps_w, _, _, st_w = solve_lippmann_schwinger(n_rve, C, green, eps_bar_2, None, toler_lin=1e-6, maxiter_lin=1000,
                                                  delta0=delta_cold)
     assert bool(st_w.converged)
     assert int(st_w.iterations) < int(st_c.iterations)
@@ -196,7 +196,7 @@ def test_warm_start_same_solution_fewer_iterations(rve):
 def test_mixed_bc_warm_mode_matches_cold(rve):
     """Warm mode (delta0 given) reuses each outer correction's fluctuation: same result, less CG."""
     n_rve, _, C, green, _ = rve
-    kw: dict = dict(toler_lin=1e-6, maxiter=2000, toler_outer=1e-2, maxiter_outer=60)
+    kw: dict = dict(toler_lin=1e-6, maxiter_lin=2000, toler_outer=1e-2, maxiter_outer=60)
     eps_c, _, _, bar_c, st_c, it_c = solve_lippmann_schwinger_mixed_bc(
         n_rve, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u, **kw)
     eps_w, _, _, bar_w, st_w, it_w = solve_lippmann_schwinger_mixed_bc(
@@ -212,7 +212,7 @@ def test_mixed_bc_warm_mode_matches_cold(rve):
 def test_mixed_bc_anderson_outer_fewer_corrections(rve):
     """Anderson on the outer loop: same free strains, far fewer outer corrections."""
     n_rve, _, C, green, _ = rve
-    kw: dict = dict(toler_lin=1e-7, maxiter=2000, toler_outer=1e-4, maxiter_outer=200,
+    kw: dict = dict(toler_lin=1e-7, maxiter_lin=2000, toler_outer=1e-4, maxiter_outer=200,
                     delta0=jnp.zeros((3, 3, int(np.prod(n_rve)))))
     _, s_p, _, bar_p, st_p, it_p = solve_lippmann_schwinger_mixed_bc(
         n_rve, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u, **kw)
@@ -243,7 +243,7 @@ def test_mixed_bc_anderson_outer_cracked_free_surfaces():
     green = build_reference_green_operator(n_c, L_c, [matrix, fiber])
     control = free_surface_control(0, 0)
     eps_load = jnp.zeros((3, 3)).at[0, 0].set(5.0e-3)
-    kw: dict = dict(toler_lin=1e-4, maxiter=1000, toler_outer=1e-4, maxiter_outer=300,
+    kw: dict = dict(toler_lin=1e-4, maxiter_lin=1000, toler_outer=1e-4, maxiter_outer=300,
                     delta0=jnp.zeros((3, 3, int(np.prod(n_c)))))
     _, s_p, _, bar_p, st_p, it_p = solve_lippmann_schwinger_mixed_bc(
         n_c, C, green, control, eps_load, jnp.zeros((3, 3)), **kw)

@@ -110,7 +110,7 @@ def _report(r):
 results = solve_phasefield_fracture_incremental(
     n, L, phase, materials, eps_bar_target, l0, None, jnp.zeros(Nv), jnp.zeros(Nv),
     stepping="fixed", dt_step=0.01,
-    toler_lin=1e-2, maxiter_cg=200,
+    toler_lin=1e-2, maxiter_lin=200,
     toler_helm=1e-2, maxiter_helm=200,
     toler_st_abs=1e-2, maxiter_st=30,
     observers=[_report],

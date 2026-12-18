@@ -28,7 +28,7 @@ thermal:
   source:   [0.0, 1.0e-2]            # W/mm^3 (1e7 W/m^3), fibers only
 
   toler_lin: 1.0e-8
-  maxiter:   1000
+  maxiter_lin:   1000
   write_fields: true
 
 output:    output/simulation

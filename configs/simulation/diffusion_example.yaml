@@ -22,7 +22,7 @@ diffusion:
   effective: true                    # also the (3, 3) effective diffusivity D_eff
 
   toler_lin: 1.0e-8
-  maxiter:   5000
+  maxiter_lin:   5000
   write_fields: true
 
 output:    output/simulation

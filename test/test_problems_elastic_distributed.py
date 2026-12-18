@@ -84,7 +84,7 @@ def _build_case():
 def _solve(phase, materials, formulation, control, n_devices) -> ElasticIncrement:
     results = solve_elastic(
         N, L, phase, materials, EPS_BAR, formulation=formulation, control=control,
-        scheme="rotated", toler_lin=TOLER_LIN, maxiter=MAXITER, n_devices=n_devices,
+        scheme="rotated", toler_lin=TOLER_LIN, maxiter_lin=MAXITER, n_devices=n_devices,
     )
     return cast(ElasticIncrement, results[0].solution)
 

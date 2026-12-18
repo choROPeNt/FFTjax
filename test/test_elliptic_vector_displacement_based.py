@@ -52,9 +52,9 @@ xi_het = build_freq_grid(n_het, L)
 
 def test_homogeneous_matches_lippmann_schwinger():
     eps_ref, sigma_ref, _, _ = solve_lippmann_schwinger(
-        n, C_homog, GreenOperatorBasic(n, L, mat.lam, mat.mu), eps_bar, toler_lin=1e-10, maxiter=2000)
+        n, C_homog, GreenOperatorBasic(n, L, mat.lam, mat.mu), eps_bar, toler_lin=1e-10, maxiter_lin=2000)
     eps_u, sigma_u, _, eps_bar_out, status = solve_displacement_based(
-        n, C_homog, xi_flat, eps_bar, STRAIN, jnp.zeros((3, 3)), toler_lin=1e-10, maxiter=2000)
+        n, C_homog, xi_flat, eps_bar, STRAIN, jnp.zeros((3, 3)), toler_lin=1e-10, maxiter_lin=2000)
     assert bool(status.converged)
     assert float(jnp.max(jnp.abs(eps_u - eps_ref))) < 1e-8
     assert float(jnp.max(jnp.abs(sigma_u - sigma_ref))) < 1e-4
@@ -65,7 +65,7 @@ def test_homogeneous_uniaxial_stress():
     s = 100.0
     _, sigma, _, eps_bar_out, status = solve_displacement_based(
         n, C_homog, xi_flat, jnp.zeros((3, 3)), NORMAL_STRESS, jnp.zeros((3, 3)).at[0, 0].set(s),
-        toler_lin=1e-10, maxiter=2000)
+        toler_lin=1e-10, maxiter_lin=2000)
     assert bool(status.converged)
     assert abs(float(eps_bar_out[0, 0]) - s / mat.E) < 1e-8
     assert abs(float(eps_bar_out[1, 1]) + mat.nu * s / mat.E) < 1e-8
@@ -82,9 +82,9 @@ def test_smooth_blend_matches_lippmann_schwinger():
     C = (jnp.einsum("ijkl,m->ijklm", mat.elastic_stiffness_tensor(), 1.0 - w)
          + jnp.einsum("ijkl,m->ijklm", mat2.elastic_stiffness_tensor(), w))
     green_op = GreenOperatorBasic(n, L, 0.5 * (mat.lam + mat2.lam), 0.5 * (mat.mu + mat2.mu))
-    eps_ref, _, _, _ = solve_lippmann_schwinger(n, C, green_op, eps_bar, toler_lin=1e-12, maxiter=3000)
+    eps_ref, _, _, _ = solve_lippmann_schwinger(n, C, green_op, eps_bar, toler_lin=1e-12, maxiter_lin=3000)
     eps_u, _, _, _, status = solve_displacement_based(
-        n, C, xi_flat, eps_bar, STRAIN, jnp.zeros((3, 3)), toler_lin=1e-12, maxiter=3000)
+        n, C, xi_flat, eps_bar, STRAIN, jnp.zeros((3, 3)), toler_lin=1e-12, maxiter_lin=3000)
     assert bool(status.converged)
     assert float(jnp.max(jnp.abs(eps_u - eps_ref))) / float(eps_bar[0, 0]) < 1e-3
 
@@ -94,7 +94,7 @@ def test_sharp_interfaces_mixed_bc():
     s = 50.0
     _, sigma, _, _, status = solve_displacement_based(
         n_het, assemble_C_field([mat, mat2], phase), xi_het, jnp.zeros((3, 3)), NORMAL_STRESS,
-        jnp.zeros((3, 3)).at[0, 0].set(s), toler_lin=1e-8, maxiter=500)
+        jnp.zeros((3, 3)).at[0, 0].set(s), toler_lin=1e-8, maxiter_lin=500)
     assert bool(status.converged)
     sigma_mean = jnp.mean(sigma, axis=-1)
     assert abs(float(sigma_mean[0, 0]) - s) < 1e-4
@@ -118,7 +118,7 @@ def test_stress_controlled_shear():
     phase = jnp.array((((ix + iy) % 4) < 2).astype(int).ravel())          # 45-degree layers
     _, sigma, _, eps_bar_out, status = solve_displacement_based(
         n_het, assemble_C_field([mat, mat2], phase), xi_het, eps_bar, control, jnp.zeros((3, 3)),
-        toler_lin=1e-10, maxiter=2000)
+        toler_lin=1e-10, maxiter_lin=2000)
     assert bool(status.converged)
     sigma_mean = jnp.mean(sigma, axis=-1)
     free = np.array(control, dtype=bool)
@@ -136,7 +136,7 @@ def test_warm_start_same_solution_fewer_iterations():
     phase = jnp.array(np.random.default_rng(0).integers(0, 2, size=int(np.prod(n_het))))
     C = assemble_C_field([mat, mat2], phase)
     control = free_surface_control(0, 0)
-    kw: dict = dict(toler_lin=1e-7, maxiter=1000, return_u=True)
+    kw: dict = dict(toler_lin=1e-7, maxiter_lin=1000, return_u=True)
     load = jnp.zeros((3, 3)).at[0, 0].set(1.0e-3)
     _, _, _, bar_1, st_1, u_1 = solve_displacement_based(n_het, C, xi_het, load, control, jnp.zeros((3, 3)), **kw)
     # Nearby problem: the load 2 % up.

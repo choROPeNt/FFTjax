@@ -42,7 +42,7 @@ def test_elastic_phases_reproduce_solve_elastic():
     assert [r.step for r in res] == [0, 1, 2] and res[0].solution.n_iter == 0
     for r in res[1:]:
         ref = solve_elastic(n, L, phase, mats, shear(r.t), formulation="displacement",
-                            toler_lin=1e-10, maxiter=2000)[0].solution
+                            toler_lin=1e-10, maxiter_lin=2000)[0].solution
         assert bool(r.solution.converged)
         np.testing.assert_allclose(np.asarray(r.solution.sigma), np.asarray(ref.sigma),
                                    atol=1e-6 * float(jnp.abs(ref.sigma).max()))

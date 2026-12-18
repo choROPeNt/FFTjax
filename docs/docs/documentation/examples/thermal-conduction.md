@@ -56,14 +56,14 @@ k_eff_parallel = vf * k_matrix + vf * k_fiber
 
 # gradient along x -- normal to the layers, a series circuit
 grad_T_bar_x = jnp.array([1.0, 0.0, 0.0])
-results = solve_transport(n, L, phase, materials, grad_T_bar_x, toler_lin=1e-10, maxiter=2000)
+results = solve_transport(n, L, phase, materials, grad_T_bar_x, toler_lin=1e-10, maxiter_lin=2000)
 sol = results[0].solution
 flux_bar = jnp.mean(sol.flux, axis=-1)
 k_eff_x = -float(flux_bar[0]) / float(grad_T_bar_x[0])
 
 # gradient along y -- in-plane, a parallel circuit
 grad_T_bar_y = jnp.array([0.0, 1.0, 0.0])
-results = solve_transport(n, L, phase, materials, grad_T_bar_y, toler_lin=1e-10, maxiter=2000)
+results = solve_transport(n, L, phase, materials, grad_T_bar_y, toler_lin=1e-10, maxiter_lin=2000)
 sol = results[0].solution
 flux_bar = jnp.mean(sol.flux, axis=-1)
 k_eff_y = -float(flux_bar[1]) / float(grad_T_bar_y[1])
@@ -90,7 +90,7 @@ control = (0, 1, 1)                        # y, z flux-controlled; x gradient-co
 flux_goal = jnp.array([0.0, -0.7, 0.3])    # target flux on y, z
 
 results = solve_transport(n, L, phase, materials, grad_T_bar_x,
-                         control=control, flux_goal=flux_goal, toler_lin=1e-10, maxiter=3000)
+                         control=control, flux_goal=flux_goal, toler_lin=1e-10, maxiter_lin=3000)
 sol = results[0].solution
 flux_bar = jnp.mean(sol.flux, axis=-1)
 ```
@@ -184,13 +184,13 @@ materials_aniso = [
 ]
 
 # transverse: gradient in-plane, same direction as the composite section above
-results_T = solve_transport(n, L, phase, materials_aniso, grad_T_bar, toler_lin=1e-10, maxiter=3000)
+results_T = solve_transport(n, L, phase, materials_aniso, grad_T_bar, toler_lin=1e-10, maxiter_lin=3000)
 flux_T = jnp.mean(results_T[0].solution.flux, axis=-1)
 k_eff_T = -float(flux_T[0]) / float(grad_T_bar[0])
 
 # along-fibre: gradient along z
 grad_T_bar_z = jnp.array([0.0, 0.0, 1.0])
-results_L = solve_transport(n, L, phase, materials_aniso, grad_T_bar_z, toler_lin=1e-10, maxiter=3000)
+results_L = solve_transport(n, L, phase, materials_aniso, grad_T_bar_z, toler_lin=1e-10, maxiter_lin=3000)
 sol_L = results_L[0].solution
 flux_L = jnp.mean(sol_L.flux, axis=-1)
 k_eff_L = -float(flux_L[2]) / float(grad_T_bar_z[2])

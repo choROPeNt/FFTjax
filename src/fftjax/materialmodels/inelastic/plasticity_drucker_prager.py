@@ -29,9 +29,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from fftjax.materialmodels.base import MechanicalModel
+from fftjax.materialmodels.base import StatefulMechanicalModel
 from fftjax.materialmodels.inelastic.hardening import _BestIterate, resolve_hardening
-from fftjax.materialmodels.tensors import mandel_to_tensor4, stress_and_mandel_tangent
+from fftjax.materialmodels.tensors import stress_and_mandel_tangent
 
 if TYPE_CHECKING:
     from fftjax.materialmodels.inelastic.hardening import IsotropicHardening
@@ -51,7 +51,7 @@ _NEWTON_ITERS_GENERAL = 32
 _BRACKET_DOUBLINGS = 8
 
 
-class DruckerPrager(MechanicalModel):
+class DruckerPrager(StatefulMechanicalModel):
     """
     Rate-independent Drucker-Prager plasticity, optionally non-associated.
 
@@ -229,39 +229,38 @@ class DruckerPrager(MechanicalModel):
                 + self.mu * (jnp.einsum('ik,jl->ijkl', d, d)
                              + jnp.einsum('il,jk->ijkl', d, d)))
 
-    def stiffness_tensor(
-        self,
-        eps: jnp.ndarray,
-        eps_p_prev: jnp.ndarray,
-        alpha_prev: jnp.ndarray,
-    ) -> jnp.ndarray:
-        """
-        (3, 3, 3, 3) elastoplastic tangent at (eps, state), stress_and_tangent's
-        C_tan (no major symmetry when a_g != a_f); call that directly when sigma is
-        needed too.
-        """
-        _, C_tan, _ = self.stress_and_tangent(eps, eps_p_prev, alpha_prev)
-        return C_tan
+    state_names = ("eps_p", "alpha")
+    state_shapes = ((3, 3), ())
 
-    def stress(
+    def stress(self, eps: jnp.ndarray, state: tuple, d: jnp.ndarray | None = None) -> tuple[jnp.ndarray, tuple]:
+        """
+        One-voxel return mapping (``_return_map``).
+
+        Parameters
+        ----------
+        eps   : (3, 3) total strain, symmetrized internally
+        state : (eps_p (3, 3), alpha ()) of the last converged state: plastic
+                strain and accumulated equivalent plastic strain
+        d     : None (no damage coupling)
+
+        Returns
+        -------
+        sigma, (eps_p, alpha)
+        """
+        self._check_damage(d)
+        eps_p_prev, alpha_prev = state
+        return self._return_map(eps, eps_p_prev, alpha_prev)
+
+    def _return_map(
         self,
         eps: jnp.ndarray,
         eps_p_prev: jnp.ndarray,
         alpha_prev: jnp.ndarray,
     ) -> tuple[jnp.ndarray, tuple[jnp.ndarray, jnp.ndarray]]:
         """
-        One-voxel return mapping: sharp cone (a_tip = 0) or tip-rounded
-        hyperbola, dispatched statically at trace time.
-
-        Parameters
-        ----------
-        eps        : (3, 3) total strain, symmetrized internally
-        eps_p_prev : (3, 3) plastic strain of the last converged state
-        alpha_prev : () accumulated equivalent plastic strain
-
-        Returns
-        -------
-        sigma, (eps_p, alpha)
+        Sharp cone (a_tip = 0) or tip-rounded hyperbola, dispatched statically
+        at trace time -> sigma, (eps_p, alpha). Never sees damage; the
+        phase-field subclass calls it on the effective stress.
         """
         if self.a_tip > 0.0:
             return self._stress_hyperbolic(eps, eps_p_prev, alpha_prev)
@@ -605,15 +604,10 @@ class DruckerPrager(MechanicalModel):
             self._unreachable(p_trial), sigma, eps_p, alpha)
         return sigma, (eps_p, alpha)
 
-    def stress_and_tangent(
-        self,
-        eps: jnp.ndarray,
-        eps_p_prev: jnp.ndarray,
-        alpha_prev: jnp.ndarray,
-    ) -> tuple[jnp.ndarray, jnp.ndarray, tuple[jnp.ndarray, jnp.ndarray]]:
+    def stress_and_tangent_mandel(self, eps, state: tuple, d=None) -> tuple[jnp.ndarray, jnp.ndarray, tuple]:
         """
-        One-voxel stress, consistent tangent (jax.jacfwd of stress(), sigma via
-        has_aux) and updated state -> (sigma, C_tan, (eps_p, alpha)).
+        One-voxel stress, (6, 6) Mandel consistent tangent (jax.jacfwd of
+        stress(), sigma via has_aux) and updated state.
 
         No major symmetry when a_g != a_f: correct for non-associated flow; do not
         symmetrize, Newton needs it. CG then runs on a non-symmetric operator,
@@ -621,41 +615,13 @@ class DruckerPrager(MechanicalModel):
         a_f = 0.13, a_g = 0.05); a strongly non-associated stall is this, not a
         return-mapping bug. Unreachable states are NaN in all outputs.
         """
-        sigma, C6, new_state = self.stress_and_tangent_mandel(eps, eps_p_prev, alpha_prev)
-        return sigma, mandel_to_tensor4(C6), new_state
-
-    def stress_and_tangent_mandel(self, eps, eps_p_prev, alpha_prev) -> tuple[jnp.ndarray, jnp.ndarray, tuple[jnp.ndarray, jnp.ndarray]]:
-        """``stress_and_tangent`` with the tangent as a (6, 6) Mandel matrix."""
-        sigma, C6, new_state = stress_and_mandel_tangent(
-            lambda e: self.stress(e, eps_p_prev, alpha_prev), eps)
+        sigma, C6, new_state = stress_and_mandel_tangent(lambda e: self.stress(e, state, d), eps)
         if self._can_be_unreachable():
             # _nan_out's where passes on a constant NaN's ZERO tangent, which would read
             # as a singular vertex tangent. NaN C_tan here, not via sigma * nan in
             # stress(): that NaNs the reverse-mode gradient of every reachable state.
             C6 = jnp.where(jnp.all(jnp.isfinite(sigma)), C6, jnp.asarray(jnp.nan, dtype=C6.dtype))
         return sigma, C6, new_state
-
-    def stress_and_tangent_field(
-        self,
-        eps_field: jnp.ndarray,
-        eps_p_field: jnp.ndarray,
-        alpha_field: jnp.ndarray,
-    ) -> tuple[jnp.ndarray, jnp.ndarray, tuple[jnp.ndarray, jnp.ndarray]]:
-        """
-        ``stress_and_tangent_mandel`` per voxel, J2Plasticity's signature: eps
-        (3, 3, Nv), eps_p (3, 3, Nv), alpha (Nv,) -> (sigma, C6 (6, 6, Nv), state).
-        """
-        eps_vox   = eps_field.transpose(2, 0, 1)    # (Nv, 3, 3)
-        eps_p_vox = eps_p_field.transpose(2, 0, 1)  # (Nv, 3, 3)
-
-        sigma_vox, C_vox, (eps_p_new_vox, alpha_new) = jax.vmap(
-            self.stress_and_tangent_mandel
-        )(eps_vox, eps_p_vox, alpha_field)
-
-        sigma_field  = sigma_vox.transpose(1, 2, 0)        # (3, 3, Nv)
-        C_field      = C_vox.transpose(1, 2, 0)            # (6, 6, Nv)
-        eps_p_field  = eps_p_new_vox.transpose(1, 2, 0)    # (3, 3, Nv)
-        return sigma_field, C_field, (eps_p_field, alpha_new)
 
     def __repr__(self) -> str:
         tag = f" ({self.name})" if self.name else ""

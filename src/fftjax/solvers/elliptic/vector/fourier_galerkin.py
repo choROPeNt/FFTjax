@@ -19,9 +19,9 @@ def solve_fourier_galerkin(
     galerkin_op:       GalerkinProjector,
     eps_bar:           jnp.ndarray,
     control:           Tuple[Tuple[int, ...], ...] | None = None,
-    macro_stress_goal: jnp.ndarray | None = None,
+    stress_goal: jnp.ndarray | None = None,
     toler_lin:         float = 1e-4,
-    maxiter:           int = 1000,
+    maxiter_lin:           int = 1000,
     n_devices:       int | None = None,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
@@ -36,8 +36,8 @@ def solve_fourier_galerkin(
     galerkin_op       : GalerkinProjector for this grid
     eps_bar           : (3, 3) macroscopic strain; stress-controlled entries ignored
     control           : (3, 3) 0/1 mask, 1 = stress-controlled (None = pure strain)
-    macro_stress_goal : (3, 3) target stress, stress-controlled entries only (None = 0)
-    toler_lin, maxiter: CG tolerance and iteration cap
+    stress_goal : (3, 3) target stress, stress-controlled entries only (None = 0)
+    toler_lin, maxiter_lin: CG tolerance and iteration cap
     n_devices         : device cap for domain decomposition (None = all)
 
     Returns
@@ -47,9 +47,9 @@ def solve_fourier_galerkin(
     status            : SolveStatus of the CG solve
     """
     control = control if control is not None else _ZERO_CONTROL
-    macro_stress_goal = jnp.zeros((3, 3)) if macro_stress_goal is None else macro_stress_goal
+    stress_goal = jnp.zeros((3, 3)) if stress_goal is None else stress_goal
     return solve_mixed_bc_dc_identity(
-        n, C_field, galerkin_op, control, eps_bar, macro_stress_goal, toler_lin, maxiter,
+        n, C_field, galerkin_op, control, eps_bar, stress_goal, toler_lin, maxiter_lin,
         n_devices=n_devices,
     )
 
@@ -63,14 +63,14 @@ class FourierGalerkinSolver(EllipticSolver):
         galerkin_op: GalerkinProjector,
         control:     Tuple[Tuple[int, ...], ...] | None = None,
         toler_lin:   float = 1e-4,
-        maxiter:     int = 1000,
+        maxiter_lin:     int = 1000,
         n_devices: int | None = None,
     ):
         self.n = n
         self.galerkin_op = galerkin_op
         self.control = control if control is not None else _ZERO_CONTROL
         self.toler_lin = toler_lin
-        self.maxiter = maxiter
+        self.maxiter = maxiter_lin
         self.n_devices = n_devices
 
     def solve(

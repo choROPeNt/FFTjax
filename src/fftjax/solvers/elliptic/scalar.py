@@ -20,7 +20,7 @@ from fftjax.solvers.slabs import Slab, run_on_slabs, single_slab
 from fftjax.solvers.types import EllipticSolution, SolveStatus
 
 
-@partial(jax.jit, static_argnames=("n", "maxiter", "n_devices"))
+@partial(jax.jit, static_argnames=("n", "maxiter_lin", "n_devices"))
 def solve_damage_helmholtz_cg(
     H_field: jnp.ndarray,
     xi_flat: jnp.ndarray,
@@ -28,8 +28,8 @@ def solve_damage_helmholtz_cg(
     l0: float,
     Gc: float,
     d_prev: jnp.ndarray,
-    toler_cg: float = 1e-4,
-    maxiter: int = 300,
+    toler_lin: float = 1e-4,
+    maxiter_lin: int = 300,
     eta: float = 0.0,
     dt: float = 1.0,
     k: float | jnp.ndarray = 0.0,
@@ -60,8 +60,8 @@ def solve_damage_helmholtz_cg(
                viscous term vanishes at the fixed point. Default of d_floor, x0
     d_floor  : (Nv,) irreversibility floor (None = d_prev)
     x0       : (Nv,) CG initial guess (None = d_floor)
-    toler_cg : CG tolerance relative to the initial residual |b - A x0|
-    maxiter  : CG cap (static)
+    toler_lin : CG tolerance relative to the initial residual |b - A x0|
+    maxiter_lin  : CG cap (static)
     eta, dt  : viscosity and step
     k        : residual stiffness, scalar or (Nv,); must match the one that
                degraded the stiffness H_field came from
@@ -74,7 +74,7 @@ def solve_damage_helmholtz_cg(
     """
     if jnp.ndim(Gc) > 0:
         return _solve_damage_helmholtz_cg_het(
-            H_field, xi_flat, n, l0, Gc, d_prev, toler_cg, maxiter, eta, dt, k, n_devices,
+            H_field, xi_flat, n, l0, Gc, d_prev, toler_lin, maxiter_lin, eta, dt, k, n_devices,
             d_floor=d_floor, x0=x0,
         )
     floor = d_prev if d_floor is None else d_floor
@@ -92,18 +92,18 @@ def solve_damage_helmholtz_cg(
         def P_op(v):
             return slab.ifft(slab.fft(v) / P_denom)
 
-        # Solved for the correction from x0, so toler_cg is relative to the
+        # Solved for the correction from x0, so toler_lin is relative to the
         # initial residual: relative to |b|, a crack's large H dominates |b|
         # and the warm start passes with the bulk unsolved.
         r0 = driving + eta_dt * d_prev - A_op(x0)
-        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), toler_cg, maxiter, M=P_op)
+        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), toler_lin, maxiter_lin, M=P_op)
         return jnp.clip(jnp.maximum(floor, x0 + delta), 0.0, 1.0), status
 
     return run_on_slabs(solve, n, n_devices, (driving, d_prev, floor, x0, P_denom, xi_sq),
                         in_ndims=(1,) * 6, out_ndims=(1, None))
 
 
-@partial(jax.jit, static_argnames=("n", "maxiter", "n_devices"))
+@partial(jax.jit, static_argnames=("n", "maxiter_lin", "n_devices"))
 def _solve_damage_helmholtz_cg_het(
     H_field: jnp.ndarray,
     xi_flat: jnp.ndarray,
@@ -111,8 +111,8 @@ def _solve_damage_helmholtz_cg_het(
     l0: float,
     Gc: jnp.ndarray,
     d_prev: jnp.ndarray,
-    toler_cg: float = 1e-4,
-    maxiter: int = 300,
+    toler_lin: float = 1e-4,
+    maxiter_lin: int = 300,
     eta: float = 0.0,
     dt: float = 1.0,
     k: float | jnp.ndarray = 0.0,
@@ -153,20 +153,20 @@ def _solve_damage_helmholtz_cg_het(
         def P_op(v):
             return slab.ifft(slab.fft(v) / P_denom)
 
-        # Solved for the correction from x0, so toler_cg is relative to the
+        # Solved for the correction from x0, so toler_lin is relative to the
         # initial residual: relative to |b|, a crack's large H dominates |b|
         # and the warm start passes with the bulk unsolved.
         r0 = driving + eta_dt * d_prev - A_op(x0)
-        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), toler_cg, maxiter, M=P_op)
+        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), toler_lin, maxiter_lin, M=P_op)
         return jnp.clip(jnp.maximum(floor, x0 + delta), 0.0, 1.0), status
 
     return run_on_slabs(solve, n, n_devices, (iq, Gc, driving, d_prev, floor, x0, P_denom),
                         in_ndims=(2,) + (1,) * 6, out_ndims=(1, None))
 
 
-@partial(jax.jit, static_argnames=("n", "maxiter", "heterogeneous"))
+@partial(jax.jit, static_argnames=("n", "maxiter_lin", "heterogeneous"))
 def _bounded_damage_reduced_cg(driving, Gc, d_prev, eta_dt, l0, free, fixed, x0,
-                               xi_flat, n, toler_cg, maxiter, heterogeneous):
+                               xi_flat, n, toler_lin, maxiter_lin, heterogeneous):
     """
     One active-set pass of solve_damage_helmholtz_bounded: CG on the reduced
     operator P A P + (I - P), P = diag(free) (SPD on the free voxels, identity
@@ -201,7 +201,7 @@ def _bounded_damage_reduced_cg(driving, Gc, d_prev, eta_dt, l0, free, fixed, x0,
 
     rhs = jnp.where(free, bb - A(fixed), fixed)
     # Correction from x0, as in solve_damage_helmholtz_cg
-    delta, status = cg_solve(A_red, rhs - A_red(x0), jnp.zeros_like(x0), toler_cg, maxiter, M=M_red)
+    delta, status = cg_solve(A_red, rhs - A_red(x0), jnp.zeros_like(x0), toler_lin, maxiter_lin, M=M_red)
     d = x0 + delta
     return d, A(d) - bb, status
 
@@ -215,8 +215,8 @@ def solve_damage_helmholtz_bounded(
     d_prev: jnp.ndarray,
     lower: jnp.ndarray,
     upper: float | jnp.ndarray,
-    toler_cg: float = 1e-4,
-    maxiter: int = 300,
+    toler_lin: float = 1e-4,
+    maxiter_lin: int = 300,
     eta: float = 0.0,
     dt: float = 1.0,
     k: float | jnp.ndarray = 0.0,
@@ -263,7 +263,7 @@ def solve_damage_helmholtz_bounded(
         fixed = jnp.where(hi, upper, jnp.where(lo, lower, 0.0))
         d, grad, status = _bounded_damage_reduced_cg(
             driving, Gc_arg, d_prev, eta_dt, l0, free, fixed,
-            jnp.where(free, d, fixed), xi_flat, n, toler_cg, maxiter, heterogeneous)
+            jnp.where(free, d, fixed), xi_flat, n, toler_lin, maxiter_lin, heterogeneous)
         iterations = iterations + status.iterations
         new_hi = (hi & ((grad <= 0.0) | pinned)) | (free & (d > upper))
         new_lo = ((lo & (grad >= 0.0)) | (free & (d < lower))) & ~new_hi
@@ -280,7 +280,7 @@ def solve_damage_helmholtz_bounded(
 _ZERO_CONTROL_1D = (0, 0, 0)
 
 
-@partial(jax.jit, static_argnames=("n", "control", "maxiter", "n_devices"))
+@partial(jax.jit, static_argnames=("n", "control", "maxiter_lin", "n_devices"))
 def solve_scalar_transport(
     n:          tuple[int, ...],
     K_field:    jnp.ndarray,
@@ -289,7 +289,7 @@ def solve_scalar_transport(
     control:    tuple[int, int, int] = _ZERO_CONTROL_1D,
     flux_goal:  jnp.ndarray | None = None,
     toler_lin:  float = 1e-6,
-    maxiter:    int = 1000,
+    maxiter_lin:    int = 1000,
     K0:         jnp.ndarray | None = None,
     n_devices: int | None = None,
     u0:         jnp.ndarray | None = None,
@@ -315,7 +315,7 @@ def solve_scalar_transport(
     control   : (3,) static 0/1 mask, 1 = flux-controlled
     flux_goal : (3,) target flux, flux-controlled entries only (None = 0)
     toler_lin : CG relative tolerance
-    maxiter   : CG iteration cap (static)
+    maxiter_lin   : CG iteration cap (static)
     K0        : (3, 3) reference tensor for the preconditioner 1/(xi.K0.xi);
                 default: voxel mean of K_field
     n_devices : device cap for domain decomposition (None = all)
@@ -403,7 +403,7 @@ def solve_scalar_transport(
             return pack(slab.ifft(k0_inv * slab.fft(Tp)), z_sv)
 
         x0 = pack(u_start.astype(bb.dtype), jnp.where(slab.on_dc, sv_start.astype(bb.dtype), 0.0))
-        x_flat, status = slab.cg(A_op, bb, x0, toler_lin, maxiter, M=M)
+        x_flat, status = slab.cg(A_op, bb, x0, toler_lin, maxiter_lin, M=M)
         u_prime, sv_sol = unpack(x_flat)
         dgrad_bar_free = sv2full(slab.psum(sv_sol))
         delta = grad_from_T(u_prime, dgrad_bar_free)
@@ -425,7 +425,7 @@ class ScalarTransportSolver(EllipticSolver):
         xi_flat:   jnp.ndarray,
         control:   tuple[int, ...] | None = None,
         toler_lin: float = 1e-6,
-        maxiter:   int = 1000,
+        maxiter_lin:   int = 1000,
         K0:        jnp.ndarray | None = None,
         n_devices: int | None = None,
     ):
@@ -433,7 +433,7 @@ class ScalarTransportSolver(EllipticSolver):
         self.xi_flat = xi_flat
         self.control = tuple(control) if control is not None else _ZERO_CONTROL_1D
         self.toler_lin = toler_lin
-        self.maxiter = maxiter
+        self.maxiter = maxiter_lin
         self.K0 = K0
         self.n_devices = n_devices
 
@@ -448,7 +448,7 @@ class ScalarTransportSolver(EllipticSolver):
         u0, free0 = (None, None) if warm is None else warm
         grad, flux, u_prime, delta, grad_bar_out, status = solve_scalar_transport(
             self.n, K_field, self.xi_flat, grad_bar, control=self.control, flux_goal=flux_goal,
-            toler_lin=self.toler_lin, maxiter=self.maxiter, K0=self.K0, n_devices=self.n_devices,
+            toler_lin=self.toler_lin, maxiter_lin=self.maxiter, K0=self.K0, n_devices=self.n_devices,
             u0=u0, grad_bar_free0=free0,
         )
         return EllipticSolution(grad, flux, delta, grad_bar_out, status, potential=u_prime)
