@@ -12,7 +12,7 @@ geometry:
   boundary: periodic        # periodic | mirrored (doubles the grid)
   fiber_gap_um: 0.5         # min matrix between fibers (instances), rounded up to voxels (3 at 480^2,
                             # -2 % phi); measured nearest gaps are 0.23-0.27 um median; 0 = as segmented
-  interphase_um: 0.2        # shell around each fiber, at least one voxel; 0 = none
+  interphase_um: 0.0        # none: perfect bonding, as in spr_simulate_288.yaml (0.2 = shell around each fiber)
 
 cure:
   enabled: true             # --cure / --no-cure override
@@ -33,8 +33,8 @@ fracture:
     - model: isotropic_elastic
       E: 3760.0
       nu: 0.39
-      strength: 93.0        # MPa -> Gc_eff from the AT2 strength at l0 (Varandas et al. 2020)
-      k_res: 1.0e-6
+      strength: 33.0        # MPa, lowered for a homogenized peak ~45 MPa (Varandas et al. 2020: 93); -> Gc_eff from the AT2 strength at l0
+      k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
       name: epoxy matrix
     - model: transverse_isotropic
       E_L: 234.0e3          # AS4 (Varandas et al. 2020)  TBD: AS4 or PX35
@@ -49,8 +49,8 @@ fracture:
     - model: isotropic_elastic
       E: 9380.0             # between matrix and fiber transverse  TBD
       nu: 0.3
-      strength: 50.0        # MPa, below the matrix: debonding  TBD
-      k_res: 1.0e-6
+      strength: 35.4        # MPa, Gc halved for now (50 / sqrt 2); unused without an interphase  TBD
+      k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
       name: interphase
   eta: 0.0                  # damage viscosity (eta/dt)(d - d_prev); dt is the LOAD FRACTION, damage
                             # lags ~eta / (Gc/l0) in it: matrix Gc/l0 = 21.8 MPa at 480^2 -> 1e-3 (1/5 of
@@ -60,7 +60,8 @@ fracture:
   accel_beta: 1.0
   d_cap: 1.0                # damage ceiling; < 1 keeps (1 - d_cap)^2 + k_res stiffness (changes the model)
   d_thres: 0.95
-  toler_lin: 1.0e-3
+  toler_lin: 1.0e-4
+  toler_outer: 1.0e-4       # mixed-BC outer loop (LS), relative to the mean stress; solver default 1e-6
   maxiter_cg: 1000
   toler_helm: 1.0e-4
   maxiter_helm: 300
@@ -75,6 +76,7 @@ fracture:
     dt_max: 0.005           # load fraction: 200 increments, 7.5e-5 strain each at most
     dt_min: 1.0e-4
     max_cutbacks: 5
+    factor_dec: 0.25        # cut dt by 4x
     max_steps: 200
 
 permeation:                 # scripts/paper/spr_permeation.py on the stored fracture increments
