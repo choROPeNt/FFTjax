@@ -26,8 +26,6 @@ Writes to --output:
     active_learning.png  GP mean and std over PC1-PC2, prediction vs simulation, error per round
 """
 
-import utils.precision  # noqa: F401 -- side effect: configures JAX (X64, no GPU prealloc)
-
 import argparse
 import csv
 import subprocess
@@ -37,6 +35,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+import utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64, no GPU prealloc)
 
 from learning.surrogates import GPSurrogate  # noqa: E402
 from utils.config import load_config  # noqa: E402

@@ -11,14 +11,14 @@
 #   output/paper/spr_active_learning_480/{ensemble,reduced}.npz   (GRID=480)
 # The two grids are separate pools (680 / 684 SVEs, each with its own PCA): SVE indices
 # and PC axes do not correspond between them.
-#SBATCH --job-name=fftjax_al
+#SBATCH --job-name=fftjax_spr
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=6
 #SBATCH --gres=gpu:1
 #SBATCH --mem=32G
 #SBATCH --time=12:00:00
-#SBATCH --output=out/fftjax_al_%j.log
+#SBATCH --output=out/fftjax_spr_%j.log
 
 set -euo pipefail
 source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
