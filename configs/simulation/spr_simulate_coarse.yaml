@@ -29,7 +29,8 @@ cure:
   write_fields: true
 
 fracture:
-  l0_dx: 2.0                # l0 = l0_dx * dx (or l0: in mm)  TBD
+  l0: 5.84e-4               # mm = 0.584 um as in the 288 and 480 configs. COARSE: only 1.00 dx at 144^2,
+                            # the crack profile is not resolved (l0_dx: 2.0 for a resolved but wider band)  TBD
   eps_xx: 0.015             # transverse strain at t = 1 (from the cured state); a ceiling
   stop_ratio: 0.1           # stop once <sigma_xx> < stop_ratio * peak (failed); 0 = run to eps_xx
   materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
