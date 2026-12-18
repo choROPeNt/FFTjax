@@ -73,7 +73,12 @@ def _compare(fn, *args, tol_1=1e-10, tol_n=1e-6, **kwargs):
     assert len(first.sharding.device_set) == N_DEVICES, "n_devices=None did not split"
     tol = tol_1 if jax.local_device_count() == 1 else tol_n
     for a, b in zip(jax.tree_util.tree_leaves(out_1), jax.tree_util.tree_leaves(out_n)):
-        np.testing.assert_allclose(np.asarray(b), np.asarray(a), atol=tol, rtol=tol)
+        a, b = np.asarray(a), np.asarray(b)
+        if np.issubdtype(a.dtype, np.integer):
+            # Iteration counts: the stop test sits at round-off, so the count may move by a few.
+            assert np.all(np.abs(b - a) <= 3), (a, b)
+        else:
+            np.testing.assert_allclose(b, a, atol=tol, rtol=tol)
     return out_n
 
 
