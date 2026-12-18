@@ -40,7 +40,10 @@ def solve_displacement_based(
     maxiter:     int = 1000,
     C0:          jnp.ndarray | None = None,
     n_devices: int | None = None,
-) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
+    u0:          jnp.ndarray | None = None,
+    eps_bar_free0: jnp.ndarray | None = None,
+    return_u:    bool = False,
+) -> Tuple[jnp.ndarray, ...]:
     """
     Displacement-based solve; shards the whole CG across devices when more than one is available.
 
@@ -57,6 +60,10 @@ def solve_displacement_based(
     C0          : (3, 3, 3, 3) reference stiffness for the preconditioner
                   (xi.C0.xi)^-1; default: voxel mean of C_field
     n_devices   : device cap for domain decomposition (None = all)
+    u0, eps_bar_free0 : CG start: (3, Nv) displacement fluctuation and (3, 3)
+                  stress-controlled mean strains of an earlier solve of a nearby
+                  problem (None = 0); the stopping test stays |r| <= tol |b|
+    return_u    : also return the (3, Nv) displacement fluctuation, last
 
     Returns
     -------
@@ -65,6 +72,9 @@ def solve_displacement_based(
     status            : SolveStatus of the CG solve
     """
     C = as_stiffness(C_field)
+    Nv_all = prod(n)
+    u0 = jnp.zeros((3, Nv_all)) if u0 is None else u0
+    free0 = jnp.zeros((3, 3)) if eps_bar_free0 is None else jnp.asarray(eps_bar_free0)
     resolved_n_devices = choose_device_count(n, n_devices)
     if resolved_n_devices > 1:
         # Mean of the unsplit field, before sharding: inside the sharded jit it is
@@ -73,18 +83,21 @@ def solve_displacement_based(
         # (40 s timeout) on virtual CPU devices with few threads.
         if C0 is None:
             C0 = C.mean()
-        return _solve_displacement_based_sharded(
+        out = _solve_displacement_based_sharded(
             n, C.shard(resolved_n_devices), shard_x_slabs(xi_flat, resolved_n_devices),
             eps_bar, control, stress_goal, toler_lin, maxiter, C0, resolved_n_devices,
+            shard_x_slabs(u0, resolved_n_devices), free0,
         )
-    return _solve_displacement_based_local(
-        n, C, xi_flat, eps_bar, control, stress_goal, toler_lin, maxiter, C0,
-    )
+    else:
+        out = _solve_displacement_based_local(
+            n, C, xi_flat, eps_bar, control, stress_goal, toler_lin, maxiter, C0, u0, free0,
+        )
+    return out if return_u else out[:5]
 
 
 @partial(jit, static_argnames=("n", "control", "maxiter"))
 def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stress_goal,
-                                    toler_lin, maxiter, C0):
+                                    toler_lin, maxiter, C0, u0, free0):
     """Single-device body of ``solve_displacement_based``."""
     Nv = prod(n)
     pairs = _active_pairs(control)
@@ -158,7 +171,9 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
         z_sv = jnp.linalg.solve(P_extra, sv) if pairs else sv
         return pack(M_du(du), z_sv)
 
-    x0 = jnp.zeros_like(bb)
+    # The free strains as sv2sm writes them (sm2sv is its adjoint and doubles the shears).
+    sv0 = jnp.stack([free0[i, j] for i, j in pairs]).astype(bb.dtype) if pairs else bb[:0]
+    x0 = pack(u0.astype(bb.dtype), sv0)
     x_flat, status = cg_solve(A_op, bb, x0, toler_lin, maxiter, M=M)
 
     du_sol, sv_sol = unpack(x_flat)
@@ -169,12 +184,12 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
     sigma = C_field.apply(eps)
     eps_bar_out = eps_bar * (1.0 - control_arr) + deps_bar_free
 
-    return eps, sigma, delta, eps_bar_out, status
+    return eps, sigma, delta, eps_bar_out, status, du_sol
 
 
 @partial(jit, static_argnames=("n", "control", "maxiter", "n_devices"))
 def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, stress_goal,
-                                      toler_lin, maxiter, C0, n_devices):
+                                      toler_lin, maxiter, C0, n_devices, u0, free0):
     """
     ``n_devices > 1`` body of ``solve_displacement_based``, all under one ``shard_map``.
 
@@ -193,7 +208,7 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
     xi_safe = nyquist_safe_xi(xi_flat, n)
     C0_ref = C_field.mean() if C0 is None else C0
 
-    def solve_local(C_local, xi_local, C0_ref):
+    def solve_local(C_local, xi_local, C0_ref, u0_local, free0):
         Nv_local = prod(n_local)
         on_dc = lax.axis_index(AXIS) == 0
         iq = 1j * xi_local
@@ -247,7 +262,8 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
             z_du = ifft_(jnp.einsum("ikm,km->im", K0_inv, fft_(du)))
             return pack(z_du, z_sv)
 
-        x0 = jnp.zeros_like(bb)
+        sv0 = jnp.stack([free0[i, j] for i, j in pairs]).astype(bb.dtype) if pairs else bb[:0]
+        x0 = pack(u0_local.astype(bb.dtype), jnp.where(on_dc, sv0, 0.0))
         x_flat, status = cg_solve_pmap(A_op, bb, x0, toler_lin, maxiter, axis_name=AXIS, M=M)
 
         du_sol, sv_sol = unpack(x_flat)
@@ -256,13 +272,13 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
         eps   = eps0 + delta
         sigma = C_local.apply(eps)
         eps_bar_out = eps_bar * (1.0 - control_arr) + deps_bar_free
-        return eps, sigma, delta, eps_bar_out, status
+        return eps, sigma, delta, eps_bar_out, status, du_sol
 
     return x_slab_shard_map(
         solve_local, n_devices,
-        in_specs=(C_field.partition_spec(), x_slab_spec(2), P()),
-        out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P(), P()),
-    )(C_field, xi_safe, C0_ref)
+        in_specs=(C_field.partition_spec(), x_slab_spec(2), P(), x_slab_spec(2), P()),
+        out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P(), P(), x_slab_spec(2)),
+    )(C_field, xi_safe, C0_ref, u0, free0)
 
 
 class DisplacementBasedSolver(EllipticSolver):
@@ -291,11 +307,19 @@ class DisplacementBasedSolver(EllipticSolver):
         K_field:   StiffnessField | jnp.ndarray,
         grad_bar:  jnp.ndarray,
         flux_goal: jnp.ndarray | None = None,
+        warm:      Tuple[jnp.ndarray, jnp.ndarray] | None = None,
     ) -> EllipticSolution:
+        """``warm``: (potential, grad_bar) of an earlier solve of a nearby problem,
+        the CG start (displacement fluctuation and stress-controlled mean strains)."""
         sg = jnp.zeros((3, 3)) if flux_goal is None else flux_goal
-        eps, sigma, delta, eps_bar_out, status = solve_displacement_based(
+        u0, free0 = (None, None) if warm is None else warm
+        if free0 is not None:
+            free0 = jnp.asarray(self.control, dtype=free0.dtype) * free0
+        eps, sigma, delta, eps_bar_out, status, u = solve_displacement_based(
             self.n, K_field, self.xi_flat, grad_bar, self.control, sg,
             toler_lin=self.toler_lin, maxiter=self.maxiter, C0=self.C0,
-            n_devices=self.n_devices,
+            n_devices=self.n_devices, u0=u0, eps_bar_free0=free0, return_u=True,
         )
-        return EllipticSolution(eps, sigma, delta, eps_bar_out, status)
+        # The displacement only for a caller that chains solves (it is 3 Nv more to hold).
+        return EllipticSolution(eps, sigma, delta, eps_bar_out, status,
+                                potential=None if warm is None else u)

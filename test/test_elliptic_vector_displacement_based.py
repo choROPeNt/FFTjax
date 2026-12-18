@@ -128,3 +128,28 @@ def test_stress_controlled_shear():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_warm_start_same_solution_fewer_iterations():
+    """u0 / eps_bar_free0 from a nearby problem (shears free too): same solution, less CG."""
+    from problems.utils.loadcases import free_surface_control
+    phase = jnp.array(np.random.default_rng(0).integers(0, 2, size=int(np.prod(n_het))))
+    C = assemble_C_field([mat, mat2], phase)
+    control = free_surface_control(0, 0)
+    kw = dict(toler_lin=1e-7, maxiter=1000, return_u=True)
+    load = jnp.zeros((3, 3)).at[0, 0].set(1.0e-3)
+    _, _, _, bar_1, st_1, u_1 = solve_displacement_based(n_het, C, xi_het, load, control, jnp.zeros((3, 3)), **kw)
+    # Nearby problem: the load 2 % up.
+    eps_c, _, _, bar_c, st_c, _ = solve_displacement_based(n_het, C, xi_het, 1.02 * load, control,
+                                                           jnp.zeros((3, 3)), **kw)
+    free = jnp.asarray(control, dtype=bar_1.dtype) * bar_1
+    eps_w, _, _, bar_w, st_w, _ = solve_displacement_based(n_het, C, xi_het, 1.02 * load, control,
+                                                           jnp.zeros((3, 3)), u0=u_1, eps_bar_free0=free, **kw)
+    assert bool(st_c.converged) and bool(st_w.converged)
+    assert int(st_w.iterations) < int(st_c.iterations)
+    assert float(jnp.max(jnp.abs(eps_w - eps_c))) / float(jnp.max(jnp.abs(eps_c))) < 1e-4
+    assert float(jnp.max(jnp.abs(bar_w - bar_c))) / float(jnp.max(jnp.abs(bar_c))) < 1e-4
+    # The exact solution as the start: converged before the first iteration.
+    _, _, _, _, st_0, _ = solve_displacement_based(n_het, C, xi_het, load, control, jnp.zeros((3, 3)),
+                                                   u0=u_1, eps_bar_free0=free, **kw)
+    assert int(st_0.iterations) <= 1

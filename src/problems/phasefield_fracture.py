@@ -33,6 +33,7 @@ from problems.elastic import elastic_solver_from_op
 from solvers.elliptic.vector.displacement_based_nonlinear import build_newton_kernels, solve_displacement_based_nonlinear
 from solvers.fixed_point.anderson import Accelerator, build_accelerator
 from solvers.elliptic.scalar import solve_damage_helmholtz_bounded, solve_damage_helmholtz_cg
+from solvers.elliptic.vector.displacement_based import DisplacementBasedSolver
 from solvers.elliptic.vector.lippmann_schwinger import LippmannSchwingerSolver
 from solvers.elliptic.vector.mixed_bc import _ZERO_CONTROL
 from solvers.types import EllipticSolution, SolveStatus
@@ -312,6 +313,7 @@ def solve_phasefield_fracture(
     rise_abort:   int = 0,
     warm_start:   bool = False,
     accel_outer:  bool = False,
+    u_init:       jnp.ndarray | None = None,
 ) -> PhaseFieldFractureIncrement:
     """
     One staggered mechanics/phase-field increment. Per sweep: degraded tangent
@@ -353,10 +355,14 @@ def solve_phasefield_fracture(
     rise_abort  : give up on the increment (the stepper cuts back) once the
                   staggered error has risen in this many consecutive sweeps and
                   is above twice its minimum; 0 = off, only maxiter_st ends it
-    warm_start  : linear path, lippmann_schwinger: each mechanical CG starts from
-                  the previous sweep's (first: increment's) fluctuation and
-                  resolved free strains instead of zero. Same stopping test;
-                  results change within toler_lin (off: bit for bit as before)
+    warm_start  : linear path, lippmann_schwinger or displacement: each mechanical
+                  CG starts from the previous sweep's (first: increment's)
+                  fluctuation and resolved free strains instead of zero. Same
+                  stopping test; results change within toler_lin (off: bit for
+                  bit as before)
+    u_init      : (3, Nv) displacement fluctuation the first sweep's warm start
+                  uses (displacement formulation; the last increment's
+                  ``mechanics.potential``)
     accel_outer : lippmann_schwinger with stress-controlled components: Anderson
                   on the outer loop that drives their mean stress to the goal
     d_cap       : damage ceiling (1.0 = AT2). Below 1 a conditioning
@@ -441,7 +447,7 @@ def solve_phasefield_fracture(
         line_search=line_search, linear_solver=linear_solver,
         damage_bounds=damage_bounds, irreversibility=irreversibility, eps_star=eps_star,
         toler_outer=toler_outer, rise_abort=rise_abort, warm_start=warm_start,
-        accel_outer=accel_outer,
+        accel_outer=accel_outer, u_init=u_init,
     )
 
 
@@ -463,6 +469,7 @@ def _staggered_loop(
     rise_abort: int = 0,
     warm_start: bool = False,
     accel_outer: bool = False,
+    u_init=None,
 ) -> PhaseFieldFractureIncrement:
     """
     The staggered loop shared by solve_phasefield_fracture (``early_exit``: Python break,
@@ -499,6 +506,7 @@ def _staggered_loop(
                       if mechanics == "linear" else None)
     d_st = d_init
     H_st = H_init
+    u_st = u_init
     eps_bar_cur = None
     Nv = d_init.shape[0]
     control_arr = jnp.asarray(control, dtype=eps_bar.dtype)
@@ -563,15 +571,23 @@ def _staggered_loop(
                 state_st = state_new
             else:
                 assert elastic_solver is not None
-                # Warm start (LS only): a sweep changes C_eff near the crack tip
-                # alone, yet a cold CG redoes the whole cell, and with free
-                # surfaces once per outer correction.
+                # Warm start: a sweep changes C_eff near the crack tip alone, yet a
+                # cold CG redoes the whole cell (LS with free surfaces: once per
+                # outer correction). LS starts from the strain fluctuation, the
+                # displacement formulation from its own unknown u.
                 warm_kw = {}
+                warm_u = warm_start and isinstance(elastic_solver, DisplacementBasedSolver)
                 if warm_start and isinstance(elastic_solver, LippmannSchwingerSolver):
                     if delta_st is None:
                         delta_st = jnp.zeros((3, 3, Nv), dtype=eps_bar.dtype)
                         eps_bar_free_st = control_arr * eps_bar
                     warm_kw = {"warm": (delta_st, eps_bar_free_st)}
+                elif warm_u:
+                    if u_st is None:
+                        u_st = jnp.zeros((3, Nv), dtype=eps_bar.dtype)
+                    if eps_bar_free_st is None:
+                        eps_bar_free_st = control_arr * eps_bar
+                    warm_kw = {"warm": (u_st, eps_bar_free_st)}
                 if eps_star is None:
                     _, C_eff = pff_local_update(eps_prev, d_st)
                     mech_sol = elastic_solver.solve(C_eff, eps_bar, stress_goal_arr, **warm_kw)
@@ -587,6 +603,8 @@ def _staggered_loop(
                 eps_bar_cur, mech_status = mech_sol.grad_bar, mech_sol.status
                 if warm_kw:
                     delta_st, eps_bar_free_st = delta, control_arr * eps_bar_cur
+                    if warm_u:
+                        u_st = mech_sol.potential
             eps_prev = eps
             converged_mech = mech_status.converged
             mech_iterations = mech_iterations + mech_status.iterations
@@ -726,7 +744,7 @@ def _staggered_loop(
             staggered_converged = jnp.logical_and(
                 staggered_converged, jnp.asarray(converged_mech))
     mech = EllipticSolution(eps, sigma, delta, eps_bar if eps_bar_cur is None else eps_bar_cur,
-                            mech_status._replace(iterations=mech_iterations))
+                            mech_status._replace(iterations=mech_iterations), potential=u_st)
     return PhaseFieldFractureIncrement(
         mechanics=mech, d=d_st, H=H_st, psi_pos=psi_pos,
         damage=damage._replace(iterations=damage_iterations),
@@ -987,6 +1005,7 @@ def solve_phasefield_fracture_incremental(
         "d": d_init, "H": H_init, "t_prev": float(t_start),
         "plastic": None if state_init is None else tuple(jnp.asarray(a) for a in state_init),
         "eps": None if eps_init is None else jnp.asarray(eps_init),
+        "u": None,
     }
 
     setup = prepare_phasefield_fracture(
@@ -1018,7 +1037,7 @@ def solve_phasefield_fracture_incremental(
             damage_bounds=damage_bounds, irreversibility=irreversibility,
             accelerator=accel, d_cap=d_cap, eps_init=_state["eps"], eps_star=eps_star,
             toler_outer=toler_outer, rise_abort=0 if snap else rise_abort,
-            warm_start=warm_start, accel_outer=accel_outer,
+            warm_start=warm_start, accel_outer=accel_outer, u_init=_state["u"],
         )
         if accel is not None:
             get_monitor().note(f"accel={accel.n_accelerated}/{accel.n_steps}  rej={accel.n_rejected}",
@@ -1031,6 +1050,7 @@ def solve_phasefield_fracture_incremental(
         _state["H"] = sol.H
         _state["t_prev"] = result.t
         _state["eps"] = sol.eps
+        _state["u"] = sol.mechanics.potential
         if sol.plastic:
             _state["plastic"] = (sol.eps_p, sol.alpha, sol.W_p)
 

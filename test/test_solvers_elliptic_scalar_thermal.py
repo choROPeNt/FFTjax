@@ -77,3 +77,23 @@ def test_mixed_gradient_flux_bc():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_warm_start_same_solution_fewer_iterations():
+    """u0 / grad_bar_free0 from a lower contrast: same solution, fewer CG iterations."""
+    n = (16, 16, 4)
+    rng = np.random.default_rng(1)
+    phase = jnp.array(rng.integers(0, 2, size=int(np.prod(n))))
+    K = lambda c: assemble_K_field([ThermalConductivityIsotropic(1.0, "a"), ThermalConductivityIsotropic(c, "b")], phase)
+    xi = build_freq_grid(n, L)
+    grad_bar = jnp.array([1.0, 0.0, 0.0])
+    kw = dict(control=(0, 1, 1), flux_goal=jnp.zeros(3), toler_lin=1e-8, maxiter=5000)
+    _, _, u_1, _, bar_1, st_1 = solve_scalar_transport(n, K(50.0), xi, grad_bar, **kw)
+    g_c, _, _, _, bar_c, st_c = solve_scalar_transport(n, K(60.0), xi, grad_bar, **kw)
+    g_w, _, _, _, bar_w, st_w = solve_scalar_transport(n, K(60.0), xi, grad_bar, **kw, u0=u_1, grad_bar_free0=bar_1)
+    assert bool(st_c.converged) and bool(st_w.converged)
+    assert int(st_w.iterations) < int(st_c.iterations)
+    assert float(jnp.max(jnp.abs(g_w - g_c))) / float(jnp.max(jnp.abs(g_c))) < 1e-5
+    assert float(jnp.max(jnp.abs(bar_w - bar_c))) < 1e-6
+    _, _, _, _, _, st_0 = solve_scalar_transport(n, K(50.0), xi, grad_bar, **kw, u0=u_1, grad_bar_free0=bar_1)
+    assert int(st_0.iterations) <= 1

@@ -288,6 +288,8 @@ def solve_scalar_transport(
     maxiter:    int = 1000,
     K0:         jnp.ndarray | None = None,
     n_devices: int | None = None,
+    u0:         jnp.ndarray | None = None,
+    grad_bar_free0: jnp.ndarray | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray, SolveStatus]:
     """
     Steady periodic scalar transport (heat conduction, Fickian diffusion)
@@ -349,7 +351,15 @@ def solve_scalar_transport(
     # macroscopic-gradient injection and readout are masked to it, and the
     # flux-controlled unknowns live only there (zeros elsewhere, kept by A, M and
     # the RHS), so the psum'd CG dot products count them once.
-    def solve(K, iq, slab: Slab):
+    # CG start (u0, grad_bar_free0): an earlier solve of a nearby problem, e.g. the
+    # same load at a lower contrast; the stopping test stays |r| <= tol |b|.
+    u_start = jnp.zeros((Nv,), dtype=grad_bar.dtype) if u0 is None else u0
+    sv_start = full2sv(jnp.zeros((3,), dtype=grad_bar.dtype) if grad_bar_free0 is None
+                       else control_arr * grad_bar_free0)
+
+    # sv_start as an argument: it may come out of an earlier sharded solve, and a
+    # captured array of another mesh context is rejected inside shard_map.
+    def solve(K, iq, u_start, sv_start, slab: Slab):
         Nv_local = K.shape[-1]
 
         def unpack(x_flat):
@@ -387,7 +397,8 @@ def solve_scalar_transport(
             z_sv = jnp.linalg.solve(P_extra, sv) if active else sv
             return pack(slab.ifft(k0_inv * slab.fft(Tp)), z_sv)
 
-        x_flat, status = slab.cg(A_op, bb, jnp.zeros_like(bb), toler_lin, maxiter, M=M)
+        x0 = pack(u_start.astype(bb.dtype), jnp.where(slab.on_dc, sv_start, 0.0).astype(bb.dtype))
+        x_flat, status = slab.cg(A_op, bb, x0, toler_lin, maxiter, M=M)
         u_prime, sv_sol = unpack(x_flat)
         dgrad_bar_free = sv2full(slab.psum(sv_sol))
         delta = grad_from_T(u_prime, dgrad_bar_free)
@@ -396,7 +407,7 @@ def solve_scalar_transport(
         grad_bar_out = grad_bar * (1.0 - control_arr) + dgrad_bar_free
         return grad, flux, u_prime, delta, grad_bar_out, status
 
-    return run_on_slabs(solve, n, n_devices, (K_field, iq), in_ndims=(3, 2),
+    return run_on_slabs(solve, n, n_devices, (K_field, iq, u_start, sv_start), in_ndims=(3, 2, 1, None),
                         out_ndims=(2, 2, 1, 2, None, None))
 
 
@@ -426,9 +437,13 @@ class ScalarTransportSolver(EllipticSolver):
         K_field:   jnp.ndarray,
         grad_bar:  jnp.ndarray,
         flux_goal: jnp.ndarray | None = None,
+        warm:      tuple[jnp.ndarray, jnp.ndarray] | None = None,
     ) -> EllipticSolution:
+        """``warm``: (potential, grad_bar) of an earlier solve of a nearby problem, the CG start."""
+        u0, free0 = (None, None) if warm is None else warm
         grad, flux, u_prime, delta, grad_bar_out, status = solve_scalar_transport(
             self.n, K_field, self.xi_flat, grad_bar, control=self.control, flux_goal=flux_goal,
             toler_lin=self.toler_lin, maxiter=self.maxiter, K0=self.K0, n_devices=self.n_devices,
+            u0=u0, grad_bar_free0=free0,
         )
         return EllipticSolution(grad, flux, delta, grad_bar_out, status, potential=u_prime)
