@@ -63,7 +63,7 @@ def _reference_fit_and_predict(X_obs, y_obs, X_cand, n_iters=300, lr=0.01):
     except AttributeError:
         prior = gpx.Prior(mean_function=meanf, kernel=kernel)  # type: ignore[attr-defined]
     try:
-        likelihood = gpx.likelihoods.Gaussian()                      # gpjax >= 1
+        likelihood = gpx.likelihoods.Gaussian()                      # gpjax >= 1  # pyright: ignore[reportCallIssue]
     except TypeError:
         likelihood = gpx.likelihoods.Gaussian(num_datapoints=D.n)   # gpjax < 1
     posterior = prior * likelihood

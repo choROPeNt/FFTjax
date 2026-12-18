@@ -80,7 +80,7 @@ class GPSurrogate:
         except AttributeError:
             prior = gpx.Prior(mean_function=self.mean_function, kernel=self.kernel)  # type: ignore[attr-defined]
         try:
-            likelihood = gpx.likelihoods.Gaussian()                      # gpjax >= 1
+            likelihood = gpx.likelihoods.Gaussian()                      # gpjax >= 1  # pyright: ignore[reportCallIssue]
         except TypeError:
             likelihood = gpx.likelihoods.Gaussian(num_datapoints=D.n)   # gpjax < 1
         posterior = prior * likelihood
