@@ -80,16 +80,19 @@ def elastic_solver_from_op(
     maxiter:     int = 1000,
     n_devices:   int | None = None,
     toler_outer: float | None = None,
+    accel_outer: bool = False,
 ) -> EllipticSolver:
     """
     The ``EllipticSolver`` of a formulation around an operator built once:
     the reference Green operator (lippmann_schwinger) or Galerkin projector
     (fourier_galerkin); displacement needs only ``xi_flat``. ``toler_outer``:
-    lippmann_schwinger's mixed-BC outer tolerance (None = its default).
+    lippmann_schwinger's mixed-BC outer tolerance (None = its default);
+    ``accel_outer``: Anderson on that outer loop (lippmann_schwinger only).
     """
     if formulation == "lippmann_schwinger":
         kw = {} if toler_outer is None else {"toler_outer": toler_outer}
-        return LippmannSchwingerSolver(n, op, control, toler_lin, maxiter, n_devices=n_devices, **kw)
+        return LippmannSchwingerSolver(n, op, control, toler_lin, maxiter, n_devices=n_devices,
+                                       accel_outer=accel_outer, **kw)
     if formulation == "displacement":
         assert xi_flat is not None, "the displacement formulation needs xi_flat"
         return DisplacementBasedSolver(n, xi_flat, control, toler_lin, maxiter, n_devices=n_devices)

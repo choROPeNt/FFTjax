@@ -176,3 +176,81 @@ def test_mixed_bc_anisotropic_converges():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_warm_start_same_solution_fewer_iterations(rve):
+    """delta0 from a nearby problem: same solution within toler_lin, fewer CG iterations."""
+    n_rve, _, C, green, solution = rve
+    eps_cold, _, delta_cold, st_cold = solution
+    # Nearby problem: the load 2 % up (as one staggered sweep or outer correction changes it).
+    eps_bar_2 = 1.02 * eps_bar
+    eps_c, _, _, st_c = solve_lippmann_schwinger(n_rve, C, green, eps_bar_2, None, toler_lin=1e-6, maxiter=1000)
+    eps_w, _, _, st_w = solve_lippmann_schwinger(n_rve, C, green, eps_bar_2, None, toler_lin=1e-6, maxiter=1000,
+                                                 delta0=delta_cold)
+    assert bool(st_w.converged)
+    assert int(st_w.iterations) < int(st_c.iterations)
+    scale = float(jnp.max(jnp.abs(eps_c)))
+    assert float(jnp.max(jnp.abs(eps_w - eps_c))) / scale < 1e-4
+
+
+def test_mixed_bc_warm_mode_matches_cold(rve):
+    """Warm mode (delta0 given) reuses each outer correction's fluctuation: same result, less CG."""
+    n_rve, _, C, green, _ = rve
+    kw = dict(toler_lin=1e-6, maxiter=2000, toler_outer=1e-2, maxiter_outer=60)
+    eps_c, _, _, bar_c, st_c, it_c = solve_lippmann_schwinger_mixed_bc(
+        n_rve, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u, **kw)
+    eps_w, _, _, bar_w, st_w, it_w = solve_lippmann_schwinger_mixed_bc(
+        n_rve, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u, **kw,
+        delta0=jnp.zeros_like(eps_c))
+    assert bool(st_w.converged) and it_w == it_c
+    assert int(st_w.iterations) < int(st_c.iterations)
+    assert float(jnp.max(jnp.abs(bar_w - bar_c))) / float(jnp.max(jnp.abs(bar_c))) < 1e-4
+    assert float(jnp.max(jnp.abs(eps_w - eps_c))) / float(jnp.max(jnp.abs(eps_c))) < 1e-3
+    print(f"mixed BC outer {it_c}: CG cold {int(st_c.iterations)} -> warm {int(st_w.iterations)}")
+
+
+def test_mixed_bc_anderson_outer_fewer_corrections(rve):
+    """Anderson on the outer loop: same free strains, far fewer outer corrections."""
+    n_rve, _, C, green, _ = rve
+    kw = dict(toler_lin=1e-7, maxiter=2000, toler_outer=1e-4, maxiter_outer=200,
+              delta0=jnp.zeros((3, 3, int(np.prod(n_rve)))))
+    _, s_p, _, bar_p, st_p, it_p = solve_lippmann_schwinger_mixed_bc(
+        n_rve, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u, **kw)
+    _, s_a, _, bar_a, st_a, it_a = solve_lippmann_schwinger_mixed_bc(
+        n_rve, C, green, control_u, jnp.zeros((3, 3)), stress_goal_u, **kw, accel_outer=True)
+    assert bool(st_p.converged) and bool(st_a.converged)
+    assert it_a <= 8 and it_a < it_p
+    assert float(jnp.max(jnp.abs(bar_a - bar_p))) / float(jnp.max(jnp.abs(bar_p))) < 1e-3
+    assert abs(float(jnp.mean(s_a[0, 0])) - sigma_11_goal) / sigma_11_goal < 2e-4
+    print(f"outer corrections {it_p} -> {it_a}, CG {int(st_p.iterations)} -> {int(st_a.iterations)}")
+
+
+def test_mixed_bc_anderson_outer_cracked_free_surfaces():
+    """Free surfaces (shears stress-controlled too) on a cracked cell: the case the staggered
+    snap step hands the outer loop. Anderson must reach the same free strains as Picard."""
+    from materialmodels.stiffness import PhaseStiffness
+    from problems.utils.loadcases import free_surface_control
+    phase_np, n_c, L_c, _ = make_square_composite_rve(phi=0.4, r_fiber=0.005, dx=0.0005, N_min=24, nz=1)
+    matrix = LinearElasticIsotropic(E=3.0e3, nu=0.35, name="matrix")
+    fiber = LinearElasticIsotropic(E=70.0e3, nu=0.20, name="fiber")
+    phase = jnp.array(phase_np.reshape(-1))
+    # An inclined crack band through the matrix, residual stiffness 1e-4: couples tension and shear.
+    ix, iy = np.meshgrid(np.arange(n_c[0]), np.arange(n_c[1]), indexing="ij")
+    band = (np.abs(ix - n_c[0] // 2 - (iy - n_c[1] // 2) // 3) <= 1) & (phase_np.reshape(n_c[:2]) == 0)
+    scale = jnp.asarray(np.where(band, 1.0e-4, 1.0).reshape(-1))
+    C = PhaseStiffness.from_tensors([matrix.elastic_stiffness_tensor(), fiber.elastic_stiffness_tensor()],
+                                    phase, scale=scale)
+    green = build_reference_green_operator(n_c, L_c, [matrix, fiber])
+    control = free_surface_control(0, 0)
+    eps_load = jnp.zeros((3, 3)).at[0, 0].set(5.0e-3)
+    kw = dict(toler_lin=1e-4, maxiter=1000, toler_outer=1e-4, maxiter_outer=300,
+              delta0=jnp.zeros((3, 3, int(np.prod(n_c)))))
+    _, s_p, _, bar_p, st_p, it_p = solve_lippmann_schwinger_mixed_bc(
+        n_c, C, green, control, eps_load, jnp.zeros((3, 3)), **kw)
+    _, s_a, _, bar_a, st_a, it_a = solve_lippmann_schwinger_mixed_bc(
+        n_c, C, green, control, eps_load, jnp.zeros((3, 3)), **kw, accel_outer=True)
+    print(f"cracked, free surfaces: outer {it_p} -> {it_a}, CG {int(st_p.iterations)} -> {int(st_a.iterations)}, "
+          f"converged {bool(st_p.converged)} / {bool(st_a.converged)}")
+    assert bool(st_p.converged) and bool(st_a.converged)
+    assert it_a < it_p
+    assert float(jnp.max(jnp.abs(bar_a - bar_p))) / float(jnp.max(jnp.abs(bar_p))) < 1e-2
