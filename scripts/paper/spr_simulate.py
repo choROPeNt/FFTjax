@@ -23,6 +23,7 @@ permeation runs afterwards on the stored increments: scripts/paper/spr_permeatio
     python scripts/paper/spr_simulate.py configs/simulation/spr_simulate.yaml
     python scripts/paper/spr_simulate.py <config> --no-cure --indices 0 17 401
     python scripts/paper/spr_simulate.py <config> --cure --overwrite
+    python scripts/paper/spr_simulate.py <config> --cure-only --indices 348   # residual state only
 
 Writes to <output>/<cure|nocure>/:
     results.csv      per SVE: index, sample, image, phi, cure state, E22, eps_f,
@@ -278,6 +279,7 @@ def main() -> int:
     p.add_argument("config", type=Path)
     p.add_argument("--cure", action=argparse.BooleanOptionalAction, default=None,
                    help="cure residual stresses (default: the config's cure.enabled)")
+    p.add_argument("--cure-only", action="store_true", help="stop after the cure: residual state only, no fracture")
     p.add_argument("--indices", type=int, nargs="+", help="SVE indices (default: the config's select)")
     p.add_argument("--overwrite", action="store_true", help="redo SVEs already in results.csv")
     p.add_argument("--output", type=Path,
@@ -288,6 +290,8 @@ def main() -> int:
     cfg = load_config(args.config)
     gcfg, ccfg, fcfg = cfg["geometry"], cfg.get("cure", {}), cfg["fracture"]
     with_cure = bool(ccfg.get("enabled", False)) if args.cure is None else args.cure
+    if args.cure_only and not with_cure:
+        sys.exit("--cure-only needs the cure (cure.enabled or --cure)")
 
     ens = np.load(cfg["ensemble"])
     if "labels" not in ens:
@@ -342,6 +346,9 @@ def main() -> int:
                       f"{macro['matrix_mises_mean']:.1f}/{macro['matrix_mises_max']:.1f} MPa  "
                       f"{time.perf_counter() - t0:.0f} s")
             row["wall_cure"] = time.perf_counter() - t0
+            if args.cure_only:
+                append_rows(results_csv, [row])
+                continue
 
             t0 = time.perf_counter()
             sol0, results, unstable = run_fracture(fcfg, n, L, phase, materials, l0, eps_star, sdir / "fracture")

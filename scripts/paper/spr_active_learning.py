@@ -34,6 +34,7 @@ Planned next stage: ``select`` (initial training SVEs spread over the reduced sp
     python scripts/paper/spr_active_learning.py                       # data/microscopy/*, edge from --e-rel
     python scripts/paper/spr_active_learning.py --n-sim 100 --e-rel 0.025
     python scripts/paper/spr_active_learning.py --sve-edge 10 --px-per-d 24
+    python scripts/paper/spr_active_learning.py --sve-edge 12 --px-per-d 48 --coarsen 5/2   # 576 px windows
 
 Writes to --out (default output/paper/spr_active_learning/):
     window_size.csv       per sample and edge [d, um of the pixels cut]: windows, phi mean / std, e_rel
@@ -58,6 +59,7 @@ import argparse
 import csv
 import json
 import sys
+from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
 
@@ -72,13 +74,19 @@ from fftjax.generation.instances import coarsen_labels, relabel  # noqa: E402
 from fftjax.utils.io.reader import read_segmentation  # noqa: E402
 
 
-def segmentation_grid(path: Path, px_per_d: float) -> tuple[np.ndarray, float]:
+def segmentation_grid(path: Path, px_per_d: float, coarsen: Fraction | None = None) -> tuple[np.ndarray, float]:
     """Instance labels coarsened to px_per_d pixels per fiber diameter (fiber = labels > 0),
-    and that diameter in px."""
+    and that diameter in px. ``coarsen`` p/q fixes the factor: every pixel repeated q times,
+    then the majority vote over p x p blocks (an area-weighted vote, no interpolation)."""
     labels = read_segmentation(path)
     _, area = np.unique(labels[labels > 0], return_counts=True)
     d_px = 2.0 * np.sqrt(np.median(area) / np.pi)
-    return coarsen_labels(labels, max(1, int(round(d_px / px_per_d)))), float(d_px)
+    if coarsen is None:
+        return coarsen_labels(labels, max(1, int(round(d_px / px_per_d)))), float(d_px)
+    p, q = coarsen.numerator, coarsen.denominator
+    if q > 1:
+        labels = np.repeat(np.repeat(labels, q, axis=0), q, axis=1)
+    return coarsen_labels(labels, p), float(d_px)
 
 
 def cut_windows(g: np.ndarray, w: int) -> list[np.ndarray]:
@@ -90,13 +98,14 @@ def cut_windows(g: np.ndarray, w: int) -> list[np.ndarray]:
 Grids = dict[str, list[tuple[str, np.ndarray, float]]]   # sample -> [(image, labels, d_px)]
 
 
-def load_grids(samples: list[str], px_per_d: float) -> Grids:
-    """Every micrograph of every sample as a coarsened grid, read once for all stages."""
+def load_grids(samples: list[str], px_per_d: float, coarsen: Fraction | None = None) -> Grids:
+    """Every micrograph (.h5 or .labels.tif) of every sample as a coarsened grid, read once for all stages."""
     grids: Grids = {}
     for sample in map(Path, samples):
-        files = sorted(sample.rglob("*.h5"))
+        files = sorted(sample.rglob("*.h5")) or sorted(sample.rglob("*.labels.tif"))
         print(f"{sample.name}: {len(files)} images", flush=True)
-        grids[sample.name] = [(f.stem, *segmentation_grid(f, px_per_d)) for f in files]
+        grids[sample.name] = [(f.name.removesuffix(f.suffix).removesuffix(".labels"),
+                               *segmentation_grid(f, px_per_d, coarsen)) for f in files]
     return grids
 
 
@@ -455,6 +464,9 @@ def main() -> None:
     p.add_argument("--um-per-px", type=float, default=0.0584,
                    help="micrograph pixel size, for lengths in um (default 0.0584; 0 = report in d only)")
     p.add_argument("--px-per-d", type=float, default=24.0, help="pixels per fiber diameter (default 24)")
+    p.add_argument("--coarsen", type=Fraction, default=None,
+                   help="fixed coarsening factor of the micrograph pixels, also a fraction as 5/2 "
+                        "(default: per image round(d_px / px_per_d))")
     p.add_argument("--out", default="output/paper/spr_active_learning")
     p.add_argument("--features", choices=list(FEATURES), default="chi", help="PCA features (default chi)")
     p.add_argument("--gmm-dims", type=int, default=2, help="PC scores the mixtures are fitted on (default 2)")
@@ -467,10 +479,11 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     # ---- stage size --------------------------------------------------------
-    grids = load_grids(args.samples, args.px_per_d)
+    grids = load_grids(args.samples, args.px_per_d, args.coarsen)
     # Window lengths in um from the pixels actually cut: the coarsening factor is
     # rounded (118 px per d -> 5, i.e. 23.7 coarse px per d, not --px-per-d).
-    factor = np.median([max(1, round(d / args.px_per_d)) for images in grids.values() for _, _, d in images])
+    factor = float(args.coarsen) if args.coarsen else np.median(
+        [max(1, round(d / args.px_per_d)) for images in grids.values() for _, _, d in images])
     px_um = factor * args.um_per_px if args.um_per_px > 0 else None
     edge_um = (lambda e: round(e * args.px_per_d) * px_um) if px_um else None
     edge_max = max(min(g.shape) for images in grids.values() for _, g, _ in images) / args.px_per_d
@@ -500,7 +513,8 @@ def main() -> None:
     print(f"-> {out}/window_size.csv, window_size.png")
 
     # ---- stage describe ----------------------------------------------------
-    settings = json.dumps({k: v for k, v in vars(args).items() if k in ("samples", "sve_edge", "px_per_d")})
+    settings = json.dumps({k: v for k, v in vars(args).items() if k in ("samples", "sve_edge", "px_per_d")}
+                          | ({"coarsen": str(args.coarsen)} if args.coarsen else {}))
     cache = out / "ensemble.npz"
     cached = np.load(cache) if cache.exists() and not args.recompute else None
     if cached is not None and str(cached["settings"]) == settings and "labels" in cached:

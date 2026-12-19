@@ -533,9 +533,15 @@ def read_npy(
 
 def read_segmentation(path: str | Path, key: str = "labels") -> np.ndarray:
     """
-    Instance labels (rows, cols) of a segmented micrograph .h5 (SAM pipeline): 0 matrix,
-    k > 0 fiber k. Pixel units; the file stores no pixel size.
+    Instance labels (rows, cols) of a segmented micrograph (SAM pipeline), .h5 (dataset ``key``)
+    or .tif: 0 matrix, k > 0 fiber k. Pixel units; the pixel size is not read.
     """
+    if Path(path).suffix.lower() in (".tif", ".tiff"):
+        from PIL import Image
+
+        Image.MAX_IMAGE_PIXELS = None
+        with Image.open(path) as im:
+            return np.asarray(im)
     import h5py
 
     with h5py.File(path, "r") as h:

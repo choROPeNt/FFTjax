@@ -25,6 +25,10 @@ sources:
     Moosburger-Will J et al. Influence of partial cross-linking degree on basic
     physical properties of RTM6 epoxy resin. J Appl Polym Sci 2013.
     (fully cured tensile modulus 2.893 GPa, density 1.136 g/cm3)
+  dsc_biiax: >-
+    Own DSC of RTM6 / 3K Pyrofil TR30S fabric laminates (ILK, 2022-02-23, first heating,
+    10 K/min, 36 samples): Tg midpoint 189.3 +/- 7.9 degC (onset 186.2), residual cure
+    exotherm after Tg
   hexcel_rtm6: >-
     Hexcel HexFlow RTM6 product data sheet (CTE 50 / 60 / 75 um/m/K over
     -50..20 / 20..100 / 100..180 degC; tensile modulus 2.89 GPa)
@@ -69,16 +73,23 @@ matrix:
     # in Table II -- the free-volume (WLF) universal constants are used instead.
     f:      {value: 4.8e-4,   unit: 1/K,   source: struzziero2019, verified: false,
              note: "WLF universal alpha_f; Struzziero names f but tabulates no value"}
-    g:      {value: 0.025,                 source: struzziero2019, verified: false,
-             note: "WLF universal f_g; Struzziero names g but tabulates no value"}
+    g:      {value: 0.038,                 source: dsc_biiax, verified: false,
+             note: "calibrated: the card cycle then ends at Tg = 190 degC, alpha = 0.90 (dsc_biiax;
+                    hexcel_rtm6: alpha > 90 %). Struzziero names g but tabulates no value; the WLF
+                    universal f_g = 0.025 stops the cure at Tg = 163 degC. 0.050 gives the neat-resin
+                    state of moosburger2013 (alpha 0.95, Tg 210 degC)"}
     H_tot:  {value: 466.0,    unit: J/g,   source: struzziero2019,
              note: "karkanas2000 436 J/g, causse2015 391 J/g"}
 
-  glass_transition:    # DiBenedetto, Struzziero Table III (refs 30, 33)
-    Tg0:    {value: -11.0,  unit: degC, source: struzziero2019}
-    Tg_inf: {value: 206.0,  unit: degC, source: struzziero2019,
-             note: "chevalier reports Tg = 220 degC (DMA) for the cured resin"}
-    lam:    {value: 0.435,                source: struzziero2019}
+  glass_transition:    # DiBenedetto
+    Tg0:    {value: -11.0,  unit: degC, source: struzziero2019,
+             note: "hexcel_rtm6: -15 degC (DSC midpoint, uncured)"}
+    Tg_inf: {value: 236.0,  unit: degC, source: moosburger2013, verified: false,
+             note: "fit with Tg0 = -11 and lam = 0.4848 to moosburger2013: 209 degC at alpha 0.943,
+                    217 degC at 0.96 (both within 1 K). struzziero2019 Table III has 206 with
+                    lam 0.435, 30 K below these measurements at alpha 0.94; chevalier reports
+                    220 degC (DMA) for the cured resin"}
+    lam:    {value: 0.4848,               source: moosburger2013}
 
   gelation:
     alpha_gel: {value: 0.26, source: magniez, verified: false,

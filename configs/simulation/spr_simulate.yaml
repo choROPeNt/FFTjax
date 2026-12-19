@@ -3,15 +3,16 @@
 # per micrograph SVE of scripts/paper/spr_active_learning.py.
 # Units: mm, MPa, N/mm. Values marked TBD are placeholders still to be fixed for the paper.
 
-ensemble: output/paper/spr_active_learning_480/ensemble.npz   # 40 px/d: 480 px windows
+ensemble: output/paper/spr_active_learning_576/ensemble.npz   # 576 px windows (micrograph pixels coarsened by 5/2)
 select: all                 # all | [0, 17, 401] | a text file of indices (--indices overrides)
 
 geometry:
-  window_um: 84.1           # SVE edge of the windows (12 d, 480 px at 0.175 um/px)
-  coarsen: 1                # block-average factor of the 480 px windows (1: 480^2, dx = 0.175 um)
-  boundary: periodic        # periodic | mirrored (doubles the grid)
-  fiber_gap_um: 0.5         # min matrix between fibers (instances), rounded up to voxels (3 at 480^2,
-                            # -2 % phi); measured nearest gaps are 0.23-0.27 um median; 0 = as segmented
+  window_um: 84.1           # SVE edge of the windows (12 d, 576 px at 0.146 um/px)
+  coarsen: 1                # block-average factor of the 576 px windows (1: 576^2, dx = 0.146 um)
+  boundary: periodic        # periodic: the window as cut, on its own grid (mirrored doubles the grid: not used)
+  fiber_gap_um: 0.5         # min matrix between fibers (instances), rounded up to voxels (4 at 576^2 =
+                            # 0.584 um, -2.5 % fiber area); measured nearest gaps are 0.23-0.27 um median; 0 = as segmented
+  fiber_gap_boundary: mirrored   # the gap is made as if the window were mirrored: no cuts at the cell edge
   interphase_um: 0.0        # none: perfect bonding, as in spr_simulate_288.yaml (0.2 = shell around each fiber)
 
 cure:
@@ -26,7 +27,7 @@ cure:
   write_fields: true
 
 fracture:
-  l0: 5.84e-4               # mm = 0.584 um in both grids: 2.00 dx at 288^2, 3.33 dx at 480^2 (or l0_dx: in voxels)  TBD
+  l0: 5.84e-4               # mm = 0.584 um: 4.00 dx at 576^2 (2.00 dx at 288^2; or l0_dx: in voxels)  TBD
   eps_xx: 0.015             # transverse strain at t = 1 (from the cured state); a ceiling
   stop_ratio: 0.1           # stop once <sigma_xx> < stop_ratio * peak (failed); 0 = run to eps_xx
   materials:                # per phase: 0 matrix, 1 fiber, 2 interphase

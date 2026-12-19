@@ -19,8 +19,12 @@ def sve_geometry(labels: np.ndarray, gcfg: dict) -> tuple[np.ndarray, tuple, tup
 
     ``gcfg`` keys: window_um (edge), coarsen (block factor), boundary (periodic |
     mirrored: doubles the grid), fiber_gap_um (fibers pulled apart to at least this
-    much matrix, rounded up to voxels), interphase_um (shell around each fiber,
-    at least one voxel; 0 = none). One voxel along the fibers (z).
+    much matrix, rounded up to voxels), fiber_gap_boundary (periodic | mirrored: what a
+    fiber sees across the window edge while the gap is made; mirrored leaves the cut
+    fibers at the edge untouched, also on a periodic cell; default: boundary), refine (each voxel split in refine^2 after
+    the fibers are pulled apart: the same geometry on a finer grid; default 1),
+    interphase_um (shell around each fiber, at least one voxel; 0 = none).
+    One voxel along the fibers (z).
     """
     f = int(gcfg.get("coarsen", 1))
     w = labels.shape[0]
@@ -32,9 +36,16 @@ def sve_geometry(labels: np.ndarray, gcfg: dict) -> tuple[np.ndarray, tuple, tup
         raise ValueError(f"boundary must be periodic or mirrored, got {boundary!r}")
     # Mirrored: the copies only meet themselves at the mirror planes, so the window's
     # own (non-periodic) gaps carry over.
+    gap_boundary = gcfg.get("fiber_gap_boundary", boundary)
+    if gap_boundary not in ("periodic", "mirrored"):
+        raise ValueError(f"fiber_gap_boundary must be periodic or mirrored, got {gap_boundary!r}")
     labels = separate_instances(coarsen_labels(labels, f), gap_voxels(gcfg, dx),
-                                periodic=boundary == "periodic")
-    fiber = labels > 0
+                                periodic=gap_boundary == "periodic")
+    r = int(gcfg.get("refine", 1))
+    if r < 1:
+        raise ValueError(f"refine must be >= 1, got {r}")
+    fiber = np.repeat(np.repeat(labels > 0, r, axis=0), r, axis=1)
+    dx /= r
     if boundary == "mirrored":
         fiber = np.block([[fiber, fiber[:, ::-1]], [fiber[::-1, :], fiber[::-1, ::-1]]])
     phase = np.where(fiber, FIBER, MATRIX)
