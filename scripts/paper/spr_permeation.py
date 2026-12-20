@@ -109,6 +109,8 @@ def main() -> None:
     p.add_argument("--indices", type=int, nargs="+", required=True)
     p.add_argument("--cure", action="store_true", help="read the cure/ run (default nocure/)")
     p.add_argument("--every", type=int, default=20, help="every n-th increment before the peak")
+    p.add_argument("--tag", default="", help="suffix of the outputs, permeation_<tag>.csv|.h5: "
+                   "keeps the runs of a parameter sweep apart (default: permeation.csv|.h5)")
     args = p.parse_args()
 
     cfg = load_config(args.config)
@@ -122,6 +124,7 @@ def main() -> None:
     P_m = float(pcfg.get("P_matrix", P_MATRIX_HE_EPOXY))
     eps_xx = float(cfg["fracture"]["eps_xx"])
     out = Path(cfg["output"]) / ("cure" if args.cure else "nocure")
+    name = f"permeation_{args.tag}" if args.tag else "permeation"
 
     for idx in args.indices:
         sdir = out / f"sve_{idx:04d}"
@@ -163,7 +166,7 @@ def main() -> None:
             r["converged"] = ok
             rows.append(r)
 
-        with IncrementalWriter(str(sdir / "permeation"), grid_shape=n, grid_length=L,
+        with IncrementalWriter(str(sdir / name), grid_shape=n, grid_length=L,
                                static_fields={"phase": phase.reshape(n).astype(np.float32)}) as w:
             for pos in chosen(steps, args.every):
                 inc, t, sig, d = steps[pos]
@@ -217,11 +220,11 @@ def main() -> None:
                       f"(>0 {np.mean(h > 0):.4f})  P_xx/P_yy  " + "  ".join(line)
                       + f"  G {G[0, 0]:.3g}/{G[1, 1]:.3g} connected {tag or '-'} ({itG[1]} it{'' if okG else ' NOT CONV'})"
                       f"  extrap/direct at {cmax:.0e}: {ratio:.3f}  {time.perf_counter() - t0:.0f} s", flush=True)
-        with (sdir / "permeation.csv").open("w", newline="") as f:
+        with (sdir / f"{name}.csv").open("w", newline="") as f:
             wr = csv.DictWriter(f, fieldnames=list(rows[0]))
             wr.writeheader()
             wr.writerows(rows)
-        print(f"-> {sdir / 'permeation.csv'}  ({time.perf_counter() - t_all:.0f} s, "
+        print(f"-> {sdir / f'{name}.csv'}  ({time.perf_counter() - t_all:.0f} s, "
               f"{sum(not r['converged'] for r in rows)} rows not converged)")
 
 
