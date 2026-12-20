@@ -92,6 +92,10 @@ permeation:                 # scripts/paper/spr_permeation.py on the stored frac
   toler_lin: 1.0e-6
   maxiter_lin: 20000
 
+fields:                     # field output (the load curve is written for every increment regardless)
+  write_every: 10           # every n-th increment, and always the last
+  dtype: float32            # on disk; the solve stays float64
+  compression: null         # gzip | lzf | null
 devices:
   decompose: auto
 output: output/paper/spr_simulate_576
