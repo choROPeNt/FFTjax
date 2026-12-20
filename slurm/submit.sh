@@ -33,4 +33,10 @@ if [[ $n_gpus =~ ^[0-9]+$ ]] && (( ! has_cpus )); then
     extra=(--cpus-per-task=$((n_gpus * ${CPUS_PER_GPU:-6})))
     echo "submit.sh: $n_gpus GPU(s) -> ${extra[0]}"
 fi
+# BIND=1: only cores on the GPUs' NUMA node (--gres-flags=enforce-binding), so XLA can
+# pin its threads there (no hwloc_set_cpubind() error); may queue longer.
+if [[ ${BIND:-0} == 1 ]]; then
+    extra+=(--gres-flags=enforce-binding)
+    echo "submit.sh: BIND=1 -> --gres-flags=enforce-binding"
+fi
 exec sbatch ${extra[@]+"${extra[@]}"} "$@"

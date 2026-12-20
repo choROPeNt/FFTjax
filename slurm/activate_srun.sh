@@ -7,7 +7,11 @@ set -a; source "$root/.env"; set +a
 : "${SBATCH_ACCOUNT:?Set SBATCH_ACCOUNT in $root/.env}"
 cd "$root"
 
-srun \
+# BIND=1: only cores on the GPU's NUMA node (--gres-flags=enforce-binding), so XLA can
+# pin its threads there (no hwloc_set_cpubind() error); may queue longer.
+bind=(); [[ ${BIND:-0} == 1 ]] && bind=(--gres-flags=enforce-binding)
+
+srun ${bind[@]+"${bind[@]}"} \
   -p "${SBATCH_PARTITION:-capella}" \
   -N "${NODES:-1}" \
   -n "${NTASKS:-1}" \
