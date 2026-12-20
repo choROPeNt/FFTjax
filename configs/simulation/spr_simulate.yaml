@@ -32,13 +32,13 @@ fracture:
   stop_ratio: 0.1           # stop once <sigma_xx> < stop_ratio * peak (failed); 0 = run to eps_xx
   materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
     - model: isotropic_elastic
-      E: 3760.0
-      nu: 0.39
+      E: 2890.0             # RTM6 as cured: the glassy modulus of the cure card (Hexcel tensile, ASTM D638)
+      nu: 0.34              # cure card
       strength: 33.0        # MPa, lowered for a homogenized peak ~45 MPa (Varandas et al. 2020: 93); -> Gc_eff from the AT2 strength at l0
       k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
       name: epoxy matrix
     - model: transverse_isotropic
-      E_L: 234.0e3          # AS4 (Varandas et al. 2020)  TBD: AS4 or PX35
+      E_L: 242.0e3          # PX35 (Zoltek data sheet); transverse constants: AS4 (Varandas et al. 2020), as in the cure card
       E_T: 15.0e3
       G_LT: 15.0e3
       nu_LT: 0.2
@@ -94,5 +94,5 @@ permeation:                 # scripts/paper/spr_permeation.py on the stored frac
 
 devices:
   decompose: auto
-output: output/paper/spr_simulate_480
+output: output/paper/spr_simulate_576
 log_level: increment

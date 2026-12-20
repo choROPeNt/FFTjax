@@ -36,6 +36,7 @@ SVEs already in results.csv are skipped unless --overwrite.
 
 import argparse
 import csv
+import shutil
 import sys
 import time
 from contextlib import nullcontext
@@ -301,6 +302,10 @@ def main() -> int:
     indices = args.indices if args.indices else select_indices(cfg.get("select", "all"), len(windows))
     out = (args.output or Path(cfg["output"])) / ("cure" if with_cure else "nocure")
     out.mkdir(parents=True, exist_ok=True)
+    # The inputs of the run next to its results: the config and, with the cure, the card.
+    for src in [args.config] + ([Path(ccfg["card"])] if with_cure else []):
+        if src.resolve() != (out.parent / src.name).resolve():
+            shutil.copy2(src, out.parent / src.name)
     results_csv = out / "results.csv"
     skip = set() if args.overwrite else done_indices(results_csv)
     todo = [k for k in indices if k not in skip]
@@ -339,10 +344,12 @@ def main() -> int:
                 macro = cure.macroscopic()
                 eps_star = residual_eigenstrain(materials, jnp.asarray(phase.reshape(-1)), cure.eps, cure.sigma)
                 row.update(cure_converged=bool(cure.converged), alpha=macro["alpha"],
+                           Tg=macro["Tg"], E_matrix=macro["E_matrix"],
                            residual_mises_mean=macro["matrix_mises_mean"],
                            residual_mises_max=macro["matrix_mises_max"],
                            residual_hydro_max=macro["matrix_hydro_max"])
-                print(f"  cure   : alpha {macro['alpha']:.3f}  matrix von Mises mean/max "
+                print(f"  cure   : alpha {macro['alpha']:.3f}  Tg {macro['Tg']:.1f} degC  "
+                      f"E_matrix {macro['E_matrix']:.0f} MPa  matrix von Mises mean/max "
                       f"{macro['matrix_mises_mean']:.1f}/{macro['matrix_mises_max']:.1f} MPa  "
                       f"{time.perf_counter() - t0:.0f} s")
             row["wall_cure"] = time.perf_counter() - t0

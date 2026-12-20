@@ -20,7 +20,7 @@ sources:
     Causse N et al. (RTM6 DiBenedetto / heat of reaction; see Zotero)
   chevalier: >-
     Chevalier J et al. Characterization and multi-scale modeling of the RTM6
-    resin and UD composite (fiber radius, Vf, cure cycle, elastic constants).
+    resin and UD composite (cure cycle, elastic constants).
   moosburger2013: >-
     Moosburger-Will J et al. Influence of partial cross-linking degree on basic
     physical properties of RTM6 epoxy resin. J Appl Polym Sci 2013.
@@ -30,7 +30,7 @@ sources:
     10 K/min, 36 samples): Tg midpoint 189.3 +/- 7.9 degC (onset 186.2), residual cure
     exotherm after Tg
   hexcel_rtm6: >-
-    Hexcel HexFlow RTM6 product data sheet (CTE 50 / 60 / 75 um/m/K over
+    Hexcel HexFlow RTM6 product data sheet (CTE 55 / 65 / 80 um/m/K over
     -50..20 / 20..100 / 100..180 degC; tensile modulus 2.89 GPa)
   magniez: >-
     Magniez K et al. (RTM6 gelation at alpha ~ 0.25-0.28; ResearchGate, not in
@@ -48,6 +48,15 @@ sources:
     density 1.80 g/cm3, specific heat 0.18 cal/(g degC), conductivity
     0.023 cal/(cm s degC)); quoted as commonly reproduced, the sheet itself
     not re-read for this card, hence verified: false
+  zoltek_px35: >-
+    ZOLTEK PX35 technical data sheets (continuous tow, fabrics): fiber tensile
+    modulus 242 GPa, density 1.81 g/cm3, fiber diameter 7.2 um
+  varandas2020: >-
+    Varandas LF, Catalanotti G, Melro AR, Falzon BG. On the importance of nesting
+    considerations for accurate computational damage modelling in 2D woven composite
+    materials. Comput Mater Sci 2020;172:109323 (Table 4: AS4 fiber, E22 15 GPa, G12 15 GPa,
+    G23 7 GPa, nu12 0.2); used for the transverse constants of the PX35 fiber,
+    which its data sheet does not give
   estimate: >-
     No source: an order-of-magnitude estimate, to be replaced by a measurement
   typical_pan_cf: >-
@@ -106,13 +115,16 @@ matrix:
     Tc1:        {value: -45.7,  unit: K,   source: johnston2001, verified: false,
                  note: "3501-6 value, not RTM6"}
     Tc2:        {value: 12.0,   unit: K,   source: johnston2001, verified: false,
-                 note: "3501-6 value, not RTM6"}
+                 note: "3501-6 value, not RTM6. Sign not checked against the paper (no PDF at hand): the
+                        3501-6 value may be -12 K. Kept at +12 K: the modulus is glassy before the
+                        cool-down either way (Tg - T = 10 K at the end of the 180 degC hold gives 2760 MPa),
+                        and 88 % of the residual stress builds up during the cool-down"}
 
   expansion:
     # Mean linear CTE of the data-sheet bands, placed at the band centers and
     # interpolated linearly (clamped outside); all bands lie below Tg (glassy).
     cte_glassy_T:      {value: [-15.0, 60.0, 140.0], unit: degC, source: hexcel_rtm6}
-    cte_glassy:        {value: [50.0e-6, 60.0e-6, 75.0e-6], unit: 1/K, source: hexcel_rtm6}
+    cte_glassy:        {value: [55.0e-6, 65.0e-6, 80.0e-6], unit: 1/K, source: hexcel_rtm6}
     cte_rubbery:       {value: 4.53e-5, unit: 1/K, source: struzziero2019, verified: false,
                         note: "alpha_vr / 3 = 1.36e-4 / 3 (Table V); below the glassy
                                values, unusual -- only the heat-up after gelation sees it"}
@@ -139,14 +151,13 @@ matrix:
                 note: "Eq. 19 fitted at 137/156 degC; its pole lies at 80.5 degC, so T is clamped here"}
 
 fiber:
-  name: carbon fiber
-  radius:  {value: 0.005,    unit: mm,  source: chevalier}
-  E_L:     {value: 230000.0, unit: MPa, source: toray_t700s, verified: false}
-  E_T:     {value: 19500.0,  unit: MPa, source: chevalier}
-  G_LT:    {value: 27000.0,  unit: MPa, source: typical_pan_cf, verified: false}
-  nu_LT:   {value: 0.28,                source: chevalier,
-            note: "chevalier's in-plane nu_f, used for nu_LT"}
-  nu_TT:   {value: 0.40,                source: typical_pan_cf, verified: false}
+  name: carbon fiber PX35
+  E_L:     {value: 242000.0, unit: MPa, source: zoltek_px35}
+  E_T:     {value: 15000.0,  unit: MPa, source: varandas2020, note: "AS4 value"}
+  G_LT:    {value: 15000.0,  unit: MPa, source: varandas2020, note: "AS4 value"}
+  nu_LT:   {value: 0.2,                 source: varandas2020, note: "AS4 value"}
+  nu_TT:   {value: 0.0714,              source: varandas2020,
+            note: "E_T / (2 G_TT) - 1 with G_TT = 7 GPa (AS4)"}
   cte_L:   {value: -0.38e-6, unit: 1/K, source: toray_t700s, verified: false}
   cte_T:   {value: 7.0e-6,   unit: 1/K, source: typical_pan_cf, verified: false}
   density: {value: 1800.0,   unit: kg/m3,   source: toray_t700s, verified: false}
@@ -154,9 +165,6 @@ fiber:
   k_L:     {value: 9.6,      unit: W/(m K), source: toray_t700s, verified: false, note: "0.023 cal/(cm s degC)"}
   k_T:     {value: 0.8,      unit: W/(m K), source: typical_pan_cf, verified: false,
             note: "PAN fibers are strongly anisotropic; transverse values of 0.5-2 W/(m K) are reported"}
-
-laminate:
-  Vf:      {value: 0.40, source: chevalier}
 
 cure_cycle:            # chevalier: RTM6 recommended cycle, then cool to RT
   T_start: {value: 90.0, unit: degC, source: chevalier}

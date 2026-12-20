@@ -1,0 +1,102 @@
+# TRIAL (2026-12-20), not the paper setup: spr_simulate.yaml with a weak interphase shell.
+# Differences: matrix strength 95 MPa, interphase shell of 4 voxels (matrix stiffness, strength 75 MPa),
+# fiber Gc = interphase Gc (damage not pinned at the fiber surface), eps_xx ceiling 3 %, dt_max 0.0025.
+# Target: transverse strength ~48 MPa at 55 % fiber with interface failure (Varandas et al. 2020, Table 6).
+# Simulation chain of the paper's application study (scripts/paper/spr_simulate.py):
+# optional cure -> transverse tension with PFF -> damage-dependent permeation,
+# per micrograph SVE of scripts/paper/spr_active_learning.py.
+# Units: mm, MPa, N/mm. Values marked TBD are placeholders still to be fixed for the paper.
+
+ensemble: output/paper/spr_active_learning_576/ensemble.npz   # 576 px windows (micrograph pixels coarsened by 5/2)
+select: all                 # all | [0, 17, 401] | a text file of indices (--indices overrides)
+
+geometry:
+  window_um: 84.1           # SVE edge of the windows (12 d, 576 px at 0.146 um/px)
+  coarsen: 1                # block-average factor of the 576 px windows (1: 576^2, dx = 0.146 um)
+  boundary: periodic        # periodic: the window as cut, on its own grid (mirrored doubles the grid: not used)
+  fiber_gap_um: 0.5         # min matrix between fibers (instances), rounded up to voxels (4 at 576^2 =
+                            # 0.584 um, -2.5 % fiber area); measured nearest gaps are 0.23-0.27 um median; 0 = as segmented
+  fiber_gap_boundary: mirrored   # the gap is made as if the window were mirrored: no cuts at the cell edge
+  interphase_um: 0.584      # trial: shell of 4 voxels = l0 around each fiber (effective debonding layer)
+
+cure:
+  enabled: true             # --cure / --no-cure override
+  card: configs/materials/rtm6_carbon.yaml
+  cycle: card
+  dt: 5.0                   # min per step
+  max_dT: 2.0               # K per step at most
+  heat: false               # uniform temperature (cure heat: RVE temperature field)
+  toler_lin: 1.0e-8
+  maxiter_lin: 2000
+  write_fields: true
+
+fracture:
+  l0: 5.84e-4               # mm = 0.584 um: 4.00 dx at 576^2 (2.00 dx at 288^2; or l0_dx: in voxels)  TBD
+  eps_xx: 0.03              # trial: ceiling doubled for the higher strength; transverse strain at t = 1 (from the cured state); a ceiling
+  stop_ratio: 0.1           # stop once <sigma_xx> < stop_ratio * peak (failed); 0 = run to eps_xx
+  materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
+    - model: isotropic_elastic
+      E: 2890.0             # RTM6 as cured: the glassy modulus of the cure card (Hexcel tensile, ASTM D638)
+      nu: 0.34              # cure card
+      strength: 95.0        # MPa, trial: neat-resin tensile strength (Hexcel); -> Gc_eff from the AT2 strength at l0
+      k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
+      name: epoxy matrix
+    - model: transverse_isotropic
+      E_L: 242.0e3          # PX35 (Zoltek data sheet); transverse constants: AS4 (Varandas et al. 2020), as in the cure card
+      E_T: 15.0e3
+      G_LT: 15.0e3
+      nu_LT: 0.2
+      nu_TT: 0.0714         # E_T / (2 G_TT) - 1 with G_TT = 7 GPa
+      fiber_dir: [0.0, 0.0, 1.0]
+      k_res: 1.0            # unbreakable: stiffness never degraded
+      Gc: 0.01078           # trial: toughness of the interphase, so the damage field is not pinned at the fiber surface
+      name: carbon fiber
+    - model: isotropic_elastic
+      E: 2890.0             # trial: as the matrix, only the strength differs
+      nu: 0.34
+      strength: 75.0        # MPa, trial: interface strength (Varandas et al. 2020); -> Gc_eff from the AT2 strength at l0
+      k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
+      name: interphase
+  eta: 0.0                  # damage viscosity (eta/dt)(d - d_prev); dt is the LOAD FRACTION, damage
+                            # lags ~eta / (Gc/l0) in it: matrix Gc/l0 = 21.8 MPa at 480^2 -> 1e-3 (1/5 of
+                            # dt_max), interphase 2.5 MPa -> 8e-3. Rescale with l0, Gc and dt. 0 = none
+  accelerator: anderson     # staggered fixed point: none (Picard) | anderson | ngmres
+  accel_depth: 5
+  accel_beta: 1.0
+  d_cap: 1.0                # damage ceiling; < 1 keeps (1 - d_cap)^2 + k_res stiffness (changes the model)
+  d_thres: 0.95
+  toler_lin: 1.0e-4
+  toler_outer: 1.0e-4       # mixed-BC outer loop (LS), relative to the mean stress; solver default 1e-6
+  maxiter_lin: 1000
+  toler_helm: 1.0e-4
+  maxiter_helm: 300
+  maxiter_st: 10            # fail fast at the crack onset, then cut back
+  rise_abort: 4             # also give up after 4 rising sweeps (error > 2x its minimum); 0 = off
+  snap_maxiter_st: 300      # sweeps for an increment at dt_min: the unstable crack runs to arrest; 0 = off
+  warm_start: true          # mechanics CG starts from the previous sweep (LS); false = from zero
+  accel_outer: true         # Anderson on the outer loop that regulates the free surfaces to zero stress (LS)
+  stepping:
+    mode: automatic
+    dt_init: 0.0025
+    dt_max: 0.0025           # load fraction: 200 increments, 7.5e-5 strain each at most
+    dt_min: 1.0e-4
+    max_cutbacks: 5
+    factor_dec: 0.25        # cut dt by 4x
+    max_steps: 600
+
+permeation:                 # scripts/paper/spr_permeation.py on the stored fracture increments
+  contrasts: [1.0e2, 1.0e4]  # P_cr / P_m, solved directly (CG stalls past ~1e4)
+  extrapolate: [1.0e6, 1.0e8, 1.0e9, 1.0e10]   # P_0 + c G; viscous He flow in a ~0.5 um crack ~1e9-1e10
+  G_floor: 1.0e-4           # floor of K = h in the crack-network solve (G)
+  field_contrast: 1.0e4     # written as fields (gradient along y)
+  d_cr: 0.5                 # crack indicator: shifted smoothstep from d_cr to 1 (post.fields.crack_indicator)
+  P_fiber: 1.0e-3           # x P_matrix; 0 is singular (CG stalls), 1e-3 changes P_eff by 0.6 %
+  P_interphase: 1.0         # as the matrix
+  P_matrix: 3.0e-16         # mol/(m s Pa): He in neat epoxy (HM-EP-1, HM 2023), range 2.3-3.0e-16
+  toler_lin: 1.0e-6
+  maxiter_lin: 20000
+
+devices:
+  decompose: auto
+output: output/paper/simulate_fracture/interphase_trial
+log_level: increment

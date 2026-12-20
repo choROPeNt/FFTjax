@@ -121,8 +121,8 @@ class CureIncrement(NamedTuple):
 
     def fields(self, n: Tuple[int, ...], L: Tuple[float, ...]) -> dict[str, np.ndarray]:
         """``mechanical_fields`` plus the eigenstrain, the hydrostatic stress,
-        the temperature, and the matrix degree of cure (0 in the fibers) and
-        glass transition temperature (NaN in the fibers)."""
+        the temperature, and the matrix degree of cure (0 in the fibers),
+        glass transition temperature and modulus (NaN in the fibers)."""
         fields = mechanical_fields(self.eps, self.sigma, jnp.mean(self.eps, axis=-1), n, L)
         fields["eigenstrain"] = to_voigt(field_to_grid(self.eps_star, n)).astype(np.float64)
         sigma_grid = field_to_grid(self.sigma, n)
@@ -130,6 +130,7 @@ class CureIncrement(NamedTuple):
         matrix = (np.asarray(self.phase) == 0).reshape(n)
         fields["degree_of_cure"] = np.where(matrix, np.asarray(self.alpha).reshape(n), 0.0)
         fields["glass_transition_temperature"] = np.where(matrix, np.asarray(self.Tg).reshape(n), np.nan)
+        fields["matrix_modulus"] = np.where(matrix, np.asarray(self.E).reshape(n), np.nan)
         fields["temperature"] = np.asarray(self.T, dtype=np.float64).reshape(n)
         return fields
 
