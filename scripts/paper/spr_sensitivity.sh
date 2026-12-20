@@ -46,7 +46,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=6
 #SBATCH --gres=gpu:1
-#SBATCH --mem=32G
+#SBATCH --mem=48G
 #SBATCH --time=06:00:00
 #SBATCH --output=out/fftjax_sens_%A_%a.log
 

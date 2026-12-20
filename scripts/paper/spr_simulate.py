@@ -48,7 +48,6 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import fftjax.utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
-import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
 from fftjax.generation.sve import FIBER, INTERPHASE, MATRIX, gap_voxels, select_indices, sve_geometry  # noqa: E402
@@ -133,6 +132,15 @@ class _Failed(Exception):
     """Raised by ``StopAfterFailure`` to end the load path."""
 
 
+def increment_scalars(step: int, t: float, sol) -> dict:
+    """The homogenized numbers of one increment that the curve and the peak need."""
+    return {"step": int(step), "t": float(t), "eps_bar_xx": float(sol.eps_bar[0, 0]),
+            "eps_xx": float(jnp.mean(sol.eps[0, 0])), "eps_yy": float(jnp.mean(sol.eps[1, 1])),
+            "sigma_xx": float(jnp.mean(sol.sigma[0, 0])),
+            "d_mean": float(jnp.mean(sol.d)), "d_max": float(jnp.max(sol.d)),
+            "staggered_iterations": int(sol.staggered.iterations), "converged": bool(sol.converged)}
+
+
 class StopAfterFailure:
     """Observer collecting the accepted increments; stops once <sigma_xx> fell below
     ``ratio`` times its peak (the cell has failed). Both count from ``sig0``, the mean
@@ -143,12 +151,13 @@ class StopAfterFailure:
         self.ratio, self.sig0, self.peak, self.results = ratio, sig0, 0.0, []
 
     def __call__(self, result) -> None:
-        # Host copy: kept on the device, 200 increments of 480^2 fields (~20 MB
-        # each) filled a 4 GB GPU near the peak (3.9 GB at increment 153) and
-        # slowed every solve ~7x before running out of memory.
-        result = jax.device_get(result)
-        self.results.append(result)
-        sig = float(np.mean(result.solution.sigma[0, 0])) - self.sig0
+        # Scalars only. The fields are on disk (IncrementalWriter). Kept on the device,
+        # 200 increments of 480^2 fields filled a 4 GB GPU; kept on the host at 576^2,
+        # a few hundred increments of a long post-peak tail filled 32 GB (OOM kill,
+        # sensitivity job 4682753).
+        rec = increment_scalars(result.step, result.t, result.solution)
+        self.results.append(rec)
+        sig = rec["sigma_xx"] - self.sig0
         self.peak = max(self.peak, sig)
         if self.ratio > 0 and self.peak > 0.0 and sig < self.ratio * self.peak:
             raise _Failed
@@ -210,7 +219,7 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
             if not stop.results:
                 raise
             unstable = True
-            print(f"  fracture: unstable after increment {stop.results[-1].step} ({err}): "
+            print(f"  fracture: unstable after increment {stop.results[-1]['step']} ({err}): "
                   "crack ran through within one load step, kept the increments so far")
     stats.write(stem.with_name(stem.name + "_stats.npy"))
     return sol0, stop.results, unstable
@@ -221,8 +230,8 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
 def load_curve(sol0, results) -> tuple[np.ndarray, np.ndarray]:
     """(eps_xx, sigma_xx) of the accepted increments, counted from step 0: the cure
     residual stress leaves a mean stress in the unloaded cell that is no load response."""
-    eps = np.array([float(r.solution.eps_bar[0, 0]) for r in results])
-    sig = np.array([float(jnp.mean(r.solution.sigma[0, 0])) for r in results])
+    eps = np.array([r["eps_bar_xx"] for r in results])
+    sig = np.array([r["sigma_xx"] for r in results])
     return eps - float(jnp.mean(sol0.eps[0, 0])), sig - float(jnp.mean(sol0.sigma[0, 0]))
 
 
@@ -243,7 +252,7 @@ def peak(sol0, results) -> dict:
     eps, sig = load_curve(sol0, results)
     k = int(np.argmax(sig))
     return {"E22": initial_stiffness(eps, sig), "eps_f": eps[k], "sigma_f": sig[k],
-            "peak_step": results[k].step,
+            "peak_step": results[k]["step"],
             "peak_interior": k < len(results) - 1}
 
 
@@ -252,13 +261,11 @@ def write_curve(path: Path, sol0, results) -> None:
     step 0 (the load response), ``sigma_xx_total`` is the mean stress as solved."""
     rows = []
     sig0 = float(jnp.mean(sol0.sigma[0, 0]))
-    for step, sol in [(0, sol0)] + [(r.step, r.solution) for r in results]:
-        sig = float(jnp.mean(sol.sigma[0, 0]))
-        rows.append({"step": step, "eps_xx": float(jnp.mean(sol.eps[0, 0])),
-                     "eps_yy": float(jnp.mean(sol.eps[1, 1])), "sigma_xx": sig - sig0,
-                     "sigma_xx_total": sig,
-                     "d_mean": float(jnp.mean(sol.d)), "d_max": float(jnp.max(sol.d)),
-                     "staggered_iterations": int(sol.staggered.iterations)})
+    for r in [increment_scalars(0, 0.0, sol0)] + list(results):
+        rows.append({"step": r["step"], "eps_xx": r["eps_xx"], "eps_yy": r["eps_yy"],
+                     "sigma_xx": r["sigma_xx"] - sig0, "sigma_xx_total": r["sigma_xx"],
+                     "d_mean": r["d_mean"], "d_max": r["d_max"],
+                     "staggered_iterations": r["staggered_iterations"]})
     with path.open("w", newline="") as f:
         wr = csv.DictWriter(f, fieldnames=list(rows[0]))
         wr.writeheader()
@@ -371,10 +378,10 @@ def main() -> int:
             row["wall_fracture"] = time.perf_counter() - t0
             pk = peak(sol0, results)
             write_curve(sdir / "fracture_curve.csv", sol0, results)
-            converged = all(bool(r.solution.converged) for r in results)
+            converged = all(r["converged"] for r in results)
             row.update(d_max_0=float(jnp.max(sol0.d)), increments=len(results),
                        fracture_converged=converged, fracture_unstable=unstable,
-                       t_final=float(results[-1].t), **pk)
+                       t_final=results[-1]["t"], **pk)
             failed += not converged
             print(f"  fracture: E22 {pk['E22']:.0f} MPa  eps_f {pk['eps_f']:.4g}  sigma_f "
                   f"{pk['sigma_f']:.1f} MPa  ({len(results)} increments, d_max at step 0 "
