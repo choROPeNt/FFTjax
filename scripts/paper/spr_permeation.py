@@ -80,11 +80,12 @@ def read_fracture(path: Path):
     return phase, steps
 
 
-def chosen(steps, every: int) -> list[int]:
-    """Positions in ``steps``: every ``every``-th, the stress peak and everything after it."""
+def chosen(steps, every: int, every_post: int = 1) -> list[int]:
+    """Positions in ``steps``: every ``every``-th up to the stress peak, the peak, every
+    ``every_post``-th after it, and the last."""
     sig = np.array([s[2] for s in steps])
     k = int(np.argmax(sig))
-    return sorted(set(range(0, len(steps), every)) | set(range(k, len(steps))))
+    return sorted(set(range(0, k, every)) | set(range(k, len(steps), every_post)) | {len(steps) - 1})
 
 
 def permeability(solver, K_flat: np.ndarray, warm=None):
@@ -109,6 +110,7 @@ def main() -> None:
     p.add_argument("--indices", type=int, nargs="+", required=True)
     p.add_argument("--cure", action="store_true", help="read the cure/ run (default nocure/)")
     p.add_argument("--every", type=int, default=20, help="every n-th increment before the peak")
+    p.add_argument("--every-post", type=int, default=1, help="every n-th increment after the peak")
     p.add_argument("--tag", default="", help="suffix of the outputs, permeation_<tag>.csv|.h5: "
                    "keeps the runs of a parameter sweep apart (default: permeation.csv|.h5)")
     args = p.parse_args()
@@ -168,7 +170,7 @@ def main() -> None:
 
         with IncrementalWriter(str(sdir / name), grid_shape=n, grid_length=L,
                                static_fields={"phase": phase.reshape(n).astype(np.float32)}) as w:
-            for pos in chosen(steps, args.every):
+            for pos in chosen(steps, args.every, args.every_post):
                 inc, t, sig, d = steps[pos]
                 h = np.where(polymer, np.asarray(crack_indicator(d.reshape(-1), d_cr)), 0.0)
                 t0 = time.perf_counter()

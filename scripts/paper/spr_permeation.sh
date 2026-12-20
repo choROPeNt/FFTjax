@@ -1,65 +1,68 @@
 #!/bin/bash
-# Damage-dependent permeation (scripts/paper/spr_permeation.py) of the paper's example
-# windows, on the fracture increments that spr_simulate.py already wrote: no fracture rerun.
-# Reads RUN/<cure|nocure>/sve_<index>/fracture.h5 and RUN/config.yaml.
+# Cure -> transverse fracture -> damage-dependent permeation of the paper's example windows.
+# One Slurm array task per case (0: with cure, 1: without), one GPU each:
 #
-# Three sweeps in one job:
-# - load state: every stored increment of the fracture run, from the undamaged cell over the
-#   peak to the failed cell (EVERY=1; the fracture run stores every 10th increment and the
-#   last). With the cure the first increment already carries the damage of the residual stress.
-# - crack contrast P_cr / P_m: CONTRASTS solved directly, EXTRAPOLATE from the crack-network
-#   conductance (CG stalls past ~1e4, see spr_permeation.py).
-# - crack threshold d_cr of the indicator h(d): one Slurm array task per value in D_CR.
-# Each task runs CURE x SVES and writes, next to the fracture.h5,
-#   permeation_dcr<NNN>.csv   per increment and contrast: eps_xx, sigma_xx, P_ij / P_m, ...
-#   permeation_dcr<NNN>.h5    pressure, flux, crack indicator and damage at field_contrast
-# and RUN/permeation/dcr<NNN>.yaml (the config used). "collect" merges all of them into
-# RUN/permeation/summary.csv.
+# 1. Fracture (scripts/paper/spr_simulate.py, FRACTURE=1): the paper setup BASE with
+#    fields.write_every = 1, so EVERY increment is stored (the paper runs kept every 10th).
+#    Written to RUN/<cure|nocure>/sve_<index>/. SVEs already in results.csv are skipped.
+#    FRACTURE=0 skips this step and takes the fracture.h5 that RUN already holds.
+# 2. Permeation (scripts/paper/spr_permeation.py) on the stored increments, three sweeps:
+#    - load state: from the undamaged cell over the peak to the failed cell. Every EVERY-th
+#      increment up to the peak, the peak, every EVERY_POST-th after it and the last.
+#      With the cure the first increment already carries the damage of the residual stress.
+#    - crack contrast P_cr / P_m: CONTRASTS solved directly, EXTRAPOLATE from the
+#      crack-network conductance (CG stalls past ~1e4, see spr_permeation.py).
+#    - crack threshold d_cr of the indicator h(d): every value in D_CR, one after the other.
+#    Next to each fracture.h5:
+#      permeation_dcr<NNN>.csv   per increment and contrast: eps_xx, sigma_xx, P_ij / P_m, ...
+#      permeation_dcr<NNN>.h5    pressure, flux, crack indicator and damage at field_contrast
+#    and RUN/permeation/dcr<NNN>.yaml (the config used). "collect" merges all csv into
+#    RUN/permeation/summary.csv.
 #
-#   slurm/submit.sh scripts/paper/spr_permeation.sh                       # d_cr 0.5 and 0.9
-#   D_CR="0.5" slurm/submit.sh --array=0 scripts/paper/spr_permeation.sh
-#   RUN=output/paper/spr_sensitivity/base slurm/submit.sh scripts/paper/spr_permeation.sh
-#   bash scripts/paper/spr_permeation.sh list      # variants and their array indices, no run
+#   slurm/submit.sh scripts/paper/spr_permeation.sh                       # both cases, all steps
+#   slurm/submit.sh --array=0 scripts/paper/spr_permeation.sh             # only with cure
+#   FRACTURE=0 RUN=output/paper/simulate_fracture/shell_sweep/shell_43 \
+#       slurm/submit.sh scripts/paper/spr_permeation.sh                   # permeation on an old run
+#   D_CR="0.5" EVERY=1 EVERY_POST=1 slurm/submit.sh scripts/paper/spr_permeation.sh
 #   bash scripts/paper/spr_permeation.sh collect   # summary.csv from what has finished
-#   DRY=1 bash scripts/paper/spr_permeation.sh     # write the configs, check the inputs, no solve
+#   DRY=1 bash scripts/paper/spr_permeation.sh     # write the configs, list the steps, no solve
 #
-# The array range must cover D_CR (default 0-1). Without an array the variants run one after
-# the other. A rerun overwrites the outputs of the same d_cr.
-# RUN must hold the fracture fields of SVES for every case in CURE; a missing fracture.h5
-# is reported and skipped, the rest still runs.
-# Paper setup (configs/simulation/spr_simulate.yaml): P_fiber = 1e-3 P_m (0 is singular),
-# d_cr = 0.5. The manuscript table states d_cr = 0.9, hence both by default.
-# Measured on 8 CPU cores at 576^2: about 75 s per cracked increment for 2 direct contrasts.
-# On one GPU not measured.
+# Without an array (plain sbatch, or bash on the workstation) the cases in CURE run one
+# after the other. Resubmitting continues the fracture step; a permeation rerun overwrites
+# the outputs of the same d_cr.
+# Needs the 576 px ensemble on the cluster (output/ is not in git):
+#   output/paper/spr_active_learning_576/ensemble.npz
+# Paper setup (BASE): P_fiber = 1e-3 P_m (0 is singular), d_cr = 0.5. The manuscript table
+# states d_cr = 0.9, hence both by default.
+# Cost, estimated, not measured on the GPU: fracture about 2 min cure + 3-4 min per SVE.
+# Permeation on 8 CPU cores at 576^2 took 75 s to 7 min per cracked increment with 2 direct
+# contrasts; with ~170 increments per run, EVERY and EVERY_POST set how many are solved.
+# Disk: every increment of 4 runs is about 10x the 3 GB of the paper runs.
 #SBATCH --job-name=fftjax_perm
 #SBATCH --array=0-1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=6
 #SBATCH --gres=gpu:1
-#SBATCH --mem=16G
-#SBATCH --time=04:00:00
+#SBATCH --mem=32G
+#SBATCH --time=12:00:00
 #SBATCH --output=out/fftjax_perm_%A_%a.log
 
 set -euo pipefail
 
-RUN=${RUN:-output/paper/simulate_fracture/shell_sweep/shell_43}   # the calibrated fracture run
+BASE=${BASE:-configs/simulation/spr_simulate.yaml}   # the paper setup
+RUN=${RUN:-output/paper/spr_examples}                # fracture and permeation results
+FRACTURE=${FRACTURE:-1}             # 1: run cure + fracture first, 0: RUN holds them already
 SVES=${SVES:-"25 352"}              # the two example windows of the paper (phi 0.405, 0.570)
-CURE=${CURE:-"1 0"}                 # 1: cure/ run, 0: nocure/ run
-D_CR=${D_CR:-"0.5 0.9"}             # crack threshold of h(d), one array task each
+CURE=${CURE:-"1 0"}                 # 1: with cure, 0: without; one array task each
+D_CR=${D_CR:-"0.5 0.9"}             # crack threshold of h(d)
 CONTRASTS=${CONTRASTS:-"1e1 1e2 1e3 1e4"}          # P_cr / P_m, direct solves
 EXTRAPOLATE=${EXTRAPOLATE:-"1e6 1e8 1e9 1e10"}     # P_cr / P_m, extrapolated
-EVERY=${EVERY:-1}                   # every n-th stored increment before the peak (all after it)
+EVERY=${EVERY:-5}                   # every n-th stored increment up to the peak
+EVERY_POST=${EVERY_POST:-2}         # every n-th after the peak
 
-variants=()
-for d in $D_CR; do variants+=("dcr$(printf '%03d' "$(awk -v d="$d" 'BEGIN{printf "%d", d*100+0.5}')")"); done
-dcr=($D_CR)
-
+cases=($CURE)
 mode=${1:-run}
-if [[ $mode == list ]]; then
-    for i in "${!variants[@]}"; do echo "$i  ${variants[$i]}  d_cr ${dcr[$i]}"; done
-    exit 0
-fi
 
 if [[ -n ${SLURM_SUBMIT_DIR:-} ]]; then
     source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
@@ -96,14 +99,50 @@ PY
 }
 
 if [[ $mode == collect ]]; then collect; exit 0; fi
-[[ $mode == run ]] || { echo "usage: $0 [run|list|collect]" >&2; exit 1; }
+[[ $mode == run ]] || { echo "usage: $0 [run|collect]" >&2; exit 1; }
+
+# Fracture config: BASE with every increment stored and output = RUN. Written once
+# (mv is atomic: both array tasks may get here at the same time).
+fracture_config() {
+    mkdir -p "$RUN"
+    python - "$BASE" "$RUN" <<'PY'
+import os, sys
+from pathlib import Path
+
+import yaml
+
+base, run = sys.argv[1], Path(sys.argv[2])
+cfg = yaml.safe_load(open(base))
+cfg.setdefault("fields", {})["write_every"] = 1
+cfg["output"] = str(run)
+tmp = run / f"config.yaml.{os.getpid()}"
+tmp.write_text(f"# Written by scripts/paper/spr_permeation.sh: {base} with fields.write_every = 1.\n"
+               + yaml.safe_dump(cfg, sort_keys=False))
+tmp.replace(run / "config.yaml")
+PY
+}
+
+run_fracture() {
+    local flag=$1
+    echo "===== fracture: $flag  SVEs $SVES  every increment stored  -> $RUN ====="
+    [[ ${DRY:-0} == 1 ]] && return 0
+    # shellcheck disable=SC2086   # SVES is a list
+    python -u scripts/paper/spr_simulate.py "$RUN/config.yaml" $flag --indices $SVES \
+        --output "$RUN" --log-level increment 2>&1 | tee -a "$RUN/run${flag#-}.log"
+    grep -h "fracture:" "$RUN/run${flag#-}.log" || true
+}
+
+if [[ $FRACTURE == 1 ]]; then
+    [[ -f $BASE ]] || { echo "Missing $BASE" >&2; exit 1; }
+    fracture_config
+fi
 [[ -f $RUN/config.yaml ]] || { echo "Missing $RUN/config.yaml -- set RUN to the fracture run folder" >&2; exit 1; }
 
 # The variant's config: RUN/config.yaml with the permeation block of this sweep and
 # output = RUN (spr_permeation.py reads the fracture fields from <output>/<cure|nocure>).
 write_config() {
     python - "$RUN" "$1" "$2" "$CONTRASTS" "$EXTRAPOLATE" <<'PY'
-import sys
+import os, sys
 from pathlib import Path
 
 import yaml
@@ -121,25 +160,31 @@ path.parent.mkdir(exist_ok=True)
 head = (f"# Written by scripts/paper/spr_permeation.sh: variant {name} of {run / 'config.yaml'}.\n"
         f"# d_cr {d_cr:g}, direct {p['contrasts']}, extrapolated {p['extrapolate']}, "
         f"P_fiber {p.get('P_fiber', 1e-3):g}.\n")
-path.write_text(head + yaml.safe_dump(cfg, sort_keys=False))
+tmp = path.with_name(f"{name}.yaml.{os.getpid()}")
+tmp.write_text(head + yaml.safe_dump(cfg, sort_keys=False))
+tmp.replace(path)
 print(head, end="")
 PY
 }
 
-run_variant() {
-    local name=$1 d=$2 c case flag idx
-    write_config "$name" "$d"
-    for c in $CURE; do
-        if [[ $c == 1 ]]; then case=cure; flag=--cure; else case=nocure; flag=; fi
+# One case: fracture (if asked for), then the permeation of every d_cr.
+run_case() {
+    local c=$1 case flag pflag d name idx h5
+    if [[ $c == 1 ]]; then case=cure; flag=--cure; pflag=--cure; else case=nocure; flag=--no-cure; pflag=; fi
+    [[ $FRACTURE == 1 ]] && run_fracture "$flag"
+    for d in $D_CR; do
+        name="dcr$(printf '%03d' "$(awk -v d="$d" 'BEGIN{printf "%d", d*100+0.5}')")"
+        write_config "$name" "$d"
         for idx in $SVES; do
             h5="$RUN/$case/sve_$(printf '%04d' "$idx")/fracture.h5"
-            if [[ ! -f $h5 ]]; then echo "!! missing $h5, skipped" >&2; continue; fi
             echo "===== permeation: $name  $case  SVE $idx  -> $(dirname "$h5") ====="
             [[ ${DRY:-0} == 1 ]] && continue
+            if [[ ! -f $h5 ]]; then echo "!! missing $h5, skipped" >&2; continue; fi
             t0=$SECONDS
-            # shellcheck disable=SC2086   # flag is empty for nocure
-            python -u scripts/paper/spr_permeation.py "$RUN/permeation/$name.yaml" $flag \
-                --indices "$idx" --every "$EVERY" --tag "$name" 2>&1 | tee "$RUN/permeation/${name}_${case}_$idx.log"
+            # shellcheck disable=SC2086   # pflag is empty for nocure
+            python -u scripts/paper/spr_permeation.py "$RUN/permeation/$name.yaml" $pflag \
+                --indices "$idx" --every "$EVERY" --every-post "$EVERY_POST" --tag "$name" 2>&1 \
+                | tee "$RUN/permeation/${name}_${case}_$idx.log"
             echo "wall: $((SECONDS - t0)) s"
         done
     done
@@ -147,9 +192,9 @@ run_variant() {
 
 if [[ -n ${SLURM_ARRAY_TASK_ID:-} ]]; then
     i=$SLURM_ARRAY_TASK_ID
-    (( i < ${#variants[@]} )) || { echo "array task $i: only ${#variants[@]} variants (${variants[*]})" >&2; exit 1; }
-    run_variant "${variants[$i]}" "${dcr[$i]}"
+    (( i < ${#cases[@]} )) || { echo "array task $i: only ${#cases[@]} cases (CURE=\"$CURE\")" >&2; exit 1; }
+    run_case "${cases[$i]}"
 else
-    for i in "${!variants[@]}"; do run_variant "${variants[$i]}" "${dcr[$i]}"; done
+    for c in "${cases[@]}"; do run_case "$c"; done
 fi
-[[ ${DRY:-0} == 1 ]] || collect
+[[ ${DRY:-0} == 1 ]] || collect || true
