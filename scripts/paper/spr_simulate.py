@@ -94,7 +94,15 @@ def residual_eigenstrain(materials, phase: jnp.ndarray, eps_res, sigma_res) -> j
 
 # ---- stages -----------------------------------------------------------------
 
-def run_cure(ccfg: dict, n, L, phase: np.ndarray, stem: Path, write: bool):
+def writer_options(cfg: dict) -> dict:
+    """IncrementalWriter options of the ``fields`` block: write_every (the last increment
+    is always written), dtype on disk, compression."""
+    f = cfg.get("fields", {})
+    return {"write_every": int(f.get("write_every", 1)), "dtype": f.get("dtype"),
+            "compression": f.get("compression", "gzip")}
+
+
+def run_cure(ccfg: dict, n, L, phase: np.ndarray, stem: Path, write: bool, wkw: dict):
     """Final CureIncrement of the cure/cool-down; phase > 0 (interphase) cures as matrix."""
     values, _, _ = load_card(ccfg["card"])
     matrix, fiber = build_cure_materials(values, fiber_dir=[0.0, 0.0, 1.0])
@@ -109,7 +117,7 @@ def run_cure(ccfg: dict, n, L, phase: np.ndarray, stem: Path, write: bool):
         heat = RVEHeat(n, tuple(v * 1e-3 for v in L), ph, resin_th, fiber_th, fiber.elastic.fiber_dir)
     stats = StatsTable()
     writer = (IncrementalWriter(str(stem), grid_shape=n, grid_length=L,
-                                static_fields={"phase": phase.reshape(n).astype(np.float32)})
+                                static_fields={"phase": phase.reshape(n).astype(np.float32)}, **wkw)
               if write else nullcontext(None))
     with writer as w:
         results = solve_cure(
@@ -146,7 +154,7 @@ class StopAfterFailure:
             raise _Failed
 
 
-def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_star, stem: Path):
+def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_star, stem: Path, wkw: dict):
     """(step 0, accepted increments, unstable) of transverse tension. ``unstable``: the
     stepping gave up after an accepted increment, i.e. the crack ran through the cell
     within one load step (no converged post-peak state); the increments so far hold
@@ -184,7 +192,7 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
     stop = StopAfterFailure(float(fcfg.get("stop_ratio", 0.1)), float(jnp.mean(sol0.sigma[0, 0])))
     unstable = False
     with IncrementalWriter(str(stem), grid_shape=n, grid_length=L,
-                           static_fields={"phase": phase.reshape(n).astype(np.float32)}) as w:
+                           static_fields={"phase": phase.reshape(n).astype(np.float32)}, **wkw) as w:
         w.write_increment(0, sol0.fields(n, L), time=0.0)
         try:
             solve_phasefield_fracture_incremental(
@@ -290,6 +298,7 @@ def main() -> int:
 
     cfg = load_config(args.config)
     gcfg, ccfg, fcfg = cfg["geometry"], cfg.get("cure", {}), cfg["fracture"]
+    wkw = writer_options(cfg)
     with_cure = bool(ccfg.get("enabled", False)) if args.cure is None else args.cure
     if args.cure_only and not with_cure:
         sys.exit("--cure-only needs the cure (cure.enabled or --cure)")
@@ -340,7 +349,7 @@ def main() -> int:
             eps_star = None
             t0 = time.perf_counter()
             if with_cure:
-                cure = run_cure(ccfg, n, L, phase, sdir / "cure", bool(ccfg.get("write_fields", True)))
+                cure = run_cure(ccfg, n, L, phase, sdir / "cure", bool(ccfg.get("write_fields", True)), wkw)
                 macro = cure.macroscopic()
                 eps_star = residual_eigenstrain(materials, jnp.asarray(phase.reshape(-1)), cure.eps, cure.sigma)
                 row.update(cure_converged=bool(cure.converged), alpha=macro["alpha"],
@@ -358,7 +367,7 @@ def main() -> int:
                 continue
 
             t0 = time.perf_counter()
-            sol0, results, unstable = run_fracture(fcfg, n, L, phase, materials, l0, eps_star, sdir / "fracture")
+            sol0, results, unstable = run_fracture(fcfg, n, L, phase, materials, l0, eps_star, sdir / "fracture", wkw)
             row["wall_fracture"] = time.perf_counter() - t0
             pk = peak(sol0, results)
             write_curve(sdir / "fracture_curve.csv", sol0, results)

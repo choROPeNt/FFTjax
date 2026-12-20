@@ -53,9 +53,14 @@ class IncrementalWriter:
                     write (e.g. {"eps_p"})
     checkpoint    : write all of them plus each increment's ``dt``, what a
                     restart needs (utils.io.reader.read_phasefield_fracture_checkpoint)
+    write_every   : as an observer, write only the increments whose step is a
+                    multiple of it, and the last one seen (on ``close``)
+    dtype         : cast floating-point fields to it on disk ("float32"), default as given
+    compression   : HDF5 filter ("gzip", "lzf") or None
 
     As a problems.utils.incremental observer it writes each increment's
     ``solution.fields(grid_shape, grid_length)`` at ``time=result.t``.
+    A restart resumes from a written increment and needs it in full precision.
     """
 
     observer_stage = "write"
@@ -69,6 +74,9 @@ class IncrementalWriter:
         static_fields: Mapping[str, np.ndarray | jax.Array] | None = None,
         optional_fields: Collection[str] = (),
         checkpoint: bool = False,
+        write_every: int = 1,
+        dtype: str | None = None,
+        compression: str | None = "gzip",
     ):
         if len(grid_shape) not in (2, 3):
             raise ValueError("grid_shape must be 2-D or 3-D")
@@ -83,6 +91,12 @@ class IncrementalWriter:
         self.static_fields = dict(static_fields or {})
         self.optional_fields = frozenset(optional_fields)
         self.checkpoint = checkpoint
+        if write_every < 1:
+            raise ValueError("write_every must be >= 1")
+        self.write_every = int(write_every)
+        self.dtype = None if dtype is None else np.dtype(dtype)
+        self.compression = compression
+        self._pending = None  # last increment skipped by write_every
 
         os.makedirs(os.path.dirname(base_path) or ".", exist_ok=True)
 
@@ -132,7 +146,10 @@ class IncrementalWriter:
             spatial = tuple(range(self.ndim - 1, -1, -1))
             trailing = tuple(range(self.ndim, arr.ndim))
             arr = arr.transpose(spatial + trailing)
-            grp.create_dataset(name, data=arr, compression="gzip", compression_opts=4)
+            if self.dtype is not None and np.issubdtype(arr.dtype, np.floating):
+                arr = arr.astype(self.dtype, copy=False)
+            grp.create_dataset(name, data=arr, compression=self.compression,
+                               compression_opts=4 if self.compression == "gzip" else None)
             written.append((name, "point" if is_point else "cell"))
 
         time_val = float(increment) if time is None else float(time)
@@ -147,7 +164,14 @@ class IncrementalWriter:
 
     def on_increment(self, result) -> None:
         """Observer hook: ``static_fields``, the solution's ``fields()`` and the
-        requested ``optional_fields()``."""
+        requested ``optional_fields()``; every ``write_every``-th step."""
+        if result.step % self.write_every:
+            self._pending = result
+            return
+        self._pending = None
+        self._write_result(result)
+
+    def _write_result(self, result) -> None:
         sol = result.solution
         fields = {**self.static_fields, **sol.fields(self.grid_shape, self.grid_length)}
         if (self.checkpoint or self.optional_fields) and hasattr(sol, "optional_fields"):
@@ -157,7 +181,10 @@ class IncrementalWriter:
                              attrs={"dt": result.dt} if self.checkpoint else None)
 
     def close(self) -> None:
-        """Flush and close the HDF5 file. XDMF is already up to date."""
+        """Write the last increment if ``write_every`` skipped it, then close the HDF5 file."""
+        if self._pending is not None:
+            pending, self._pending = self._pending, None
+            self._write_result(pending)
         self._h5.close()
 
     def __enter__(self):
