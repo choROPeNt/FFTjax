@@ -13,7 +13,7 @@ geometry:
   fiber_gap_um: 0.5         # min matrix between fibers (instances), rounded up to voxels (4 at 576^2 =
                             # 0.584 um, -2.5 % fiber area); measured nearest gaps are 0.23-0.27 um median; 0 = as segmented
   fiber_gap_boundary: mirrored   # the gap is made as if the window were mirrored: no cuts at the cell edge
-  interphase_um: 0.0        # none: perfect bonding, as in spr_simulate_288.yaml (0.2 = shell around each fiber)
+  interphase_um: 0.584      # shell of 4 voxels = l0 around each fiber (effective debonding layer)
 
 cure:
   enabled: true             # --cure / --no-cure override
@@ -28,13 +28,13 @@ cure:
 
 fracture:
   l0: 5.84e-4               # mm = 0.584 um: 4.00 dx at 576^2 (2.00 dx at 288^2; or l0_dx: in voxels)  TBD
-  eps_xx: 0.015             # transverse strain at t = 1 (from the cured state); a ceiling
+  eps_xx: 0.03              # transverse strain at t = 1 (from the cured state); a ceiling
   stop_ratio: 0.1           # stop once <sigma_xx> < stop_ratio * peak (failed); 0 = run to eps_xx
   materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
     - model: isotropic_elastic
       E: 2890.0             # RTM6 as cured: the glassy modulus of the cure card (Hexcel tensile, ASTM D638)
       nu: 0.34              # cure card
-      strength: 33.0        # MPa, lowered for a homogenized peak ~45 MPa (Varandas et al. 2020: 93); -> Gc_eff from the AT2 strength at l0
+      strength: 95.0        # MPa, neat-resin tensile strength (Hexcel); -> Gc_eff from the AT2 strength at l0
       k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
       name: epoxy matrix
     - model: transverse_isotropic
@@ -44,13 +44,13 @@ fracture:
       nu_LT: 0.2
       nu_TT: 0.0714         # E_T / (2 G_TT) - 1 with G_TT = 7 GPa
       fiber_dir: [0.0, 0.0, 1.0]
-      k_res: 1.0            # unbreakable
-      Gc: 1.0
+      k_res: 1.0            # unbreakable: stiffness never degraded
+      Gc: 0.003543          # toughness of the interphase, so the damage field is not pinned at the fiber surface
       name: carbon fiber
     - model: isotropic_elastic
-      E: 9380.0             # between matrix and fiber transverse  TBD
-      nu: 0.3
-      strength: 35.4        # MPa, Gc halved for now (50 / sqrt 2); unused without an interphase  TBD
+      E: 2890.0             # as the matrix, only the strength differs
+      nu: 0.34
+      strength: 43.0        # MPa, calibrated: window 352 with cure gives 47.5 MPa (Varandas et al. 2020: 48 at 55 % fiber)
       k_res: 1.0e-4         # 1e-6 -> 1e-4: cracked-state CG conditioning
       name: interphase
   eta: 0.0                  # damage viscosity (eta/dt)(d - d_prev); dt is the LOAD FRACTION, damage
@@ -73,12 +73,12 @@ fracture:
   accel_outer: true         # Anderson on the outer loop that regulates the free surfaces to zero stress (LS)
   stepping:
     mode: automatic
-    dt_init: 0.005
-    dt_max: 0.005           # load fraction: 200 increments, 7.5e-5 strain each at most
+    dt_init: 0.0025
+    dt_max: 0.0025          # load fraction: 400 increments, 7.5e-5 strain each at most
     dt_min: 1.0e-4
     max_cutbacks: 5
     factor_dec: 0.25        # cut dt by 4x
-    max_steps: 200
+    max_steps: 600
 
 permeation:                 # scripts/paper/spr_permeation.py on the stored fracture increments
   contrasts: [1.0e2, 1.0e4]  # P_cr / P_m, solved directly (CG stalls past ~1e4)
