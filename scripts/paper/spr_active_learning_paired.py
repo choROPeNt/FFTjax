@@ -155,11 +155,12 @@ def read_permeation(out: Path, case: str, k: int) -> dict | None:
         return None
     incs = sorted({int(r["increment"]) for r in rows})
     direct = [r for r in rows if r["method"] in ("direct", "uncracked")]
-    cmax = max(float(r["contrast"]) for r in direct)
 
     def at(inc: int) -> float:
-        return next(float(r["P_yy"]) for r in direct
-                    if int(r["increment"]) == inc and float(r["contrast"]) == cmax)
+        # Largest direct contrast of this increment: an uncracked increment lists every contrast
+        # (also the extrapolation ones, 1e10), a cracked one only those solved directly (1e4).
+        rs = [r for r in direct if int(r["increment"]) == inc]
+        return float(max(rs, key=lambda r: float(r["contrast"]))["P_yy"])
 
     last = [r for r in rows if int(r["increment"]) == incs[-1]]
     return {"P": at(incs[-1]), "P0": at(incs[0]),
