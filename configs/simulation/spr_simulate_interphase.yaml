@@ -92,7 +92,7 @@ permeation:                 # scripts/paper/spr_permeation.py on the stored frac
   d_cr: 0.5                 # crack indicator: shifted smoothstep from d_cr to 1 (post.fields.crack_indicator)
   P_fiber: 1.0e-3           # x P_matrix; 0 is singular (CG stalls), 1e-3 changes P_eff by 0.6 %
   P_interphase: 1.0         # as the matrix
-  P_matrix: 3.0e-16         # mol/(m s Pa): He in neat epoxy (HM-EP-1, HM 2023), range 2.3-3.0e-16
+  P_matrix: 3.0e-16         # mol/(m s Pa): He in neat epoxy (own measurement), range 2.3-3.0e-16
   toler_lin: 1.0e-6
   maxiter_lin: 20000
 

@@ -9,7 +9,7 @@ d = 1) and the contrast c = P_cr / P_matrix. P_phase: matrix 1, ``P_fiber``,
 whatever their damage (with ``Gc: matrix`` the phase field runs through them).
 Three solves under unit mean gradients along x, y, z give the columns of P_eff (the
 negative mean flux), relative to P_matrix; diagonal also dimensional (He in neat
-epoxy, HM-EP-1, Hochschule Muenchen 2023: 3.0e-16 mol/(m s Pa), range 2.3-3.0e-16).
+epoxy, own breakthrough measurement: 3.0e-16 mol/(m s Pa), range 2.3-3.0e-16).
 One voxel along z (fibers): P_zz is the arithmetic mean of P.
 
 Two ways to a contrast:
@@ -76,7 +76,7 @@ from fftjax.utils.io.xdmf_writer import IncrementalWriter  # noqa: E402
 MATRIX, FIBER, INTERPHASE = 0, 1, 2
 AX = "xyz"
 COMPONENTS = ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))
-P_MATRIX_HE_EPOXY = 3.0e-16   # mol/(m s Pa), HM-EP-1 data sheet
+P_MATRIX_HE_EPOXY = 3.0e-16   # mol/(m s Pa), own He breakthrough measurement on neat epoxy
 EYE = jnp.eye(3)
 
 
