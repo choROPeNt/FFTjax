@@ -27,6 +27,18 @@ Two ways to a contrast:
   the largest direct contrast (P stays finite as c grows). method: "extrapolated"
   if connected along x or y, else "saturated"; ``connected`` lists the directions
   (z, along the prismatic crack, whenever h > 0).
+Boundary conditions: periodic, or mirrored (``permeation.mirror`` or ``--mirror``, axes
+out of "xy"). A crack that crosses the window with its two ends at different lateral
+positions does not meet its periodic image: a matrix ligament remains at the cell
+boundary and P saturates although the window is cracked through. Mirrored along the
+flow direction the cell is extended by its mirror image (even extension, twice the grid
+along that axis) and solved periodically. The pressure fluctuation is then odd about
+the two mirror planes, so the pressure is uniform on the faces normal to the flow, as
+in a permeation test, and a crack that reaches both faces is a through path. For the
+gradient along a mirrored axis the faces carry a fixed pressure, for a gradient normal
+to it no flux: with ``mirror: y`` read P_yy as the through-flow value and P_xx as that
+of a cell with impermeable walls. The outputs then hold the mirrored fields.
+
 P_fiber = 0 leaves the pressure in each fiber undetermined and CG stalls (20 000
 iterations); 1e-3 converges in ~190 and changes P_0 by 0.6 %.
 
@@ -80,6 +92,14 @@ def read_fracture(path: Path):
     return phase, steps
 
 
+def mirrored(a: np.ndarray, axes: str) -> np.ndarray:
+    """``a`` (Nx, Ny) extended by its mirror image along every axis in ``axes`` ("x", "y")."""
+    for ax in axes:
+        k = AX.index(ax)
+        a = np.concatenate([a, np.flip(a, axis=k)], axis=k)
+    return a
+
+
 def chosen(steps, every: int, every_post: int = 1) -> list[int]:
     """Positions in ``steps``: every ``every``-th up to the stress peak, the peak, every
     ``every_post``-th after it, and the last."""
@@ -113,6 +133,9 @@ def main() -> None:
     p.add_argument("--every-post", type=int, default=1, help="every n-th increment after the peak")
     p.add_argument("--tag", default="", help="suffix of the outputs, permeation_<tag>.csv|.h5: "
                    "keeps the runs of a parameter sweep apart (default: permeation.csv|.h5)")
+    p.add_argument("--mirror", default=None, choices=["", "x", "y", "xy"],
+                   help="mirror the cell along these axes before the solve "
+                   "(default: permeation.mirror of the config, else periodic)")
     args = p.parse_args()
 
     cfg = load_config(args.config)
@@ -124,6 +147,7 @@ def main() -> None:
     P_fiber = float(pcfg.get("P_fiber", 1e-3))
     G_floor = float(pcfg.get("G_floor", 1e-4))
     P_m = float(pcfg.get("P_matrix", P_MATRIX_HE_EPOXY))
+    mirror = str(pcfg.get("mirror", "") or "") if args.mirror is None else args.mirror
     eps_xx = float(cfg["fracture"]["eps_xx"])
     out = Path(cfg["output"]) / ("cure" if args.cure else "nocure")
     name = f"permeation_{args.tag}" if args.tag else "permeation"
@@ -131,11 +155,12 @@ def main() -> None:
     for idx in args.indices:
         sdir = out / f"sve_{idx:04d}"
         phase, steps = read_fracture(sdir / "fracture.h5")
+        dx = float(gcfg["window_um"]) * 1e-3 / phase.shape[0]
+        phase = mirrored(phase, mirror)
         Nx, Ny = phase.shape
-        dx = float(gcfg["window_um"]) * 1e-3 / Nx
         n, L = (Nx, Ny, 1), (Nx * dx, Ny * dx, dx)
         print(f"SVE {idx}: grid {n}  {len(steps)} increments  P_m = {P_m:.3g} mol/(m s Pa)  d_cr {d_cr}  "
-              f"P_fiber {P_fiber:g}\n  direct {contrasts}  extrapolated {extrapolate}  G_floor {G_floor:g}")
+              f"P_fiber {P_fiber:g}  mirror {mirror or '-'}\n  direct {contrasts}  extrapolated {extrapolate}  G_floor {G_floor:g}")
         print(f"Devices: {configure_devices(cfg, n)}")
 
         solver = ScalarTransportSolver(n, build_freq_grid(n, L), None, float(pcfg.get("toler_lin", 1e-6)),
@@ -172,6 +197,7 @@ def main() -> None:
                                static_fields={"phase": phase.reshape(n).astype(np.float32)}) as w:
             for pos in chosen(steps, args.every, args.every_post):
                 inc, t, sig, d = steps[pos]
+                d = mirrored(d, mirror)
                 h = np.where(polymer, np.asarray(crack_indicator(d.reshape(-1), d_cr)), 0.0)
                 t0 = time.perf_counter()
                 if not h.any():
