@@ -36,6 +36,8 @@ Targets (per SVE, from both cases):
     logP_cure, logP_nocure         log10(P_eff / P_m) of the failed state (last
                                    increment: <sigma> below fracture.stop_ratio of
                                    the peak), at the largest direct crack contrast
+    dlogP                          logP_cure - logP_nocure, the decades of leakage that
+                                   the residual stress adds
 
 A rerun continues: jobs whose results exist are not run again, and history.csv
 fixes the roles and the order of the earlier picks.
@@ -83,7 +85,7 @@ HERE = Path(__file__).parent
 SIMULATE, PERMEATION = HERE / "spr_simulate.py", HERE / "spr_permeation.py"
 CASES = ("cure", "nocure")
 TARGETS = ("sigma_f_cure", "sigma_f_nocure", "dsigma_f", "eps_f_cure", "eps_f_nocure",
-           "logP_cure", "logP_nocure")
+           "logP_cure", "logP_nocure", "dlogP")
 PERM_TAG = "al"
 
 
@@ -239,6 +241,8 @@ def targets_of(out: Path, k: int, frac: dict[str, dict[int, dict]]) -> dict | No
             row[f"P0_{c}"] = pm["P0"]
             row[f"through_{c}"] = int(pm["through"])
     row["dsigma_f"] = row["sigma_f_cure"] - row["sigma_f_nocure"]
+    nan = float("nan")
+    row["dlogP"] = row.get("logP_cure", nan) - row.get("logP_nocure", nan)
     return row
 
 
