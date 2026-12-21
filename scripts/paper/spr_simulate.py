@@ -36,6 +36,7 @@ SVEs already in results.csv are skipped unless --overwrite.
 
 import argparse
 import csv
+import fcntl
 import shutil
 import sys
 import time
@@ -280,12 +281,14 @@ def done_indices(path: Path) -> set[int]:
 
 
 def append_rows(path: Path, rows: list[dict]) -> None:
+    """Append under an exclusive lock: several processes may write one results.csv
+    (spr_active_learning_paired.py runs SVEs of a case side by side)."""
     if not rows:
         return
-    new = not path.exists()
     with path.open("a", newline="") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
         wr = csv.DictWriter(f, fieldnames=list(rows[0]))
-        if new:
+        if f.tell() == 0:
             wr.writeheader()
         wr.writerows(rows)
 
