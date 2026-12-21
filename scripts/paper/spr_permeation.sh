@@ -62,6 +62,7 @@ CURE=${CURE:-"1 0"}                 # 1: with cure, 0: without; one array task e
 D_CR=${D_CR:-"0.5 0.9"}             # crack threshold of h(d)
 CONTRASTS=${CONTRASTS:-"1e1 1e2 1e3 1e4"}          # P_cr / P_m, direct solves
 EXTRAPOLATE=${EXTRAPOLATE:-"1e6 1e8 1e9 1e10"}     # P_cr / P_m, extrapolated
+DIRECTIONS=${DIRECTIONS:-xyz}       # gradient directions solved; "y" alone halves the cost
 MIRROR=${MIRROR:-}                  # "", x, y or xy: mirror the cell along these axes
 EVERY=${EVERY:-5}                   # every n-th stored increment up to the peak
 EVERY_POST=${EVERY_POST:-2}         # every n-th after the peak
@@ -149,7 +150,7 @@ fi
 # The variant's config: RUN/config.yaml with the permeation block of this sweep and
 # output = RUN (spr_permeation.py reads the fracture fields from <output>/<cure|nocure>).
 write_config() {
-    python - "$RUN" "$1" "$2" "$CONTRASTS" "$EXTRAPOLATE" "$MIRROR" <<'PY'
+    python - "$RUN" "$1" "$2" "$CONTRASTS" "$EXTRAPOLATE" "$MIRROR" "$DIRECTIONS" <<'PY'
 import os, sys
 from pathlib import Path
 
@@ -163,6 +164,7 @@ p["contrasts"] = [float(c) for c in sys.argv[4].split()]
 p["extrapolate"] = [float(c) for c in sys.argv[5].split()]
 p["field_contrast"] = max(p["contrasts"])
 p["mirror"] = sys.argv[6]
+p["directions"] = sys.argv[7]
 cfg["output"] = str(run)
 path = run / "permeation" / f"{name}.yaml"
 path.parent.mkdir(exist_ok=True)

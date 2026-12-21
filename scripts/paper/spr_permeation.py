@@ -38,6 +38,8 @@ in a permeation test, and a crack that reaches both faces is a through path. For
 gradient along a mirrored axis the faces carry a fixed pressure, for a gradient normal
 to it no flux: with ``mirror: y`` read P_yy as the through-flow value and P_xx as that
 of a cell with impermeable walls. The outputs then hold the mirrored fields.
+``permeation.directions`` (default "xyz") limits the gradient directions that are solved,
+"y" must be among them. The columns of the others are NaN in the csv.
 
 P_fiber = 0 leaves the pressure in each fiber undetermined and CG stalls (20 000
 iterations); 1e-3 converges in ~190 and changes P_0 by 0.6 %.
@@ -108,13 +110,22 @@ def chosen(steps, every: int, every_post: int = 1) -> list[int]:
     return sorted(set(range(0, k, every)) | set(range(k, len(steps), every_post)) | {len(steps) - 1})
 
 
+DIRECTIONS = (0, 1, 2)   # gradient directions solved, set from permeation.directions
+
+
 def permeability(solver, K_flat: np.ndarray, warm=None):
     """(P_eff (3, 3), iterations (3,), converged, y-solution, starts): column j from a unit
     gradient along j. ``warm``: the ``starts`` of an earlier call on a nearby K (a lower
-    contrast, the previous increment), the CG start per direction; None = from zero."""
+    contrast, the previous increment), the CG start per direction; None = from zero.
+    Columns of directions not in DIRECTIONS stay NaN (0 iterations, no start)."""
     K = jnp.asarray(K_flat)[None, None, :] * EYE[:, :, None]
-    P, it, ok, sols, starts = np.zeros((3, 3)), [], True, [], []
+    P, it, ok, sols, starts = np.full((3, 3), np.nan), [], True, [], []
     for j in range(3):
+        if j not in DIRECTIONS:
+            it.append(0)
+            starts.append(None)
+            sols.append(None)
+            continue
         s = solver.solve(K, EYE[j], warm=None if warm is None else warm[j])
         P[:, j] = -np.asarray(jnp.mean(s.flux, axis=1))
         it.append(int(s.status.iterations))
@@ -148,6 +159,10 @@ def main() -> None:
     G_floor = float(pcfg.get("G_floor", 1e-4))
     P_m = float(pcfg.get("P_matrix", P_MATRIX_HE_EPOXY))
     mirror = str(pcfg.get("mirror", "") or "") if args.mirror is None else args.mirror
+    global DIRECTIONS
+    DIRECTIONS = tuple(AX.index(a) for a in str(pcfg.get("directions", "xyz")))
+    if 1 not in DIRECTIONS:
+        raise SystemExit("permeation.directions must contain y (the fields are written for it)")
     eps_xx = float(cfg["fracture"]["eps_xx"])
     out = Path(cfg["output"]) / ("cure" if args.cure else "nocure")
     name = f"permeation_{args.tag}" if args.tag else "permeation"
