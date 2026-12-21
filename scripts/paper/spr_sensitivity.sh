@@ -32,13 +32,8 @@
 #   output/paper/spr_active_learning_576/{ensemble,reduced}.npz
 # Measured for the base on one GPU: about 2 min cure + 3-4 min fracture per SVE, so a variant
 # with 8 SVEs, cured and uncured, takes about 1.5 h. l0 = 3 dx is not measured.
-# Status 2026-12-20 (summary.csv, 29 of 80 rows), the paper text uses only these so far:
-#   l0_6dx  complete (8 SVEs, cured and uncured)
-#   si50    8 cured, 1 uncured
-#   base    3 cured (25, 352, 190), si40 1 cured (25)
-#   l0_3dx  NOT FINISHED, no rows. The paper states the l0 sensitivity from l0_6dx alone.
-# Open: finish l0_3dx and the base on all 8 SVEs (resubmit, then "collect"), then add the
-# l0 = 3 dx result and the ranking over the 8 SVEs to the sensitivity paragraph of the paper.
+# Status 2026-12-21: all 5 variants complete (summary.csv, 80 rows, all converged), after the
+# OOM fix in spr_simulate.py. The paper's sensitivity paragraph uses these results.
 # "hwloc_set_cpubind() failed" in the log is harmless; BIND=1 slurm/submit.sh ... avoids it.
 #SBATCH --job-name=fftjax_sens
 #SBATCH --array=0-4

@@ -109,7 +109,7 @@ const config = {
             ],
           },
         ],
-        copyright: `Copyright © ${new Date().getFullYear()} Christian Düreth. Built with Docusaurus.`,
+        copyright: `Copyright © ${new Date().getFullYear()} Christian Düreth. Documentation licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, source code under Apache-2.0. Built with Docusaurus.`,
       },
       prism: {
         theme: prismThemes.github,
