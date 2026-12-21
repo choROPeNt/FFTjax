@@ -34,7 +34,7 @@ major-symmetric and zero at the DC (zero-frequency) mode by construction, and is
   (Moulinec-Suquet). Prone to Gibbs oscillations and a 45° anisotropy bias at high stiffness
   contrast.
 - `'rotated'` (`GreenOperatorWillot`, Willot 2015) — the finite-difference effective frequency
-  $\xi_j^{\text{eff}} = (2/h_j)\sin(\xi_j h_j/2)$, equivalent to linear hexahedral elements with
+  $\xi_i^{\text{eff}} = (2/h_i)\sin(\xi_i h_i/2)\prod_{j\neq i}\cos(\xi_j h_j/2)$ (the real form of Willot's Eq. 36), equivalent to linear hexahedral elements with
   reduced integration. Eliminates the diagonal crack-propagation bias and improves CG convergence
   under high contrast; requires the voxel spacing $h_j = L_j/n_j$.
 

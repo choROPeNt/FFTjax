@@ -2,7 +2,7 @@
 problems.elastic.solve_elastic on the glass/epoxy RVE of
 notebooks/mechanics/lin-elastic_strain.ipynb, through the full wiring layer.
 
-1. lippmann_schwinger, rotated scheme: tau_xy = 7.625369 MPa.
+1. lippmann_schwinger, rotated scheme: tau_xy = 7.565405 MPa.
 2. Standard scheme converges to a finite result.
 3. displacement and fourier_galerkin converge and agree with it within 10%
    (sharp interfaces: the formulations differ by a few percent).
@@ -59,7 +59,7 @@ def sol_disp():
 
 def test_lippmann_schwinger_reference_value(sol_ls):
     assert bool(sol_ls.converged)
-    assert abs(_tau_xy(sol_ls) - 7.625369073063829) < 1e-6
+    assert abs(_tau_xy(sol_ls) - 7.565404844648171) < 1e-6
 
 
 def test_standard_scheme_converges():

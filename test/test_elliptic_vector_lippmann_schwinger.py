@@ -4,7 +4,7 @@ solvers/elliptic/vector/lippmann_schwinger.py.
 1. Random heterogeneous stiffness, both Green's-operator schemes:
    mean(eps) = eps_bar exactly (Gamma0 is zero at DC, so CG never moves the
    mean), and the returned delta solves A(delta) = b (recomputed independently).
-2. Glass/epoxy RVE (notebooks/mechanics/lin-elastic_strain.ipynb): tau_xy = 7.625369 MPa.
+2. Glass/epoxy RVE (notebooks/mechanics/lin-elastic_strain.ipynb): tau_xy = 7.565405 MPa.
 3. LippmannSchwingerSolver reproduces solve_lippmann_schwinger.
 4. solve_lippmann_schwinger_mixed_bc (Michel et al 1999 outer loop):
    (a) homogeneous uniaxial stress: closed-form eps_bar;
@@ -91,7 +91,7 @@ def test_invariants(scheme):
 def test_composite_tau_xy(rve):
     *_, (eps, sigma, delta, status) = rve
     assert bool(status.converged)
-    assert abs(float(jnp.mean(sigma[1, 0])) - 7.625369073063829) < 1e-6
+    assert abs(float(jnp.mean(sigma[1, 0])) - 7.565404844648171) < 1e-6
 
 
 def test_solver_class_matches_function(rve):

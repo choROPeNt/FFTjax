@@ -59,10 +59,16 @@ def build_willot_freq(
     dx:      tuple[float, ...],
 ) -> jnp.ndarray:
     """
-    Willot (2015) rotated-scheme frequencies ``xi_j^eff = (2/h_j) sin(xi_j h_j / 2)``.
+    Willot (2015) rotated-scheme frequencies, Eq. (36) in real form:
 
-    Matches xi at low wavenumbers and stays finite (2/h_j) at Nyquist; for an
-    isotropic reference medium the complex phase factor cancels.
+        xi_i^eff = (2/h_i) sin(xi_i h_i / 2) * prod_{j != i} cos(xi_j h_j / 2)
+
+    Willot's ``k_i = (i/4) tan(q_i/2) prod_j (1 + exp(i q_j))`` equals
+    ``i P h_i xi_i^eff`` with the common phase ``P = exp(i sum_j q_j / 2)``,
+    ``q_j = xi_j h_j``. Every operator here uses products ``k_i conj(k_j)`` only,
+    in which ``P`` cancels, so the real vector is equivalent. Matches xi at low
+    wavenumbers. Zero where two or more components sit at Nyquist (the hourglass
+    modes), where the operators are set to zero as at xi = 0 (Willot Eq. 35).
 
     Parameters
     ----------
@@ -73,8 +79,19 @@ def build_willot_freq(
     -------
     xi_eff : (ndim, Nv)
     """
-    dx_arr = jnp.array(dx)
-    return (2.0 / dx_arr[:, None]) * jnp.sin(xi_flat * dx_arr[:, None] / 2.0)
+    h = jnp.array(dx, dtype=xi_flat.dtype)[:, None]
+    half = xi_flat * h / 2.0
+    s, c = jnp.sin(half), jnp.cos(half)
+    # cos(pi/2) is ~eps in floating point: exact zero at Nyquist, so that the
+    # hourglass modes give xi_eff = 0 and not a direction made of round-off.
+    c = jnp.where(jnp.abs(c) < 4.0 * jnp.finfo(xi_flat.dtype).eps, 0.0, c)
+    ndim = xi_flat.shape[0]
+    others = jnp.stack([
+        jnp.prod(jnp.stack([c[j] for j in range(ndim) if j != i]), axis=0) if ndim > 1
+        else jnp.ones_like(c[i])
+        for i in range(ndim)
+    ])
+    return (2.0 / h) * s * others
 
 
 def build_green_operator(
