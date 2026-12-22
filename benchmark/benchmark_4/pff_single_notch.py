@@ -138,6 +138,7 @@ eta = 1e-6   # damage-equation viscous regularisation (Fig. 3b, Schneider & Käs
 
 out_root_path = "output"
 output = f"{out_root_path}/benchmark/benchmark_4"
+write_fields, write_every = False, 1   # --write-fields / --write-every: fields (.h5/.xdmf)
 here   = os.path.dirname(os.path.abspath(__file__))
 
 LOADING_CASES = {
@@ -245,18 +246,7 @@ def run_case(name: str, case: dict, solver_label: str, formulation: str, scheme:
             "wall_time_s": r.wall_time,
         })
 
-    static = {"phase": ms.astype(np.float32)}
-    with IncrementalWriter(f"{output}/{jobname}", grid_shape=n, grid_length=L, static_fields=static) as w:
-        w.write_increment(0, {
-            **static,
-            "displacement":      np.zeros((*n, 3), dtype=np.float64),
-            "strain":            np.zeros((*n, 6), dtype=np.float64),
-            "stress":            np.zeros((*n, 6), dtype=np.float64),
-            "von_mises":         np.zeros(n, dtype=np.float64),
-            "damage":            np.zeros(n, dtype=np.float64),
-            "strain_energy_pos": np.zeros(n, dtype=np.float64),
-        }, time=0.0)
-
+    def solve(observers: list) -> None:
         solve_phasefield_fracture_incremental(
             n, L, phase, materials, case["eps_goal"], l0, Gc, d_init, H_init,
             stepping     = "fixed",
@@ -267,11 +257,28 @@ def run_case(name: str, case: dict, solver_label: str, formulation: str, scheme:
             toler_helm   = toler_helm, maxiter_helm=maxiter_helm,
             eta          = eta, d_thres=d_thres,
             toler_st_abs = toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
-            observers    = [w, _report],
+            observers    = observers,
         )
 
-    print(f"Written → {output}/{jobname}.h5")
-    print(f"          {output}/{jobname}.xdmf")
+    if write_fields:
+        static = {"phase": ms.astype(np.float32)}
+        with IncrementalWriter(f"{output}/{jobname}", grid_shape=n, grid_length=L, static_fields=static,
+                               write_every=write_every) as w:
+            if write_every == 1:    # the undeformed state, for a complete time series
+                w.write_increment(0, {
+                    **static,
+                    "displacement":      np.zeros((*n, 3), dtype=np.float64),
+                    "strain":            np.zeros((*n, 6), dtype=np.float64),
+                    "stress":            np.zeros((*n, 6), dtype=np.float64),
+                    "von_mises":         np.zeros(n, dtype=np.float64),
+                    "damage":            np.zeros(n, dtype=np.float64),
+                    "strain_energy_pos": np.zeros(n, dtype=np.float64),
+                }, time=0.0)
+            solve([w, _report])
+        print(f"Written → {output}/{jobname}.h5")
+        print(f"          {output}/{jobname}.xdmf")
+    else:
+        solve([_report])
 
     csv_path = f"{output}/{jobname}_history.csv"
     with open(csv_path, "w", newline="") as fh:
@@ -346,7 +353,7 @@ def write_summary_csv(rows: list[dict]) -> str:
 
 
 def main():
-    global output, toler_lin, toler_helm
+    global output, toler_lin, toler_helm, write_fields, write_every
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--loading", choices=["tension", "shear", "both"], default="both",
                          help="which loading case(s) to run (default: both, run sequentially)")
@@ -360,7 +367,14 @@ def main():
                          help=f"damage (Helmholtz) CG relative tolerance (default: {toler_helm:g})")
     parser.add_argument("--no-warmup", action="store_true",
                          help="skip the untimed warm-up increment before each solver")
+    parser.add_argument("--write-fields", action="store_true",
+                         help="also write the fields (.h5/.xdmf); default: only the *_history.csv "
+                              "and the summary")
+    parser.add_argument("--write-every", type=int, default=1,
+                         help="with --write-fields: write every N-th load step and the last one "
+                              "(default: 1, all; a large N keeps only the final state)")
     args = parser.parse_args()
+    write_fields, write_every = args.write_fields, args.write_every
 
     output = args.out
     # Persistent compilation cache: the material kernels are fresh jax.jit closures

@@ -6,6 +6,9 @@
 #   slurm/submit.sh benchmark/benchmark_4/benchmark_4.slurm
 #   LOADING=tension SOLVERS=ls_rotated slurm/submit.sh benchmark/benchmark_4/benchmark_4.slurm
 #   TOLER_LIN=1e-6 TOLER_HELM=1e-6 slurm/submit.sh benchmark/benchmark_4/benchmark_4.slurm
+# Fields (.h5/.xdmf) are not written by default, only the history and summary CSVs:
+#   WRITE_FIELDS=last slurm/submit.sh benchmark/benchmark_4/benchmark_4.slurm   # final state only
+#   WRITE_FIELDS=all  slurm/submit.sh benchmark/benchmark_4/benchmark_4.slurm   # every load step
 #SBATCH --job-name=fftjax_b4
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -30,6 +33,12 @@ mkdir -p "$OUT"
 extra=()
 [[ -n "$TOLER_LIN" ]] && extra+=(--toler-lin "$TOLER_LIN")
 [[ -n "$TOLER_HELM" ]] && extra+=(--toler-helm "$TOLER_HELM")
+case ${WRITE_FIELDS:-none} in
+    none) ;;
+    last) extra+=(--write-fields --write-every 1000000) ;;
+    all)  extra+=(--write-fields) ;;
+    *)    echo "WRITE_FIELDS must be none, last or all" >&2; exit 1 ;;
+esac
 
 run() {   # run <label> <env...>
     local label=$1; shift

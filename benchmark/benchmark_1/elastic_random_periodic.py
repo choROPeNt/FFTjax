@@ -83,6 +83,7 @@ MATERIALS = [MATRIX, FIBER]
 toler_lin, maxiter_lin = 1e-6, 2000
 
 output = "output/benchmark/benchmark_1_elastic"
+write_fields = False   # --write-fields: also the fields of every realization (.h5/.xdmf)
 
 # name -> (i, j, sign, is_shear) -- sign flips tension_x into compression_x;
 # is_shear picks the engineering-shear-consistent eps_bar (gamma/2 off-diagonal).
@@ -169,10 +170,11 @@ def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str, batch: in
     rows: list[dict] = []
     label = "G_eff" if is_shear else "E_eff"
     for k, (sol, wall) in enumerate(solve_realizations(n, L, phase_raw_list, eps_bar, control, batch)):
-        real_path = f"{case_dir}/{name}_real{k}"
-        static = {"phase": np.asarray(phase_raw_list[k]).reshape(n).astype(np.float32)}
-        with IncrementalWriter(real_path, grid_shape=n, grid_length=L, static_fields=static) as w:
-            w.on_increment(IncrementResult(1, 1.0, 1.0, sol, wall))   # -> {real_path}.h5/.xdmf
+        if write_fields:
+            real_path = f"{case_dir}/{name}_real{k}"
+            static = {"phase": np.asarray(phase_raw_list[k]).reshape(n).astype(np.float32)}
+            with IncrementalWriter(real_path, grid_shape=n, grid_length=L, static_fields=static) as w:
+                w.on_increment(IncrementResult(1, 1.0, 1.0, sol, wall))   # -> {real_path}.h5/.xdmf
         eps_bar_out = sol.eps_bar
         sigma_bar = jnp.mean(sol.sigma, axis=-1)
 
@@ -204,7 +206,7 @@ def run_case(name: str, phase_raw_list, n, L, phi_acts, case_dir: str, batch: in
 
 
 def main():
-    global output
+    global output, write_fields
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--phi", type=float, default=None,
                          help=f"single fibre volume fraction to run (default: sweep {PHI_SWEEP})")
@@ -220,7 +222,11 @@ def main():
                          help="realizations per batched call, spread over the devices "
                               "(default: all; 1 = one by one, domain-decomposed)")
     parser.add_argument("--out", default=output, help=f"output folder (default: {output})")
+    parser.add_argument("--write-fields", action="store_true",
+                         help="also write the fields of every realization (.h5/.xdmf); "
+                              "default: only the *_history.csv results")
     args = parser.parse_args()
+    write_fields = args.write_fields
 
     output = args.out
     os.makedirs(output, exist_ok=True)

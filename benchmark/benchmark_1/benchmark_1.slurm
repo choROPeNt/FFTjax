@@ -4,6 +4,8 @@
 # Same seeds and grid in all three runs, so the results must agree.
 #   slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm
 #   PHI=0.55 LOADING=tension_x slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm
+# Fields (.h5/.xdmf) are not written by default, only the *_history.csv results:
+#   WRITE_FIELDS=1 slurm/submit.sh benchmark/benchmark_1/benchmark_1.slurm
 #SBATCH --job-name=fftjax_b1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -26,6 +28,7 @@ OUT=output/benchmark/benchmark_1/slurm_${SLURM_JOB_ID:-local}
 mkdir -p "$OUT"
 args=(--loading "$LOADING" --realizations "$REALIZATIONS" --seed "$SEED" --grid-multiple "$SHARDS")
 [[ -n "${PHI:-}" ]] && args+=(--phi "$PHI")
+[[ ${WRITE_FIELDS:-0} == 1 ]] && args+=(--write-fields)
 
 run() {   # run <label> <env...>
     local label=$1; shift
