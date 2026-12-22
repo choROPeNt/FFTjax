@@ -28,7 +28,11 @@
 set -euo pipefail
 source "$SLURM_SUBMIT_DIR/slurm/setup.sh"
 
-DATA_DIR=${DATA_DIR:-data/benchmark_3}
+# the weave grids of the paper (25^2 .. 750^2); on the cluster data/benchmark_3 holds
+# an older voxelization without the 750^2 grid
+DATA_DIR=${DATA_DIR:-data/benchmark_3_v1}
+# JAX preallocates 75 % of each GPU by default; 0.95 leaves room for the largest grids
+export XLA_PYTHON_CLIENT_MEM_FRACTION=${XLA_PYTHON_CLIENT_MEM_FRACTION:-0.95}
 SOLVERS=${SOLVERS:-all}
 PAD=${PAD:-1}                          # 1: pad grids to split over all devices
 # solution fields (.h5/.xdmf, ParaView) of the GPU runs, grids up to this many
