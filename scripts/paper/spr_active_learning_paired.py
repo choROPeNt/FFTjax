@@ -247,15 +247,34 @@ def targets_of(out: Path, k: int, frac: dict[str, dict[int, dict]]) -> dict | No
     return row
 
 
-def fit_predict(X, lo, hi, idx: list[int], y: np.ndarray, Xq, iters: int):
-    """GP on the rows ``idx`` with a finite target -> (mean, std) at Xq, None below 3 points."""
+def make_kernel(kind: str, d: int, i_phi: int):
+    """Kernel over d inputs, phi at column i_phi. ``matern``: one Matern-5/2 with a single
+    length (None, the GPSurrogate default). ``composite``: a linear trend in phi plus a
+    Matern-5/2 with one length per input (ARD), so the strength's rise with the fiber fraction
+    is the global part and the fiber arrangement the local correction around it."""
+    if kind == "matern":
+        return None
+    import gpjax as gpx
+    import jax.numpy as jnp
+    return (gpx.kernels.Linear(active_dims=[i_phi])
+            + gpx.kernels.Matern52(active_dims=list(range(d)), lengthscale=jnp.ones(d)))
+
+
+def fit_predict(X, lo, hi, idx: list[int], y: np.ndarray, Xq, iters: int, kernel: str = "matern",
+                i_phi: int = -1):
+    """GP on the rows ``idx`` with a finite target -> (mean, std, std_obs) at Xq, None below 3
+    points. std is that of the latent function (what the acquisition reduces), std_obs adds
+    the fitted noise: the error to expect of a prediction against a simulated SVE."""
     ok = np.isfinite(y)
     if ok.sum() < 3 or np.ptp(y[ok]) == 0.0:
         return None
     rows = np.asarray(idx)[ok]
-    gp = GPSurrogate(num_iters=iters).fit(X[rows], y[ok], x_bounds=(lo, hi), verbose=False)
+    d = X.shape[1]
+    gp = GPSurrogate(kernel=make_kernel(kernel, d, i_phi % d), num_iters=iters)
+    gp.fit(X[rows], y[ok], x_bounds=(lo, hi), verbose=False)
     mean, var = gp.predict(Xq)
-    return mean, np.sqrt(np.maximum(var, 0.0))
+    var = np.maximum(var, 0.0)
+    return mean, np.sqrt(var), np.sqrt(var + gp.noise_std ** 2)
 
 
 def r2_rmse(y: np.ndarray, m: np.ndarray) -> tuple[float, float]:
@@ -312,6 +331,9 @@ def main() -> int:
     p.add_argument("--contrasts", type=float, nargs="+", default=[1e1, 1e2, 1e3, 1e4],
                    help="direct crack contrasts, ascending; the target uses the largest (default 1e1 .. 1e4)")
     p.add_argument("--gp-iters", type=int, default=500)
+    p.add_argument("--kernel", choices=("matern", "composite"), default="matern",
+                   help="matern: one Matern-5/2 (default); composite: linear in phi + Matern-5/2 "
+                        "with a length per input")
     p.add_argument("--log-level", default="run", help="passed on to spr_simulate.py (default run)")
     args = p.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # type: ignore[union-attr]
@@ -331,7 +353,7 @@ def main() -> int:
     gpus = args.gpus.split(",") if args.gpus else detect_gpus()
     workers = args.workers or max(1, len(gpus))
     pool = Pool(sim, perm, out, gpus, workers, args.log_level)
-    print(f"Pool   : {len(X)} SVEs, inputs {names}  -> {out}")
+    print(f"Pool   : {len(X)} SVEs, inputs {names}, kernel {args.kernel}  -> {out}")
     print(f"Jobs   : {workers} at a time on GPUs {gpus or '- (none found)'}; cases {CASES}")
     print(f"Targets: {', '.join(TARGETS)}; acquisition on {args.acquire}")
 
@@ -401,8 +423,9 @@ def main() -> int:
         full, phi = {}, {}
         for t in TARGETS:
             y = np.array([h.get(t, np.nan) for h in train], dtype=float)
-            full[t] = fit_predict(X, lo, hi, idx, y, X, args.gp_iters)
-            phi[t] = fit_predict(X[:, [i_phi]], lo[[i_phi]], hi[[i_phi]], idx, y, X[:, [i_phi]], args.gp_iters)
+            full[t] = fit_predict(X, lo, hi, idx, y, X, args.gp_iters, args.kernel, i_phi)
+            phi[t] = fit_predict(X[:, [i_phi]], lo[[i_phi]], hi[[i_phi]], idx, y, X[:, [i_phi]],
+                                 args.gp_iters, args.kernel, 0)
         return train, full, phi
 
     def score_round(rnd: int, hist: list[dict], train, full, phi) -> None:
@@ -466,7 +489,7 @@ def main() -> int:
             for t in args.acquire:
                 if full[t] is not None:
                     preds[k][f"gp_mean_{t}"] = float(full[t][0][k])
-                    preds[k][f"gp_std_{t}"] = float(full[t][1][k])
+                    preds[k][f"gp_std_{t}"] = float(full[t][2][k])     # with the noise
         print(f"Round {rnd}: {len(train)} trained on, acquisition max {np.max(score[np.isfinite(score)]):.3g}")
         simulate(new, "acquired", rnd)
         hist = history()
@@ -485,6 +508,7 @@ def main() -> int:
         for t in TARGETS:
             if full[t] is not None:
                 row[f"{t}_mean"], row[f"{t}_std"] = float(full[t][0][k]), float(full[t][1][k])
+                row[f"{t}_std_obs"] = float(full[t][2][k])
         rows.append(row)
     write_csv(out / "pool.csv", rows)
     n = {r: sum(h["role"] == r for h in hist) for r in ("init", "acquired", "test")}

@@ -98,10 +98,12 @@ class GPSurrogate:
         self.train_data = D
         return self
 
-    def predict(self, X_new):
+    def predict(self, X_new, noise: bool = False):
         """
         Posterior mean and variance at X_new (m, d), in original units; a 1-D
-        X_new is m points for d = 1, else one point.
+        X_new is m points for d = 1, else one point. ``noise=True`` adds the
+        fitted observation noise: the variance of a new observation, not of the
+        latent function (the latter is what an acquisition wants).
         """
         if self.posterior is None:
             raise RuntimeError("GPSurrogate.predict() called before fit()")
@@ -118,4 +120,20 @@ class GPSurrogate:
 
         mean = np.array(pred.mean).reshape(-1) * self._y_std + self._y_mean
         variance = np.array(pred.variance).reshape(-1) * (self._y_std ** 2)
+        if noise:
+            variance = variance + self.noise_std ** 2
         return mean, variance
+
+    @property
+    def noise_std(self) -> float:
+        """Fitted observation noise (standard deviation), in original units of y."""
+        if self.posterior is None:
+            raise RuntimeError("GPSurrogate.noise_std read before fit()")
+        assert self._y_std is not None
+        sd = self.posterior.likelihood.obs_stddev  # type: ignore[union-attr]
+        try:
+            import paramax                           # gpjax >= 1 wraps its parameters
+            sd = paramax.unwrap(sd)
+        except ImportError:
+            sd = getattr(sd, "value", sd)
+        return float(np.asarray(sd)) * self._y_std
