@@ -4,8 +4,8 @@ with and without the cure, and the damage-dependent permeation of both failed
 states is evaluated.
 
 The pool is the ensemble of spr_active_learning.py; the inputs of the surrogates
-are the first --dims PCA scores of its reduced.npz (the fiber arrangement) and the
-fiber volume content phi. One job is one SVE in one case (cure | nocure):
+are the first --dims PCA scores of its reduced.npz (the fiber arrangement), with
+--clustering the clustering index of its ensemble.npz, and the fiber volume content phi. One job is one SVE in one case (cure | nocure):
 
     spr_simulate.py    cure (case cure only) and transverse fracture up to failure
     spr_permeation.py  permeation normal to the load on the stored (last) increment,
@@ -314,6 +314,9 @@ def main() -> int:
     p.add_argument("--output", type=Path, required=True, help="output folder of this run")
     p.add_argument("--reduced", type=Path, help="reduced.npz (default: next to the config's ensemble)")
     p.add_argument("--dims", type=int, default=2, help="PCA scores used as inputs, plus phi (default 2)")
+    p.add_argument("--clustering", choices=("none", "total", "directional"), default="none",
+                   help="clustering index as further input: total (C), or directional (its parts from bands "
+                        "normal to the load and along it); default none")
     p.add_argument("--n-init", type=int, default=12, help="initial SVEs, farthest-point sampling (default 12)")
     p.add_argument("--n-test", type=int, default=40, help="random test SVEs, never trained on (default 40)")
     p.add_argument("--iters", type=int, default=12, help="acquisition rounds (default 12)")
@@ -340,8 +343,15 @@ def main() -> int:
 
     cfg = yaml.safe_load(args.config.read_text())
     red = np.load(args.reduced or Path(cfg["ensemble"]).with_name("reduced.npz"))
-    names = [f"PC{i + 1}" for i in range(args.dims)] + ["phi"]
-    X = np.column_stack([red["scores"][:, :args.dims], red["phi"]])
+    extra: dict[str, np.ndarray] = {}
+    if args.clustering != "none":
+        with np.load(cfg["ensemble"]) as ens:
+            if "clustering" not in ens:
+                sys.exit(f"{cfg['ensemble']} has no clustering index: rebuild it with spr_active_learning.py")
+            c = ens["clustering"]                    # (N, 3): all waves, bands normal to the load, along it
+        extra = {"C": c[:, 0]} if args.clustering == "total" else {"C_normal": c[:, 1], "C_along": c[:, 2]}
+    names = [f"PC{i + 1}" for i in range(args.dims)] + list(extra) + ["phi"]
+    X = np.column_stack([red["scores"][:, :args.dims], *extra.values(), red["phi"]])
     lo, hi = X.min(axis=0), X.max(axis=0)
     span = np.where(hi > lo, hi - lo, 1.0)
     Z = (X - lo) / span

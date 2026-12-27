@@ -40,6 +40,7 @@ N_TEST=${N_TEST:-40}            # random test SVEs, never trained on
 ITERS=${ITERS:-12}              # acquisition rounds
 BATCH=${BATCH:-4}               # SVEs per round
 DIMS=${DIMS:-2}                 # PCA scores used as inputs (plus phi)
+CLUSTERING=${CLUSTERING:-none}  # none | total | directional: clustering index as further input
 KERNEL=${KERNEL:-matern}        # matern | composite (linear in phi + Matern with a length per input)
 FROM=${FROM:-}                  # earlier run whose SVEs start this one (only into a new OUT)
 ACQUIRE=${ACQUIRE:-"sigma_f_cure logP_cure"}     # targets that drive the selection
@@ -74,6 +75,6 @@ echo "GPUs: ${CUDA_VISIBLE_DEVICES:-none visible}"
 t0=$SECONDS
 # shellcheck disable=SC2086   # ACQUIRE is a list
 python -u scripts/paper/spr_active_learning_paired.py "$CONFIG" --output "$OUT" \
-    --n-init "$N_INIT" --n-test "$N_TEST" --iters "$ITERS" --batch "$BATCH" --dims "$DIMS" \
+    --n-init "$N_INIT" --n-test "$N_TEST" --iters "$ITERS" --batch "$BATCH" --dims "$DIMS" --clustering "$CLUSTERING" \
     --acquire $ACQUIRE --d-cr "$D_CR" --kernel "$KERNEL" 2>&1 | tee -a "$OUT/run.log"
 echo "wall: $((SECONDS - t0)) s"

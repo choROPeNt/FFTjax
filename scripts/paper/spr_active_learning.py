@@ -13,7 +13,9 @@ the whole pool would always pick the smallest window.
 Stage ``describe``: each sample folder (one fiber volume
 content, e.g. data/microscopy/RTM_2-2_50) is one ensemble. Every segmented
 micrograph is coarsened to --px-per-d pixels per fiber diameter d and cut into
-non-overlapping SVE windows of edge --sve-edge d. Per window: fiber fraction
+SVE windows of edge --sve-edge d (non-overlapping; --overlap 0.5 shares half an edge
+between neighbors, --rotate turns the micrographs by 90 degrees so that x, the load
+direction, is the image's horizontal). Per window: fiber fraction
 phi, cluster count, and the non-periodic two-point correlation S2 and cluster
 function C2 (descriptors), radially averaged to r <= edge / 2, and the
 normalized autocovariance chi = (S2 - phi^2) / (phi - phi^2), which takes out
@@ -64,6 +66,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
+from scipy import ndimage
 from scipy.special import logsumexp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -89,23 +92,50 @@ def segmentation_grid(path: Path, px_per_d: float, coarsen: Fraction | None = No
     return coarsen_labels(labels, p), float(d_px)
 
 
-def cut_windows(g: np.ndarray, w: int) -> list[np.ndarray]:
-    """Non-overlapping w x w windows, row by row."""
-    return [g[i:i + w, j:j + w] for i in range(0, g.shape[0] - w + 1, w)
-            for j in range(0, g.shape[1] - w + 1, w)]
+def window_origins(shape: tuple[int, int], w: int, stride: int | None = None) -> list[tuple[int, int]]:
+    """Corners of the w x w windows, row by row; ``stride`` < w makes them overlap (default w)."""
+    s = stride or w
+    return [(i, j) for i in range(0, shape[0] - w + 1, s) for j in range(0, shape[1] - w + 1, s)]
+
+
+def cut_windows(g: np.ndarray, w: int, stride: int | None = None) -> list[np.ndarray]:
+    """w x w windows, row by row; non-overlapping unless ``stride`` < w."""
+    return [g[i:i + w, j:j + w] for i, j in window_origins(g.shape, w, stride)]
+
+
+_Q = np.stack(np.meshgrid(np.arange(-6, 7), np.arange(-6, 7), indexing="ij"), -1).reshape(-1, 2)
+_Q = _Q[np.any(_Q != 0, 1)]
+
+
+def clustering_index(labels: np.ndarray, length: float = 0.1) -> tuple[float, float, float]:
+    """Relative spread of the fiber content smoothed over ``length`` (cell units), from the fiber
+    centers x_j and areas A_j: C = sqrt(sum_q |rho_q|^2 exp(-4 pi^2 length^2 |q|^2)) / sum_j A_j,
+    rho_q = sum_j A_j exp(-2 pi i q.x_j), q != 0. Returned: C, and its parts from waves along
+    axis 0 (bands normal to the load) and along axis 1 (bands along the load)."""
+    idx = np.unique(labels[labels > 0])
+    if idx.size == 0:
+        return 0.0, 0.0, 0.0
+    A = ndimage.sum_labels(np.ones(labels.shape), labels, idx)
+    x = np.array(ndimage.center_of_mass(labels > 0, labels, idx)) / labels.shape[0]
+    p = (np.abs((A[:, None] * np.exp(-2j * np.pi * x @ _Q.T)).sum(0)) ** 2
+         * np.exp(-4 * np.pi ** 2 * length ** 2 * (_Q ** 2).sum(1)))
+    return tuple(float(np.sqrt(p[m].sum()) / A.sum()) for m in (slice(None), _Q[:, 1] == 0, _Q[:, 0] == 0))
 
 
 Grids = dict[str, list[tuple[str, np.ndarray, float]]]   # sample -> [(image, labels, d_px)]
 
 
-def load_grids(samples: list[str], px_per_d: float, coarsen: Fraction | None = None) -> Grids:
-    """Every micrograph (.h5 or .labels.tif) of every sample as a coarsened grid, read once for all stages."""
+def load_grids(samples: list[str], px_per_d: float, coarsen: Fraction | None = None, rotate: bool = False) -> Grids:
+    """Every micrograph (.h5 or .labels.tif) of every sample as a coarsened grid, read once for all stages.
+    ``rotate`` turns each by 90 degrees: axis 0 (x, the load direction) is then the image's horizontal."""
+    turn = np.rot90 if rotate else (lambda g: g)
     grids: Grids = {}
     for sample in map(Path, samples):
         files = sorted(sample.rglob("*.h5")) or sorted(sample.rglob("*.labels.tif"))
         print(f"{sample.name}: {len(files)} images", flush=True)
         grids[sample.name] = [(f.name.removesuffix(f.suffix).removesuffix(".labels"),
-                               *segmentation_grid(f, px_per_d, coarsen)) for f in files]
+                               *(lambda g, d: (np.ascontiguousarray(turn(g)), d))(*segmentation_grid(f, px_per_d, coarsen)))
+                              for f in files]
     return grids
 
 
@@ -171,17 +201,23 @@ def describe_window(win: np.ndarray, r_grid: np.ndarray, px_per_d: float) -> dic
     }
 
 
-def build_ensemble(grids: Grids, px_per_d: float, edge_d: float, r_grid: np.ndarray) -> dict:
-    """All SVEs of all samples with their descriptors, stacked."""
-    rec = {k: [] for k in ("windows", "labels", "sample", "image", "phi", "n_clusters", "S2", "C2")}
+def build_ensemble(grids: Grids, px_per_d: float, edge_d: float, r_grid: np.ndarray, overlap: float = 0.0) -> dict:
+    """All SVEs of all samples with their descriptors, stacked. ``overlap``: shared fraction of the
+    edge between neighboring windows (0.5: every second window is one of the non-overlapping set)."""
+    rec = {k: [] for k in ("windows", "labels", "sample", "image", "origin", "clustering", "phi", "n_clusters", "S2", "C2")}
     w = int(round(edge_d * px_per_d))
+    stride = max(1, int(round(w * (1.0 - overlap))))
     for name, images in grids.items():
         for image, g, _ in images:
-            for lab in cut_windows(g, w):
+            print(f"  {name} {image}: {len(window_origins(g.shape, w, stride))} windows", flush=True)
+            for i, j in window_origins(g.shape, w, stride):
+                lab = relabel(g[i:i + w, j:j + w])
                 win = (lab > 0).astype(np.uint8)
                 desc = describe_window(win, r_grid, px_per_d)
                 rec["windows"].append(win)
-                rec["labels"].append(relabel(lab))
+                rec["labels"].append(lab)
+                rec["origin"].append((i, j))
+                rec["clustering"].append(clustering_index(lab))
                 rec["sample"].append(name)
                 rec["image"].append(image)
                 for k in ("phi", "n_clusters", "S2", "C2"):
@@ -467,6 +503,10 @@ def main() -> None:
     p.add_argument("--coarsen", type=Fraction, default=None,
                    help="fixed coarsening factor of the micrograph pixels, also a fraction as 5/2 "
                         "(default: per image round(d_px / px_per_d))")
+    p.add_argument("--overlap", type=float, default=0.0,
+                   help="shared fraction of the edge between neighboring windows (default 0: none)")
+    p.add_argument("--rotate", action="store_true",
+                   help="turn every micrograph by 90 degrees: x (the load direction) is the image's horizontal")
     p.add_argument("--out", default="output/paper/spr_active_learning")
     p.add_argument("--features", choices=list(FEATURES), default="chi", help="PCA features (default chi)")
     p.add_argument("--gmm-dims", type=int, default=2, help="PC scores the mixtures are fitted on (default 2)")
@@ -479,7 +519,9 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     # ---- stage size --------------------------------------------------------
-    grids = load_grids(args.samples, args.px_per_d, args.coarsen)
+    if not 0.0 <= args.overlap < 1.0:
+        sys.exit("--overlap must be in [0, 1)")
+    grids = load_grids(args.samples, args.px_per_d, args.coarsen, args.rotate)
     # Window lengths in um from the pixels actually cut: the coarsening factor is
     # rounded (118 px per d -> 5, i.e. 23.7 coarse px per d, not --px-per-d).
     factor = float(args.coarsen) if args.coarsen else np.median(
@@ -514,7 +556,9 @@ def main() -> None:
 
     # ---- stage describe ----------------------------------------------------
     settings = json.dumps({k: v for k, v in vars(args).items() if k in ("samples", "sve_edge", "px_per_d")}
-                          | ({"coarsen": str(args.coarsen)} if args.coarsen else {}))
+                          | ({"coarsen": str(args.coarsen)} if args.coarsen else {})
+                          | ({"overlap": args.overlap} if args.overlap else {})
+                          | ({"rotate": True} if args.rotate else {}))
     cache = out / "ensemble.npz"
     cached = np.load(cache) if cache.exists() and not args.recompute else None
     if cached is not None and str(cached["settings"]) == settings and "labels" in cached:
@@ -524,7 +568,7 @@ def main() -> None:
         ens.pop("settings")
     else:
         r_grid = np.linspace(0.0, args.sve_edge / 2, 61)
-        ens = build_ensemble(grids, args.px_per_d, args.sve_edge, r_grid)
+        ens = build_ensemble(grids, args.px_per_d, args.sve_edge, r_grid, args.overlap)
         np.savez_compressed(cache, r=r_grid, settings=settings, **ens)
 
     summary = summarize(ens, r_grid)
