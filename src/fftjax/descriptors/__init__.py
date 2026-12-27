@@ -1,7 +1,7 @@
 """
 Statistical microstructure descriptors on a periodic voxel grid (2-D: nz = 1,
 or 3-D), for a phase-index field as the solvers take it ((Nv,) or shape n).
-See docs: theorie/descriptors.
+See docs: theory/data-driven/descriptors.
 
     volume_fractions            phi_i
     interface_density           s, interface area per volume (voxel faces)

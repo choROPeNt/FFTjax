@@ -10,10 +10,11 @@ under (axial extension imposed at the grips, lateral surfaces free to contract v
 effect). The point is to measure the composite's effective Poisson's ratios, which a fully
 strain-constrained case cannot show.
 
-This uses `fftjax.problems.elastic.solve_elastic(..., formulation="displacement", control=...)`, the
-displacement-based solver — required here because the reference-medium (`lippmann_schwinger`)
-formulation can't do stress-controlled macroscopic directions at all; our fibre/matrix composite is
-heterogeneous, so this is the correct choice.
+This uses `fftjax.problems.elastic.solve_elastic(..., formulation="displacement", control=...)`. All
+three formulations accept `control`; the displacement-based solver is used here because it finds
+the free strains together with the displacement in a single CG solve. How each formulation treats
+the stress-controlled components is derived in
+[Mixed Boundary Conditions](../theory/mechanics/mixed-bc.md).
 
 ```python
 import jax.numpy as jnp
@@ -125,9 +126,9 @@ linked via the Colab badge above.
 
 ## Next steps
 
-- A cheaper homogeneous-only mixed-BC variant reusing the fixed reference-medium Green's operator
-  (the old `dstrain_nw_cg_mixed`) hasn't been ported to the new layout yet —
-  `formulation="displacement"` above is currently the only way to do mixed BC, heterogeneous or not.
+- Repeat the solve with `formulation="lippmann_schwinger"` or `"fourier_galerkin"` and the same
+  `control`. Both use the rotated scheme by default, so on a coarse grid the free strains differ
+  from the displacement-based result at the level of the discretization error.
 - See `fftjax.problems.phasefield_fracture.solve_phasefield_fracture` and the [Phase-Field Fracture example](./phase-field.md)
   for coupling this kind of mechanical solve to damage evolution (`formulation="displacement"` is
   supported there too, via the same `control` argument).

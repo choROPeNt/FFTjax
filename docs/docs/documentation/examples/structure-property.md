@@ -28,7 +28,7 @@ from fftjax.learning.surrogates import GPSurrogate
 r_fiber   = 0.005   # mm
 vox       = 0.001   # mm -- 5 voxels per fibre radius
 size_in_r = 10       # domain side ~ 10*r_fiber (Catalanotti 2016 convention)
-seed      = 42       # fixed packing realisation across the sweep
+seed      = 42       # fixed packing realization across the sweep
 
 E_matrix, nu_matrix = 3500.0, 0.35    # epoxy matrix
 E_fiber,  nu_fiber  = 70000.0, 0.20   # glass fibre
@@ -128,11 +128,11 @@ linked via the Colab badge above.
 ## Next steps
 
 - Use the GP's posterior variance to pick the *next* φ to actually simulate (uncertainty
-  sampling) instead of an evenly-spaced sweep — exactly `scripts/active_learning.py`'s
-  active-learning loop, applied here to φ instead of a VAE latent code.
+  sampling) instead of an evenly-spaced sweep — the loop of `scripts/paper/spr_active_learning_run.py`,
+  applied here to φ instead of descriptors of micrograph windows; see
+  [Structure-Property Surrogates](../theory/data-driven/surrogates.md).
 - Add a second sweep dimension (e.g. `r_fiber`, or the matrix/fibre modulus ratio) --
-  `GPSurrogate` accepts a multi-dimensional `X` unchanged, same as `scripts/active_learning.py`'s
-  4-D latent-space GP.
+  `GPSurrogate` accepts a multi-dimensional `X` unchanged.
 - Swap the isotropic glass fibre for `TransverseIsotropic` carbon fibre (as in the
   [Phase-Field Fracture](./phase-field.md) example's RVE) and compare the longitudinal vs.
   transverse modulus sweep.

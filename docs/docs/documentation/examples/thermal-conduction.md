@@ -19,7 +19,7 @@ fluctuation (mean zero — a gauge choice, only $\nabla T'$ is physically meanin
 from the elastic case worth flagging up front: a gradient/flux pair is a plain 3-vector, not a
 symmetric 2nd-order tensor like strain/stress — there's no Voigt-6 form for it
 (`fftjax.post.fields.macroscopic_transport_response` reports plain `(grad_T_bar, flux_bar)` vectors, not a
-6-component `to_voigt` pair). Full derivation: [Thermal Conduction](../theorie/thermal.md).
+6-component `to_voigt` pair). Full derivation: [Transport](../theory/transport.md).
 
 ## Two-phase laminate — closed-form validation
 

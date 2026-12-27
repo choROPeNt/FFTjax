@@ -15,16 +15,17 @@ FFT solve via `jax.jacfwd`, then step $E_m$ downhill with `optax`.
 
 ## Why forward-mode (`jax.jacfwd`), not `jax.grad`
 
-`fftjax.solvers.krylov.cg.cg_solve` (the production CG solve every solver in this project uses) is built
-on `jax.lax.while_loop` for early-exit speed. Reverse-mode autodiff (`jax.grad`) has no rule for
-`while_loop` and silently gives a **wrong** gradient here — verified in
-[`notebooks/archiv/lin-elastic_gradient-check.ipynb`](https://github.com/choROPeNt/FFTjax/blob/main/notebooks/archiv/lin-elastic_gradient-check.ipynb),
-off by 10 orders of magnitude on this exact class of operator. That notebook's fix
-(`fftjax.solvers.krylov.cg.cg_solve_scan`, a `lax.scan`-based CG with a well-defined reverse-mode rule) is
-one option, but not needed here: **forward-mode** (`jax.jvp`/`jax.jacfwd`) differentiates through
-`while_loop` correctly regardless. Since we're calibrating a single scalar ($E_m$), forward-mode is
-also the cheaper tool anyway (cost scales with input count, not output count) — so this example
-uses the fast production `cg_solve` directly, no special CG variant needed.
+`fftjax.solvers.krylov.cg.cg_solve` (the production CG solve every solver in this project uses) stops as
+soon as it has converged and is differentiated implicitly, under the assumption that the operator
+is symmetric. For the Lippmann-Schwinger operator built by hand below, reverse-mode autodiff
+(`jax.grad`) through it silently gives a **wrong** gradient, off by orders of magnitude and without
+any error; for the displacement-based solver the same rule gives the correct one. The measured
+comparison is on the theory page
+[Differentiating Through a Solve](../theory/data-driven/differentiation.md). **Forward-mode**
+(`jax.jvp`/`jax.jacfwd`) is correct with every solver. Since we're calibrating a single scalar
+($E_m$), forward-mode is also the cheaper tool anyway (cost scales with input count, not output
+count) — so this example uses the fast production `cg_solve` directly, no special CG variant
+needed.
 
 ```python
 import jax
@@ -181,7 +182,8 @@ build-time execution here, since Docusaurus can't run Python.
 
 - Calibrate more than one parameter at once (e.g. matrix `E` and `nu` together) — `jax.jacfwd`'s
   cost grows with the number of *inputs*, so this stays cheap for a handful of parameters before
-  reverse-mode (via `cg_solve_scan`) becomes the better tool.
+  reverse-mode (through the displacement-based solver, checked against a finite difference)
+  becomes the better tool.
 - Calibrate the nonlinear J2 plasticity parameters (`sigma_y0`, `H`) from a hysteresis curve like
   [In-Elastic Solve](./inelastic-j2.md)'s — same mechanism, just a nonlinear forward model.
 - Add synthetic noise to the "observed" curve and check calibration robustness — this notebook's

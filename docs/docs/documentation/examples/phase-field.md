@@ -30,7 +30,7 @@ part of the elastic strain energy density
 split), and $H$ is a history variable enforcing irreversibility via the *hybrid* scheme
 ([Steinke & Kaliske 2019](https://doi.org/10.1007/s00466-018-1635-0)) rather than
 $H=\max_{s\le t}\psi^+(s)$, which over-widens the diffuse process zone. Full derivation:
-[Damage & Fracture Solvers](../theorie/damage.md).
+[Damage & Fracture Solvers](../theory/coupled/fracture.md).
 
 The matrix and interphase (the two phases that actually damage) use
 `fftjax.materialmodels.phasefield.isotropic.PhaseFieldIsotropic`, which derives $\sigma$ and the

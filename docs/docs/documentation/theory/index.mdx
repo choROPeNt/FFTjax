@@ -1,0 +1,259 @@
+---
+title: 📖 Theory
+---
+
+import CardGrid from '@site/src/components/CardGrid';
+
+# 📖 Theory
+
+A carbon-fiber composite is designed at the scale of a component and fails at the scale of a
+fiber. Between the two lie four or five orders of magnitude. No simulation resolves every fiber
+of a pressure vessel, and no component model knows by itself how stiff, how strong or how
+permeable its material is. *Homogenization* closes this gap: it takes a small, representative
+piece of the microstructure, subjects it to an average load, and returns the response the
+component model needs.
+
+This part of the documentation explains how FFTjax does that. It is written as a short textbook.
+It starts from the problem, builds up the numerical method step by step, and then treats the
+physical models one after the other. No prior knowledge of FFT-based methods is assumed; some
+continuum mechanics and linear algebra are.
+
+## Where the method comes from
+
+FFT-based homogenization goes back to Moulinec and Suquet, who observed in the 1990s that the
+equilibrium problem of a periodic cell can be solved on the pixels of an image, without a mesh,
+by iterating between real space and Fourier space
+([Moulinec and Suquet 1994](references.mdx#moulinec-suquet-1994), [1998](references.mdx#moulinec-suquet-1998)). Three lines of development have shaped
+the method since, and all three are part of FFTjax.
+
+- **Faster solvers.** The original fixed-point iteration slows down as the stiffness contrast
+  between the phases grows. Krylov methods such as conjugate gradients ([Zeman et al. 2010](references.mdx#zeman-2010)), and Newton-Krylov methods
+  for nonlinear materials, reduce that sensitivity considerably ([Kabel et al. 2014](references.mdx#kabel-2014)).
+- **Better discretizations.** The plain spectral derivative produces oscillations at material
+  interfaces. Finite-difference and finite-element based variants, among them the rotated scheme
+  of [Willot (2015)](references.mdx#willot-2015), give smooth local fields and remain stable for pores and cracks.
+- **New formulations.** The Fourier-Galerkin method works without a reference medium ([Vondřejc
+  et al. 2014](references.mdx#vondrejc-2014); [de Geus et al. 2017](references.mdx#de-geus-2017)), and displacement-based methods solve for the displacement
+  itself ([Lucarini and Segurado 2019b](references.mdx#lucarini-segurado-2019b)). Mixed strain and stress loading can be imposed within a
+  single solve, without an outer iteration ([Kabel et al. 2016](references.mdx#kabel-2016); [Lucarini and Segurado 2019a](references.mdx#lucarini-segurado-2019a)).
+
+Two reviews cover the field in depth: [Schneider (2021)](references.mdx#schneider-2021) with a focus on nonlinear solvers, and
+[Lucarini, Upadhyay and Segurado (2022)](references.mdx#lucarini-2022), which is open access and serves as the companion text
+here. Where a page follows the latter, the section is cited.
+
+## What FFTjax adds
+
+FFTjax implements these methods in [JAX](https://github.com/jax-ml/jax). Three consequences run
+through all pages.
+
+| Property | What it means in practice | Where it is explained |
+|---|---|---|
+| The same code runs on CPU and GPU | no separate GPU implementation; grids beyond one device are split across several | [Batching and Domain Decomposition](data-driven/batching-decomposition.md) |
+| Solves can be batched | load cases or a whole ensemble of realizations in one compiled call | same page |
+| Solves and material laws can be differentiated | tangents without hand derivation; parameters identified from measured curves | [Material Models](mechanics/material-models.md), [Differentiating Through a Solve](data-driven/differentiation.md) |
+
+On top of the mechanical solver sit the coupled problems that follow a composite through its
+life: the cure that leaves residual stresses, the cracks that form under load, and the gas that
+permeates through them. Because each simulation is cheap and differentiable, it can also feed a
+surrogate model that maps microstructure to property.
+
+## The method in one picture
+
+The whole method rests on one division of labor:
+
+| | Real space | Fourier space |
+|---|---|---|
+| What is simple there | the material law: one voxel at a time | derivatives and the reference solution: one frequency at a time |
+| What FFTjax does there | $\sigma = \mathbb{C}(\mathbf{x}) : \varepsilon$ | $\hat\varepsilon = -\hat\Gamma^0(\boldsymbol\xi) : \hat\tau$ |
+
+An iterative solver goes back and forth between the two with the fast Fourier transform until the
+stress is in equilibrium. No mesh is generated and no matrix is assembled. One iteration costs
+two FFTs, $\mathcal{O}(N_v \log N_v)$ for $N_v$ voxels.
+
+## How to read this part
+
+Every page has the same build: a box with what you will learn, numbered sections that build on
+each other, a summary, a few questions with fold-out answers, and further reading. Functions and
+modules are named where the text describes what they implement.
+
+| If you want to | Read |
+|---|---|
+| learn the method from the beginning | Part I in order, then [Three Formulations](mechanics/formulations.md) |
+| compute effective elastic properties | [Homogenization](foundations/homogenization.md), [Grid Discretization](foundations/discretization.md), [Mixed Boundary Conditions](mechanics/mixed-bc.md) |
+| add your own material model | [Material Models](mechanics/material-models.md), then [Plasticity](mechanics/plasticity.md) for a model with history |
+| simulate cracking | [Phase-Field Fracture](coupled/fracture.md), with [Iterative Solvers](foundations/iterative-solvers.md) for the loops around it |
+| identify parameters or train a surrogate | Part V |
+| find your way in the code | [Code Architecture](/documentation/architecture) |
+
+## What can be solved
+
+All problems reduce to a vector-valued or a scalar elliptic solve on the same operators. Coupled
+problems chain these solves.
+
+| Class | Problem | Field / flux | Governing equation | Solver |
+|---|---|---|---|---|
+| Mechanics | Elasticity | $\varepsilon$ / $\sigma$ | $\nabla\cdot\sigma = 0$ | vector; Lippmann-Schwinger, Fourier-Galerkin or displacement-based |
+| | Elastoplasticity | $\varepsilon, \varepsilon_p$ / $\sigma$ | $\nabla\cdot\sigma = 0$, return mapping | vector, Newton |
+| Transport | Heat conduction | $\vartheta$ / $\mathbf{q} = -\kappa\nabla\vartheta$ | $\rho c_p \dot\vartheta = \nabla\cdot(\kappa\nabla\vartheta) + s$ | scalar, steady or transient |
+| | Mass diffusion (Fick) | $c$ / $\mathbf{J} = -D\nabla c$ | $\dot c = \nabla\cdot(D\nabla c)$ | scalar, steady or transient |
+| | Permeation (Fick and Henry, $c = S\,p$) | $p$ / $\mathbf{J} = -D\,S\,\nabla p$ | $S\,\dot p = \nabla\cdot(D\,S\,\nabla p)$ | scalar, steady or transient |
+| | Flow in pores and cracks (Darcy) | $p$ / $\mathbf{v} = -(k/\mu_g)\nabla p$ | $\nabla\cdot\big((k/\mu_g)\nabla p\big) = 0$ | scalar, steady |
+| | Electrical conduction | $\varphi$ / $\mathbf{j} = -\kappa_{\mathrm{el}}\nabla\varphi$ | $\nabla\cdot(\kappa_{\mathrm{el}}\nabla\varphi) = 0$ | scalar, steady |
+| Coupled | Thermochemical cure | $\alpha, \vartheta, \varepsilon$ / $\mathbf{q}, \sigma$ | cure kinetics, heat, $\nabla\cdot\sigma = 0$ | scalar + vector |
+| | Phase-field fracture | $\varepsilon, d$ / $\sigma$ | $\min_{\varepsilon, d} \Pi$ | vector + scalar, staggered |
+| | Damage-dependent permeation | $d, p$ / $\mathbf{J} = -P(d)\nabla p$, with $P = D\,S$ in the polymer (Fick and Henry) and $P_{\mathrm{cr}}$ in cracks (Darcy) | $\nabla\cdot(P(d)\nabla p) = 0$ | scalar, steady |
+
+## Part I: Foundations
+
+Start here. These four pages are needed for everything that follows.
+
+<CardGrid
+  cards={[
+    {
+      emoji: '🧩',
+      title: 'Homogenization in a Nutshell',
+      description: 'The cell problem: a periodic piece of material, an average load, and a fluctuation to solve for. Effective properties and the gradient/flux pattern shared by all physics.',
+      to: '/documentation/theory/foundations/homogenization',
+    },
+    {
+      emoji: '🔲',
+      title: 'Grid Discretization',
+      description: 'Voxels, the discrete Fourier transform, derivatives as products, the standard and the rotated scheme, the Nyquist frequency, and how fine a grid has to be.',
+      to: '/documentation/theory/foundations/discretization',
+    },
+    {
+      emoji: '🌀',
+      title: 'Frequency-Space Operators',
+      description: "The Green's operator of a reference medium and the Galerkin projector: where they come from, what they do, and how they are stored in three numbers per voxel.",
+      to: '/documentation/theory/foundations/operators',
+    },
+    {
+      emoji: '🔁',
+      title: 'Iterative Solvers',
+      description: 'Operators in place of matrices, conjugate gradients, preconditioning, and the loops around the linear solve with acceleration and warm start.',
+      to: '/documentation/theory/foundations/iterative-solvers',
+    },
+  ]}
+/>
+
+## Part II: Mechanics
+
+<CardGrid
+  cards={[
+    {
+      emoji: '⚙️',
+      title: 'Three Formulations',
+      description: 'Lippmann-Schwinger, Fourier-Galerkin and displacement-based: derivation, algorithm and when to use which.',
+      to: '/documentation/theory/mechanics/formulations',
+    },
+    {
+      emoji: '🎚️',
+      title: 'Mixed Boundary Conditions',
+      description: 'Prescribing mean strain in some components and mean stress in others, from uniaxial tension to free surfaces.',
+      to: '/documentation/theory/mechanics/mixed-bc',
+    },
+    {
+      emoji: '🧱',
+      title: 'Material Models',
+      description: 'The material interface, stress and tangent by automatic differentiation of a potential, and the compressed storage of the stiffness field.',
+      to: '/documentation/theory/mechanics/material-models',
+    },
+    {
+      emoji: '🔩',
+      title: 'Plasticity',
+      description: 'J2 and Drucker-Prager plasticity with return mapping, solved by a Newton iteration around the linear solver.',
+      to: '/documentation/theory/mechanics/plasticity',
+    },
+  ]}
+/>
+
+## Part III: Transport
+
+<CardGrid
+  cards={[
+    {
+      emoji: '🌡️',
+      title: 'Heat, Diffusion, Conduction',
+      description: "One scalar equation for heat, mass and charge, steady and transient. Mass transport by Fick's, Henry's and Darcy's law.",
+      to: '/documentation/theory/transport',
+    },
+  ]}
+/>
+
+## Part IV: Coupled problems
+
+The three coupled problems follow the process-structure-property chain of a composite: the cure
+leaves residual stresses, these shift the onset of cracking, and the cracks open paths for gas.
+
+<CardGrid
+  cards={[
+    {
+      emoji: '🧪',
+      title: 'Thermochemical Cure',
+      description: 'Cure kinetics, heat of reaction and the build-up of residual stress along a cure cycle.',
+      to: '/documentation/theory/coupled/cure',
+    },
+    {
+      emoji: '💥',
+      title: 'Phase-Field Fracture',
+      description: 'The energy functional, tension/compression splits, the staggered scheme and what makes it fast.',
+      to: '/documentation/theory/coupled/fracture',
+    },
+    {
+      emoji: '💨',
+      title: 'Damage-Dependent Permeation',
+      description: 'Gas transport through intact polymer and through cracks, combined in one permeability field.',
+      to: '/documentation/theory/coupled/permeation',
+    },
+  ]}
+/>
+
+## Part V: Differentiable and data-driven
+
+<CardGrid
+  cards={[
+    {
+      emoji: '🚀',
+      title: 'Batching and Domain Decomposition',
+      description: 'Many problems at once, or one problem across many devices.',
+      to: '/documentation/theory/data-driven/batching-decomposition',
+    },
+    {
+      emoji: '∂',
+      title: 'Differentiating Through a Solve',
+      description: 'Gradients of simulation results by automatic differentiation, and inverse parameter identification.',
+      to: '/documentation/theory/data-driven/differentiation',
+    },
+    {
+      emoji: '🔬',
+      title: 'Microstructure Descriptors',
+      description: 'Volume fractions, correlation functions and other statistics of a voxel microstructure, and the size of a representative cell.',
+      to: '/documentation/theory/data-driven/descriptors',
+    },
+    {
+      emoji: '📈',
+      title: 'Structure-Property Surrogates',
+      description: 'Gaussian-process regression from descriptors to properties and the active-learning loop around the solver.',
+      to: '/documentation/theory/data-driven/surrogates',
+    },
+  ]}
+/>
+
+## Notation
+
+| Symbol | Meaning |
+|---|---|
+| $\Omega$, $L$, $n$, $h$, $N_v$ | cell, its edge lengths, voxels per direction, voxel size, number of voxels |
+| $\mathbf{x}$, $\boldsymbol\xi$ | position, angular frequency vector |
+| $\hat f$, $\mathcal{F}$ | Fourier coefficients of $f$, Fourier transform |
+| $\langle\cdot\rangle_\Omega$, $\bar{(\cdot)}$, $\tilde{(\cdot)}$ | volume average, macroscopic (mean) value, periodic fluctuation |
+| $\varepsilon$, $\sigma$, $\mathbb{C}$ | strain, stress, stiffness tensor |
+| $\mathbb{C}^0$, $\hat\Gamma^0$, $\hat G$ | reference stiffness, Green's operator, Galerkin projector |
+| $\vartheta$, $\alpha$, $d$, $p$ | temperature, degree of cure, damage, partial pressure |
+| $D$, $S$, $P$, $k$ | diffusivity, solubility, permeability $P = D\,S$, Darcy permeability |
+| $\psi$, $\mathcal{G}_c$, $\ell_0$ | strain energy density, critical energy release rate, crack length scale |
+
+## References
+
+All works cited in this part are collected in one alphabetical list on the
+[References](references.mdx) page. Citations in the text link to their entry there.

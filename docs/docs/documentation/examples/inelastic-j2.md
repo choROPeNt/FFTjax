@@ -149,5 +149,7 @@ linked via the Colab badge above.
 - See `test/test_solvers_displacement_nonlinear.py` for the validation of
   `solve_displacement_based_nonlinear` itself, including reproducing
   `solve_displacement_based`'s own answer to ~1e-13 when given a plain linear `local_update`.
-- A nonlinear hardening law (e.g. Voce) would need a local scalar Newton solve for the plastic
-  multiplier instead of the closed-form radial return used here — not built yet.
+- Replace the linear hardening by a nonlinear law, for example Voce:
+  `J2Plasticity(..., hardening={"law": "voce", "sigma_y0": ..., "Q": ..., "b": ...})`. The plastic
+  multiplier then comes from a local scalar solve instead of the closed-form radial return; see
+  [Plasticity](../theory/mechanics/plasticity.md).

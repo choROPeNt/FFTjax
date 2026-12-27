@@ -3,7 +3,7 @@
 The companion to [Phase-Field Fracture (AT2)](phase-field), with the brittle solid swapped for a
 Drucker-Prager elastoplastic one coupled to AT2 damage through the **effective stress**
 (`fftjax.materialmodels.phasefield.drucker_prager.PhaseFieldDruckerPrager`). See
-[Damage & Fracture](../theorie/damage#fracture-of-an-elastoplastic-matrix) for the formulation.
+[Damage & Fracture](../theory/coupled/fracture#fracture-of-an-elastoplastic-matrix) for the formulation.
 
 The geometry is a homogeneous cube with a small pre-damaged spherical seed
 at its centre, pulled in uniaxial tension — run three ways on one axis:
@@ -93,7 +93,7 @@ so there is nothing behind the number.
 The cause is not established. Severance, the $\sim 10^6$ stiffness contrast, the preconditioner
 choice, and plastic-strain-driven compressive strutting were each reproduced in isolation and
 each **ruled out**. The tangent's non-symmetry (up to ~30% once a voxel is both damaged and
-plastic — see the [theory page](../theorie/damage#what-this-costs-numerically)) is a plausible
+plastic — see the [theory page](../theory/coupled/fracture#what-this-costs-numerically)) is a plausible
 contributor but has not been shown to be the cause. Treat results past the softening branch as
 unverified; `fftjax.problems.phasefield_fracture` folds the mechanical failure into the increment's convergence
 flag, so a load stepper in `automatic` mode cuts back on it.

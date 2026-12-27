@@ -1,9 +1,23 @@
 # Microstructure Descriptors
 
+:::info[What you will learn]
+- how a voxel image is condensed into a few statistical functions, and what each one measures,
+- why the two-point correlation costs only one FFT pair on a periodic grid,
+- what the two-point correlation cannot see, and which descriptors add connectedness,
+- how principal component analysis turns a correlation curve into a handful of numbers,
+- how large a volume has to be to be representative, and how many smaller ones replace it.
+:::
+
+Two microstructures with the same fiber volume fraction can behave differently, because the
+fibers are arranged differently. To compare arrangements, or to feed them to a
+[surrogate model](surrogates.md), the arrangement itself has to be turned into numbers. This page
+introduces the statistical descriptors FFTjax computes for that purpose.
+
+## 1. The descriptors at a glance
+
 The `descriptors` package (`src/fftjax/descriptors/`) characterizes a phase-index field on the same
 periodic voxel grid the solvers use (2-D with `nz = 1`, or 3-D), to compare generated RVEs with
-each other or with imaged microstructures. The definitions follow Torquato, *Random Heterogeneous Materials*
-(Springer, 2002). With the indicator $I_i(\mathbf{x}) = 1$ in phase $i$ and $0$ elsewhere, and
+each other or with imaged microstructures. The definitions follow [Torquato (2002)](../references.mdx#torquato-2002), *Random Heterogeneous Materials*. With the indicator $I_i(\mathbf{x}) = 1$ in phase $i$ and $0$ elsewhere, and
 $\langle\cdot\rangle$ the average over $\mathbf{x}$:
 
 | Descriptor | Definition | Function |
@@ -21,7 +35,7 @@ $\langle\cdot\rangle$ the average over $\mathbf{x}$:
 Maps over offsets $\mathbf{r}$ come back on the grid ($\mathbf{r} = 0$ at index 0, negative
 offsets wrapped); `radial_average` turns them into $f(|\mathbf{r}|)$ for isotropic media.
 
-## Two-point correlation
+## 2. Two-point correlation
 
 By the Wiener-Khinchin theorem $S_2$ is one FFT pair on the periodic grid,
 
@@ -34,7 +48,7 @@ long-range order, and the mean over all $\mathbf{r}$ exactly $\phi_i\phi_j$. Its
 origin gives the interface density, $S_2'(0) = -s/4$ in 3-D and $-s/\pi$ in 2-D; the oscillations
 at intermediate $r$ show the packing (nearest-neighbor distance, exclusion).
 
-## Connectedness: $C_2$, $L$, chords
+## 3. Connectedness: $C_2$, $L$, chords
 
 $S_2$ cannot tell touching from separate inclusions. $C_2 \le S_2$ only counts pairs in the same
 cluster (face-connected, joined across the periodic faces) and is computed as one FFT per cluster,
@@ -43,7 +57,7 @@ near percolation. The lineal path $L$ ($L(0^+) = \phi_i$) and the chord-length d
 the same "how far can I go inside phase $i$" information along a line; their mean is the Cauchy
 relation $\bar\ell = 4\phi_i/s$ in 3-D and $\pi\phi_i/s$ in 2-D.
 
-## Higher order
+## 4. Higher order
 
 $S_2$ does not determine a microstructure: different packings share it. The three-point
 correlation adds the first non-pair information. Over all $(\mathbf{r}_1,\mathbf{r}_2)$ it is a
@@ -54,19 +68,19 @@ $J = I\cdot I(\cdot+\mathbf{r}_1)$, and $S_3(0,\mathbf{r}) = S_2(\mathbf{r})$. F
 higher-order descriptors (surface-surface and surface-void correlations, $n$-point functions) are
 not implemented.
 
-## Dimension reduction
+## 5. Dimension reduction
 
-A descriptor map has as many entries as the grid, too many to compare an ensemble of
-microstructures by eye or to use as input to a surrogate model. `pca` stacks $N$ descriptors as rows
+A descriptor map has as many entries as the grid, too many to compare the realizations
+of an ensemble by eye or to use as input to a surrogate model. `pca` stacks $N$ descriptors as rows
 of $X \in \mathbb{R}^{N\times F}$ and takes the thin SVD of the centered matrix,
 
 $$
 X - \bar{\mathbf{x}} = U\,\Sigma\,V^\top, \qquad Z = U_k\Sigma_k ,
 $$
 
-so each microstructure is reduced to $k$ scores $Z$ on the orthonormal components $V_k^\top$, with
+so each realization is reduced to $k$ scores $Z$ on the orthonormal components $V_k^\top$, with
 the share $\sigma_m^2/\sum\sigma^2$ of the ensemble variance per component
-(`explained_variance_ratio`). `PCA.transform` projects new samples onto a fitted basis, and
+(`explained_variance_ratio`). `PCA.transform` projects new realizations onto a fitted basis, and
 `inverse_transform` rebuilds the descriptors from $k$ scores. The full maps over offsets
 need equal grids. For isotropic cells of different sizes, interpolate the `radial_average`
 curves onto a common $r$ grid instead.
@@ -76,7 +90,7 @@ the first component carries 99.9 % of the variance and follows $\phi$ (correlati
 three groups do not overlap. At fixed $\phi = 0.5$, the first component separates the hexagonal
 start packing ($K = 0$) from the fully random one ($K = 15$), which $\phi$ alone cannot.
 
-## Representative size: integral range
+## 6. Representative size: integral range
 
 How large must a volume be for its fiber fraction (or an effective property) to be close to the
 ensemble value? For a statistically homogeneous medium, the variance of $\phi$ averaged over a
@@ -120,7 +134,7 @@ For a Boolean model of disks ($\phi = 0.39$, radius 10 px, 2048² px), the exact
 $A = 272\,\text{px}^2$. The window fit gives 265, and the covariance integral 277–300 for
 $R$ = 2.5–8 radii.
 
-## Example
+## 7. Example
 
 Random fiber RVE (`make_random_composite_rve`, $\phi = 0.50$, 672 fibers of radius $R$, 518×523
 voxels, 8 per radius):
@@ -151,3 +165,57 @@ staircase measure of a smooth interface (up to 4/π for circles, 3/2 for spheres
 FFT per cluster (0.9 s for the RVE above); the other descriptors one or two FFTs or a pass over
 the grid.
 :::
+
+## Summary
+
+- Descriptors are averages of the phase indicator over the grid: the phase fraction uses one
+  point, $S_2$ two, $S_3$ three.
+- On the periodic grid $S_2$ is one FFT pair. It carries the phase fraction, the interface density
+  and the packing, but not connectedness.
+- $C_2$, the lineal path and the chord lengths measure how far one can go inside a phase.
+- PCA reduces a set of descriptor curves to a few scores per microstructure, the inputs of a
+  surrogate model.
+- The integral range $A$ converts a target accuracy into a volume, or into a number of smaller
+  statistical volume elements.
+
+## Check yourself
+
+<details>
+<summary>What are the values of the two-point correlation of one phase at zero offset and at large offsets?</summary>
+
+$S_2(0) = \phi$: both points coincide, so the probability is that of one point lying in the phase.
+For large offsets without long-range order the two points are independent and
+$S_2 \to \phi^2$.
+</details>
+
+<details>
+<summary>Two microstructures have the same two-point correlation. Are they the same?</summary>
+
+No. $S_2$ does not determine a microstructure, and in particular it cannot tell touching from
+separate inclusions. The cluster function $C_2$ or the three-point correlation can separate them.
+</details>
+
+<details>
+<summary>The integral over all offsets of a periodic S2 minus the squared phase fraction is exactly zero. How is the integral range obtained then?</summary>
+
+By integrating only up to a radius $R$ and reading $A$ off the plateau, or by fitting the variance
+of the phase fraction over non-overlapping windows of increasing size (Kanit's estimator).
+</details>
+
+<details>
+<summary>With an exponent of 1, how does the required volume change if 16 statistical volume elements are simulated instead of one representative volume?</summary>
+
+Each of the 16 volumes can be 16 times smaller: $V_\text{RVE}(n) = V_\text{RVE}(1)/n$. The
+accuracy $\varepsilon$ then holds for the mean over the 16 results, not for a single one.
+</details>
+
+## Further reading
+
+- S. Torquato (2002). *Random Heterogeneous Materials.* Springer.
+- T. Kanit, S. Forest, I. Galliet, V. Mounoury, D. Jeulin (2003). Determination of the size of the
+  representative volume element for random composites: statistical and numerical approach.
+  *Int. J. Solids Struct.* 40(13-14), 3647.
+- Grid and FFT conventions: [Grid Discretization](../foundations/discretization.md).
+
+Next: [Structure-Property Surrogates](surrogates.md) uses the reduced descriptors as inputs of a
+regression model.

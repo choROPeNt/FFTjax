@@ -59,6 +59,23 @@ const config = {
     ],
   ],
 
+  plugins: [
+    [
+      '@docusaurus/plugin-client-redirects',
+      {
+        // The theory part lived under /documentation/theorie until 2026-12.
+        redirects: [
+          {from: '/documentation/theorie', to: '/documentation/theory'},
+          {from: '/documentation/theorie/operators', to: '/documentation/theory/foundations/operators'},
+          {from: '/documentation/theorie/mechanical', to: '/documentation/theory/mechanics/formulations'},
+          {from: '/documentation/theorie/damage', to: '/documentation/theory/coupled/fracture'},
+          {from: '/documentation/theorie/thermal', to: '/documentation/theory/transport'},
+          {from: '/documentation/theorie/descriptors', to: '/documentation/theory/data-driven/descriptors'},
+        ],
+      },
+    ],
+  ],
+
   stylesheets: [
     {
       href: 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css',
@@ -97,7 +114,7 @@ const config = {
             title: 'Docs',
             items: [
               {label: 'Getting Started', to: '/documentation/installation'},
-              {label: 'Theorie', to: '/documentation/theorie'},
+              {label: 'Theory', to: '/documentation/theory'},
               {label: 'Examples', to: '/documentation/examples'},
               {label: 'Benchmark', to: '/documentation/benchmark'},
             ],

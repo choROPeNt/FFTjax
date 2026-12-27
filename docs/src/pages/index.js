@@ -16,9 +16,9 @@ const CARDS = [
   },
   {
     emoji: '📖',
-    title: 'Theorie',
+    title: 'Theory',
     description: 'Background on FFT-based homogenization and the underlying theory.',
-    to: '/documentation/theorie',
+    to: '/documentation/theory',
   },
   {
     emoji: '🧪',
