@@ -1,0 +1,202 @@
+<!doctype html><html lang=en dir=ltr class="docs-wrapper plugin-docs plugin-id-default docs-version-current docs-doc-page docs-doc-id-architecture" data-has-hydrated=false><head><meta charset=UTF-8><meta name=generator content="Docusaurus v3.10.2"><title data-rh=true>Code Architecture | FFTjax</title><meta data-rh=true name=viewport content="width=device-width, initial-scale=1.0"/><meta data-rh=true name=twitter:card content=summary_large_image /><meta data-rh=true property=og:url content=https://choROPeNt.github.io/FFTjax/documentation/architecture /><meta data-rh=true property=og:locale content=en /><meta data-rh=true name=docusaurus_locale content=en /><meta data-rh=true name=docsearch:language content=en /><meta data-rh=true name=docusaurus_version content=current /><meta data-rh=true name=docusaurus_tag content=docs-default-current /><meta data-rh=true name=docsearch:version content=current /><meta data-rh=true name=docsearch:docusaurus_tag content=docs-default-current /><meta data-rh=true property=og:title content="Code Architecture | FFTjax"/><meta data-rh=true name=description content="This page is the map of the package: which module does what, which types travel between them,"/><meta data-rh=true property=og:description content="This page is the map of the package: which module does what, which types travel between them,"/><link data-rh=true rel=icon href=/FFTjax/img/fftjax_icon.png /><link data-rh=true rel=canonical href=https://choROPeNt.github.io/FFTjax/documentation/architecture /><link data-rh=true rel=alternate href=https://choROPeNt.github.io/FFTjax/documentation/architecture hreflang=en /><link data-rh=true rel=alternate href=https://choROPeNt.github.io/FFTjax/documentation/architecture hreflang=x-default /><script data-rh=true type=application/ld+json>{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","item":"https://choROPeNt.github.io/FFTjax/documentation/architecture","name":"Code Architecture","position":1}]}</script><link rel=stylesheet href=https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css type=text/css integrity=sha384-n8MVd4RsNIU0tAv4ct0nTaAbDJwPJzDEaqSD1odI+WdtXRGWt2kTvGFasHpSy3SV crossorigin=anonymous><link rel=stylesheet href=/FFTjax/assets/css/styles.9063717b.css /><script src=/FFTjax/assets/js/runtime~main.02e81a93.js defer></script><script src=/FFTjax/assets/js/main.b560c97d.js defer></script></head><body><svg style="display: none;"><defs>
+<symbol id=theme-svg-external-link viewBox="0 0 24 24"><path fill=currentColor d="M21 13v10h-21v-19h12v2h-10v15h17v-8h2zm3-12h-10.988l4.035 4-6.977 7.07 2.828 2.828 6.977-7.07 4.125 4.172v-11z"/></symbol>
+</defs></svg>
+<script>!function(){var t=function(){try{return new URLSearchParams(window.location.search).get("docusaurus-theme")}catch(t){}}()||function(){try{return window.localStorage.getItem("theme-d7b")}catch(t){}}();document.documentElement.setAttribute("data-theme",t||(window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")),document.documentElement.setAttribute("data-theme-choice",t||"system")}(),function(){try{for(var[t,e]of new URLSearchParams(window.location.search).entries())if(t.startsWith("docusaurus-data-")){var a=t.replace("docusaurus-data-","data-");document.documentElement.setAttribute(a,e)}}catch(t){}}()</script><div id=__docusaurus><link rel=preload as=image href=/FFTjax/img/fftjax_icon.png /><div role=region aria-label="Skip to main content"><a class=skipToContent_fXgn href=#__docusaurus_skipToContent_fallback>Skip to main content</a></div><nav aria-label=Main class="theme-layout-navbar navbar navbar--fixed-top"><div class=navbar__inner><div class="theme-layout-navbar-left navbar__items"><button aria-label="Toggle navigation bar" aria-expanded=false class="navbar__toggle clean-btn" type=button><svg width=30 height=30 viewBox="0 0 30 30" aria-hidden=true><path stroke=currentColor stroke-linecap=round stroke-miterlimit=10 stroke-width=2 d="M4 7h22M4 15h22M4 23h22"/></svg></button><a class=navbar__brand href=/FFTjax/><div class=navbar__logo><img src=/FFTjax/img/fftjax_icon.png alt="FFTjax Logo" class="themedComponent_mlkZ themedComponent--light_NVdE"/><img src=/FFTjax/img/fftjax_icon.png alt="FFTjax Logo" class="themedComponent_mlkZ themedComponent--dark_xIcU"/></div><b class="navbar__title text--truncate">FFTjax</b></a><a aria-current=page class="navbar__item navbar__link navbar__link--active" href=/FFTjax/documentation>Documentation</a></div><div class="theme-layout-navbar-right navbar__items navbar__items--right"><a href=https://github.com/choROPeNt/FFTjax target=_blank rel="noopener noreferrer" class="navbar__item navbar__link">GitHub<svg width=13.5 height=13.5 aria-label="(opens in new tab)" class=iconExternalLink_nPIU><use href=#theme-svg-external-link /></svg></a><div class="toggle_vylO colorModeToggle_DEke"><button class="clean-btn toggleButton_gllP toggleButtonDisabled_aARS" type=button disabled title="system mode" aria-label="Switch between dark and light mode (currently system mode)"><svg viewBox="0 0 24 24" width=24 height=24 aria-hidden=true class="toggleIcon_g3eP lightToggleIcon_pyhR"><path fill=currentColor d="M12,9c1.65,0,3,1.35,3,3s-1.35,3-3,3s-3-1.35-3-3S10.35,9,12,9 M12,7c-2.76,0-5,2.24-5,5s2.24,5,5,5s5-2.24,5-5 S14.76,7,12,7L12,7z M2,13l2,0c0.55,0,1-0.45,1-1s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S1.45,13,2,13z M20,13l2,0c0.55,0,1-0.45,1-1 s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S19.45,13,20,13z M11,2v2c0,0.55,0.45,1,1,1s1-0.45,1-1V2c0-0.55-0.45-1-1-1S11,1.45,11,2z M11,20v2c0,0.55,0.45,1,1,1s1-0.45,1-1v-2c0-0.55-0.45-1-1-1C11.45,19,11,19.45,11,20z M5.99,4.58c-0.39-0.39-1.03-0.39-1.41,0 c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0s0.39-1.03,0-1.41L5.99,4.58z M18.36,16.95 c-0.39-0.39-1.03-0.39-1.41,0c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0c0.39-0.39,0.39-1.03,0-1.41 L18.36,16.95z M19.42,5.99c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06c-0.39,0.39-0.39,1.03,0,1.41 s1.03,0.39,1.41,0L19.42,5.99z M7.05,18.36c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06 c-0.39,0.39-0.39,1.03,0,1.41s1.03,0.39,1.41,0L7.05,18.36z"/></svg><svg viewBox="0 0 24 24" width=24 height=24 aria-hidden=true class="toggleIcon_g3eP darkToggleIcon_wfgR"><path fill=currentColor d="M9.37,5.51C9.19,6.15,9.1,6.82,9.1,7.5c0,4.08,3.32,7.4,7.4,7.4c0.68,0,1.35-0.09,1.99-0.27C17.45,17.19,14.93,19,12,19 c-3.86,0-7-3.14-7-7C5,9.07,6.81,6.55,9.37,5.51z M12,3c-4.97,0-9,4.03-9,9s4.03,9,9,9s9-4.03,9-9c0-0.46-0.04-0.92-0.1-1.36 c-0.98,1.37-2.58,2.26-4.4,2.26c-2.98,0-5.4-2.42-5.4-5.4c0-1.81,0.89-3.42,2.26-4.4C12.92,3.04,12.46,3,12,3L12,3z"/></svg><svg viewBox="0 0 24 24" width=24 height=24 aria-hidden=true class="toggleIcon_g3eP systemToggleIcon_QzmC"><path fill=currentColor d="m12 21c4.971 0 9-4.029 9-9s-4.029-9-9-9-9 4.029-9 9 4.029 9 9 9zm4.95-13.95c1.313 1.313 2.05 3.093 2.05 4.95s-0.738 3.637-2.05 4.95c-1.313 1.313-3.093 2.05-4.95 2.05v-14c1.857 0 3.637 0.737 4.95 2.05z"/></svg></button></div><div class=navbarSearchContainer_Bca1></div></div></div><div role=presentation class=navbar-sidebar__backdrop></div></nav><div id=__docusaurus_skipToContent_fallback class="theme-layout-main main-wrapper mainWrapper_z2l0"><div class=docsWrapper_hBAB><button aria-label="Scroll back to top" class="clean-btn theme-back-to-top-button backToTopButton_sjWU" type=button></button><div class=docRoot_UBD9><aside class="theme-doc-sidebar-container docSidebarContainer_YfHR"><div class=sidebarViewport_aRkj><div class=sidebar_njMd><nav aria-label="Docs sidebar" class="menu thin-scrollbar menu_SIkG"><ul class="theme-doc-sidebar-menu menu__list"><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item"><a class=menu__link href=/FFTjax/documentation/installation><span class=linkLabel_WmDU>🚀 Getting Started</span></a><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class=menu__list-item-collapsible><a class="categoryLink_byQd menu__link menu__link--sublist" href=/FFTjax/documentation/theory><span class=categoryLinkLabel_W154>Theory</span></a><button aria-label="Expand sidebar category 'Theory'" aria-expanded=false type=button class="clean-btn menu__caret"></button></div><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class=menu__list-item-collapsible><a class="categoryLink_byQd menu__link menu__link--sublist" href=/FFTjax/documentation/examples><span class=categoryLinkLabel_W154>Examples</span></a><button aria-label="Expand sidebar category 'Examples'" aria-expanded=false type=button class="clean-btn menu__caret"></button></div><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item"><a class="menu__link menu__link--active" aria-current=page href=/FFTjax/documentation/architecture><span class=linkLabel_WmDU>Code Architecture</span></a><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item"><a class=menu__link href=/FFTjax/documentation/benchmark><span class=linkLabel_WmDU>Benchmark</span></a></ul></nav></div></div></aside><main class=docMainContainer_TBSr><div class="container padding-top--md padding-bottom--lg"><div class=row><div class="col docItemCol_VOVn"><div class=docItemContainer_Djhp><article><nav class="theme-doc-breadcrumbs breadcrumbsContainer_Z_bl" aria-label=Breadcrumbs><ul class=breadcrumbs><li class=breadcrumbs__item><a aria-label="Home page" class=breadcrumbs__link href=/FFTjax/><svg viewBox="0 0 24 24" class=breadcrumbHomeIcon_YNFT><path d="M10 19v-5h4v5c0 .55.45 1 1 1h3c.55 0 1-.45 1-1v-7h1.7c.46 0 .68-.57.33-.87L12.67 3.6c-.38-.34-.96-.34-1.34 0l-8.36 7.53c-.34.3-.13.87.33.87H5v7c0 .55.45 1 1 1h3c.55 0 1-.45 1-1z" fill=currentColor /></svg></a><li class="breadcrumbs__item breadcrumbs__item--active"><span class=breadcrumbs__link>Code Architecture</span></ul></nav><div class="tocCollapsible_ETCw theme-doc-toc-mobile tocMobile_ITEo"><button type=button class="clean-btn tocCollapsibleButton_TO0P">On this page</button></div><div class="theme-doc-markdown markdown"><header><h1>Code Architecture</h1></header>
+<p>This page is the map of the package: which module does what, which types travel between them,
+and the conventions every script follows. For the mathematics behind the modules see the
+<a class="" href=/FFTjax/documentation/theory>Theory</a> part.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id=layers>Layers<a href=#layers class=hash-link aria-label="Direct link to Layers" title="Direct link to Layers" translate=no>​</a></h2>
+<p>FFTjax is one installable package, <code>fftjax</code>. A simulation passes through four layers, from the
+physical question at the top to the FFT at the bottom.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Layer<th>Package<th>Role<tbody><tr><td>Problem<td><code>fftjax.problems</code><td>Thin wiring per physical problem: <code>elastic</code>, <code>inelastic</code>, <code>transport</code>, <code>cure</code>, <code>phasefield_fracture</code>. Assembles the material field, picks a solver, steps the load.<tr><td>Material<td><code>fftjax.materialmodels</code><td>Constitutive laws per phase (<code>elastic/</code>, <code>inelastic/</code>, <code>phasefield/</code>, <code>thermal/</code>, <code>diffusion/</code>, <code>cure/</code>), their assembly into voxel fields (<code>assembly.py</code>, <code>stiffness.py</code>), and construction from YAML (<code>factory.py</code>).<tr><td>Solver<td><code>fftjax.solvers</code><td>The FFT schemes: <code>elliptic/vector/</code> (Lippmann-Schwinger, Fourier-Galerkin, displacement-based, mixed boundary conditions), <code>elliptic/scalar.py</code> (transport, damage), <code>parabolic/</code> (transient), <code>krylov/</code> (CG, BiCGSTAB), <code>fixed_point/</code> (Anderson, NGMRES), <code>slabs.py</code> and <code>batch.py</code> (devices).<tr><td>Operator<td><code>fftjax.operators</code><td>Frequency grids, Green's operator, Galerkin projector, distributed FFT.</table>
+<p>Around these sit the packages that prepare input and use output:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Package<th>Role<tbody><tr><td><code>fftjax.generation</code><td>RVE, SVE, weave and CT-specimen geometry<tr><td><code>fftjax.descriptors</code><td>Statistical microstructure descriptors<tr><td><code>fftjax.learning</code><td>Property extractors and the Gaussian-process surrogate<tr><td><code>fftjax.calibration</code><td>Parameter calibration of a differentiable forward model<tr><td><code>fftjax.post</code><td>Fields from solver layout to grid layout, Voigt notation, homogenization, J-integral<tr><td><code>fftjax.utils</code><td>Precision, devices, configuration, monitor, plotting, input and output</table>
+<p>A new physical problem reuses the operator and solver layers and adds only its material response
+and a problem function.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id=types-that-travel-between-the-layers>Types that travel between the layers<a href=#types-that-travel-between-the-layers class=hash-link aria-label="Direct link to Types that travel between the layers" title="Direct link to Types that travel between the layers" translate=no>​</a></h2>
+<p><strong><code>EllipticSolution</code></strong> (<code>fftjax.solvers.types</code>) is what every elliptic solver returns, for
+elasticity and for transport alike: the gradient field <code>grad</code>, the flux field <code>flux</code>, the
+correction <code>delta</code> found by the linear solve, the macroscopic gradient <code>grad_bar</code> (with
+flux-controlled entries filled in), and a <code>status</code>.</p>
+<p><strong><code>SolveStatus(converged, iterations, residual)</code></strong> is reported by every iterative solve: CG,
+Newton, the staggered loop, the outer boundary-condition correction.</p>
+<p><strong>Increment classes</strong> give the physics its names. Each problem wraps its solution in a class of
+its own (<code>ElasticIncrement</code>, <code>InelasticIncrement</code>, <code>TransportIncrement</code>,
+<code>PhaseFieldFractureIncrement</code>) that exposes the fields under physical names (<code>eps</code>, <code>sigma</code>,
+<code>d</code>, ...), the homogenized response <code>macroscopic()</code>, and the grid fields for the writer,
+<code>fields(n, L)</code>.</p>
+<p><strong><code>IncrementResult</code></strong> (<code>fftjax.problems.utils.incremental</code>) is one accepted load or time
+increment: <code>step</code>, the load parameter <code>t</code>, the increment size <code>dt</code>, the <code>solution</code> and the wall
+time. Problem functions return a list of them.</p>
+<p>All of these are JAX pytrees and pass through <code>jit</code>, <code>grad</code> and <code>vmap</code>.</p>
+<div class="language-python codeBlockContainer_Ckt0 theme-code-block" style=--prism-color:#393A34;--prism-background-color:#f6f8fa><div class=codeBlockContent_QJqH><pre tabindex=0 class="prism-code language-python codeBlock_bY9V thin-scrollbar" style=color:#393A34;background-color:#f6f8fa><code class=codeBlockLines_e6Vv><div class=token-line style=color:#393A34><span class="token plain">results </span><span class="token operator" style=color:#393A34>=</span><span class="token plain"> solve_elastic</span><span class="token punctuation" style=color:#393A34>(</span><span class="token plain">n</span><span class="token punctuation" style=color:#393A34>,</span><span class="token plain"> L</span><span class="token punctuation" style=color:#393A34>,</span><span class="token plain"> phase</span><span class="token punctuation" style=color:#393A34>,</span><span class="token plain"> materials</span><span class="token punctuation" style=color:#393A34>,</span><span class="token plain"> eps_bar</span><span class="token punctuation" style=color:#393A34>)</span><span class="token plain">   </span><span class="token comment" style=color:#999988;font-style:italic># list of IncrementResult</span><span class="token plain"></span><br/></div><div class=token-line style=color:#393A34><span class="token plain">inc </span><span class="token operator" style=color:#393A34>=</span><span class="token plain"> results</span><span class="token punctuation" style=color:#393A34>[</span><span class="token operator" style=color:#393A34>-</span><span class="token number" style=color:#36acaa>1</span><span class="token punctuation" style=color:#393A34>]</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">solution                                  </span><span class="token comment" style=color:#999988;font-style:italic># ElasticIncrement</span><span class="token plain"></span><br/></div><div class=token-line style=color:#393A34><span class="token plain">inc</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">eps</span><span class="token punctuation" style=color:#393A34>,</span><span class="token plain"> inc</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">sigma                                          </span><span class="token comment" style=color:#999988;font-style:italic># (3, 3, Nv) fields</span><span class="token plain"></span><br/></div><div class=token-line style=color:#393A34><span class="token plain">inc</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">solution</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">status</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">iterations                              </span><span class="token comment" style=color:#999988;font-style:italic># CG iterations of this solve</span><span class="token plain"></span><br/></div><div class=token-line style=color:#393A34><span class="token plain">inc</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">macroscopic</span><span class="token punctuation" style=color:#393A34>(</span><span class="token punctuation" style=color:#393A34>)</span><span class="token plain">                                           </span><span class="token comment" style=color:#999988;font-style:italic># homogenized response</span><br/></div></code></pre></div></div>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id=field-layout>Field layout<a href=#field-layout class=hash-link aria-label="Direct link to Field layout" title="Direct link to Field layout" translate=no>​</a></h2>
+<p>Solvers store a field as tensor indices first and one flat voxel axis last, for example
+<code>(3, 3, Nv)</code> for a strain, with <span class=katex><span class=katex-mathml><math xmlns=http://www.w3.org/1998/Math/MathML><semantics><mrow><mi>x</mi></mrow><annotation encoding=application/x-tex>x</annotation></semantics></math></span><span class=katex-html aria-hidden=true><span class=base><span class=strut style=height:0.4306em></span><span class="mord mathnormal">x</span></span></span></span> as the slowest index. Post-processing and files use the grid
+layout <code>(nx, ny, nz, ...)</code>. <code>fftjax.post.fields</code> converts between the two (<code>field_to_grid</code>,
+<code>vector_field_to_grid</code>) and to Voigt notation (<code>to_voigt</code>, order 11, 22, 33, 12, 13, 23, tensor
+shear components without a factor of two).</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id=load-stepping-and-observers>Load stepping and observers<a href=#load-stepping-and-observers class=hash-link aria-label="Direct link to Load stepping and observers" title="Direct link to Load stepping and observers" translate=no>​</a></h2>
+<p><code>fftjax.problems.utils.incremental</code> wraps any function <code>solve_fn(t)</code> that solves one increment:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Function<th>Stepping<tbody><tr><td><code>solve_fixed</code><td>equal increments<tr><td><code>solve_path</code><td>a prescribed list of load values<tr><td><code>solve_automatic</code><td>adaptive: the step grows after a converged increment and is cut back after a failed one</table>
+<p>The loop knows nothing about the physics. Writing results and collecting statistics are done by
+<em>observers</em>, objects passed as <code>observers=[...]</code> and called once per accepted increment. The two
+standard ones are <code>IncrementalWriter</code> (fields) and <code>StatsTable</code> (one row per increment with every
+<code>SolveStatus</code> and the homogenized response). Progress is printed by the active
+<code>fftjax.utils.monitor.Monitor</code>, in the same format for all problems.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id=input-and-output>Input and output<a href=#input-and-output class=hash-link aria-label="Direct link to Input and output" title="Direct link to Input and output" translate=no>​</a></h2>
+<p>Field data is always written as XDMF with an HDF5 file next to it, through <code>IncrementalWriter</code>:</p>
+<div class="language-python codeBlockContainer_Ckt0 theme-code-block" style=--prism-color:#393A34;--prism-background-color:#f6f8fa><div class=codeBlockContent_QJqH><pre tabindex=0 class="prism-code language-python codeBlock_bY9V thin-scrollbar" style=color:#393A34;background-color:#f6f8fa><code class=codeBlockLines_e6Vv><div class=token-line style=color:#393A34><span class="token keyword" style=color:#00009f>from</span><span class="token plain"> fftjax</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">post</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">fields </span><span class="token keyword" style=color:#00009f>import</span><span class="token plain"> to_voigt</span><br/></div><div class=token-line style=color:#393A34><span class="token plain"></span><span class="token keyword" style=color:#00009f>from</span><span class="token plain"> fftjax</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">utils</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">io</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">xdmf_writer </span><span class="token keyword" style=color:#00009f>import</span><span class="token plain"> IncrementalWriter</span><br/></div><div class=token-line style=color:#393A34><span class="token plain" style=display:inline-block></span><br/></div><div class=token-line style=color:#393A34><span class="token plain"></span><span class="token keyword" style=color:#00009f>with</span><span class="token plain"> IncrementalWriter</span><span class="token punctuation" style=color:#393A34>(</span><span class="token string" style=color:#e3116c>"output/myrun"</span><span class="token punctuation" style=color:#393A34>,</span><span class="token plain"> grid_shape</span><span class="token operator" style=color:#393A34>=</span><span class="token plain">n</span><span class="token punctuation" style=color:#393A34>,</span><span class="token plain"> grid_length</span><span class="token operator" style=color:#393A34>=</span><span class="token plain">L</span><span class="token punctuation" style=color:#393A34>)</span><span class="token plain"> </span><span class="token keyword" style=color:#00009f>as</span><span class="token plain"> w</span><span class="token punctuation" style=color:#393A34>:</span><span class="token plain"></span><br/></div><div class=token-line style=color:#393A34><span class="token plain">    w</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">write_increment</span><span class="token punctuation" style=color:#393A34>(</span><span class="token number" style=color:#36acaa>0</span><span class="token punctuation" style=color:#393A34>,</span><span class="token plain"> </span><span class="token punctuation" style=color:#393A34>{</span><span class="token string" style=color:#e3116c>"stress"</span><span class="token punctuation" style=color:#393A34>:</span><span class="token plain"> to_voigt</span><span class="token punctuation" style=color:#393A34>(</span><span class="token plain">sigma_grid</span><span class="token punctuation" style=color:#393A34>)</span><span class="token punctuation" style=color:#393A34>,</span><span class="token plain"> </span><span class="token string" style=color:#e3116c>"damage"</span><span class="token punctuation" style=color:#393A34>:</span><span class="token plain"> d_grid</span><span class="token punctuation" style=color:#393A34>}</span><span class="token punctuation" style=color:#393A34>)</span><span class="token plain"></span><br/></div><div class=token-line style=color:#393A34><span class="token plain"></span><span class="token comment" style=color:#999988;font-style:italic># writes output/myrun.h5 and output/myrun.xdmf (open with Xdmf3ReaderT in ParaView)</span><br/></div></code></pre></div></div>
+<p>Reading goes through <code>fftjax.utils.io.reader</code>:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Function<th>Reads<tbody><tr><td><code>read_xdmf</code><td>a simulation result: grid shape, size and all fields<tr><td><code>read_vtu</code><td>a voxel geometry (TexGen or <code>generate_weave</code> output): phase, orientations, yarn index<tr><td><code>read_npz</code><td>an archive passed between two scripts</table>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id=precision-and-devices>Precision and devices<a href=#precision-and-devices class=hash-link aria-label="Direct link to Precision and devices" title="Direct link to Precision and devices" translate=no>​</a></h2>
+<p><code>fftjax.utils.precision</code> must be the first import of every entry point, before <code>jax</code>:</p>
+<div class="language-python codeBlockContainer_Ckt0 theme-code-block" style=--prism-color:#393A34;--prism-background-color:#f6f8fa><div class=codeBlockContent_QJqH><pre tabindex=0 class="prism-code language-python codeBlock_bY9V thin-scrollbar" style=color:#393A34;background-color:#f6f8fa><code class=codeBlockLines_e6Vv><div class=token-line style=color:#393A34><span class="token keyword" style=color:#00009f>import</span><span class="token plain"> fftjax</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">utils</span><span class="token punctuation" style=color:#393A34>.</span><span class="token plain">precision  </span><span class="token comment" style=color:#999988;font-style:italic># noqa: F401</span><br/></div></code></pre></div></div>
+<p>It enables double precision on CPU and GPU, keeps single precision on TPU, disables the GPU memory
+preallocation of JAX, and splits the CPU into virtual devices so that the domain decomposition
+also runs without a GPU. An explicit <code>JAX_ENABLE_X64</code> in the environment takes precedence.</p>
+<p>How many devices a solve uses follows one process-wide policy (<code>fftjax.utils.devices</code>), set in a
+configuration file by</p>
+<div class="language-yaml codeBlockContainer_Ckt0 theme-code-block" style=--prism-color:#393A34;--prism-background-color:#f6f8fa><div class=codeBlockContent_QJqH><pre tabindex=0 class="prism-code language-yaml codeBlock_bY9V thin-scrollbar" style=color:#393A34;background-color:#f6f8fa><code class=codeBlockLines_e6Vv><div class=token-line style=color:#393A34><span class="token key atrule" style=color:#00a4db>devices</span><span class="token punctuation" style=color:#393A34>:</span><span class="token plain"></span><br/></div><div class=token-line style=color:#393A34><span class="token plain">  </span><span class="token key atrule" style=color:#00a4db>decompose</span><span class="token punctuation" style=color:#393A34>:</span><span class="token plain"> auto   </span><span class="token comment" style=color:#999988;font-style:italic># auto | off | N</span><br/></div></code></pre></div></div>
+<p>Solvers called with <code>n_devices=None</code> follow this policy; an explicit <code>n_devices</code> overrides it.
+See <a class="" href=/FFTjax/documentation/theory/data-driven/batching-decomposition>Batching and Domain Decomposition</a>.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id=scripts-and-configurations>Scripts and configurations<a href=#scripts-and-configurations class=hash-link aria-label="Direct link to Scripts and configurations" title="Direct link to Scripts and configurations" translate=no>​</a></h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Folder<th>Content<tbody><tr><td><code>scripts/</code><td>Command-line entry points: <code>generation/</code>, <code>simulation/</code>, <code>postprocessing/</code>, <code>paper/</code><tr><td><code>configs/</code><td>YAML files for them: <code>generation/</code>, <code>materials/</code>, <code>simulation/</code><tr><td><code>examples/</code><td>Standalone scripts behind the <a class="" href=/FFTjax/documentation/examples>Examples</a> pages and the theory figures<tr><td><code>notebooks/</code><td>The same examples as Colab notebooks<tr><td><code>benchmark/</code><td>The benchmarks of the paper, numbered in its order, and scaling studies<tr><td><code>test/</code><td><code>pytest</code> suite, one file per module</table></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href=https://github.com/choROPeNt/FFTjax/tree/main/docs/docs/documentation/architecture.md target=_blank rel="noopener noreferrer" class=theme-edit-this-page><svg fill=currentColor height=20 width=20 viewBox="0 0 40 40" class=iconEdit_Z9Sw aria-hidden=true><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"/></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href=/FFTjax/documentation/examples/thermal-conduction><div class=pagination-nav__sublabel>Previous</div><div class=pagination-nav__label>Steady-State Thermal Conduction Homogenization</div></a><a class="pagination-nav__link pagination-nav__link--next" href=/FFTjax/documentation/benchmark><div class=pagination-nav__sublabel>Next</div><div class=pagination-nav__label>Benchmark</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href=#layers class="table-of-contents__link toc-highlight">Layers</a><li><a href=#types-that-travel-between-the-layers class="table-of-contents__link toc-highlight">Types that travel between the layers</a><li><a href=#field-layout class="table-of-contents__link toc-highlight">Field layout</a><li><a href=#load-stepping-and-observers class="table-of-contents__link toc-highlight">Load stepping and observers</a><li><a href=#input-and-output class="table-of-contents__link toc-highlight">Input and output</a><li><a href=#precision-and-devices class="table-of-contents__link toc-highlight">Precision and devices</a><li><a href=#scripts-and-configurations class="table-of-contents__link toc-highlight">Scripts and configurations</a></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class=footer__title>Docs</div><ul class="footer__items clean-list"><li class=footer__item><a class=footer__link-item href=/FFTjax/documentation/installation>Getting Started</a><li class=footer__item><a class=footer__link-item href=/FFTjax/documentation/theory>Theory</a><li class=footer__item><a class=footer__link-item href=/FFTjax/documentation/examples>Examples</a><li class=footer__item><a class=footer__link-item href=/FFTjax/documentation/benchmark>Benchmark</a></ul></div><div class="theme-layout-footer-column col footer__col"><div class=footer__title>More</div><ul class="footer__items clean-list"><li class=footer__item><a href=https://github.com/choROPeNt/FFTjax target=_blank rel="noopener noreferrer" class=footer__link-item>GitHub<svg width=13.5 height=13.5 aria-label="(opens in new tab)" class=iconExternalLink_nPIU><use href=#theme-svg-external-link /></svg></a></ul></div></div><div class="footer__bottom text--center"><div class=footer__copyright>Copyright © 2026 Christian Düreth. Documentation licensed under <a href=https://creativecommons.org/licenses/by/4.0/>CC BY 4.0</a>, source code under Apache-2.0. Built with Docusaurus.</div></div></div></footer></div></body>
