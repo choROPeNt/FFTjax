@@ -20,6 +20,15 @@ from fftjax.solvers.slabs import Slab, run_on_slabs, single_slab
 from fftjax.solvers.types import EllipticSolution, SolveStatus
 
 
+def _damage_tol(r0: jnp.ndarray, toler_lin, r_abs, slab: Slab):
+    """Relative CG tolerance that stops at toler_lin |r0| or at the absolute residual r_abs,
+    whichever comes first (>= 1: no iteration)."""
+    rs0 = jnp.vdot(r0, r0).real
+    if slab.axis_name is not None:
+        rs0 = jax.lax.psum(rs0, slab.axis_name)
+    return jnp.maximum(toler_lin, r_abs / jnp.sqrt(jnp.maximum(rs0, 1e-300)))
+
+
 @partial(jax.jit, static_argnames=("n", "maxiter_lin", "n_devices"))
 def solve_damage_helmholtz_cg(
     H_field: jnp.ndarray,
@@ -36,6 +45,7 @@ def solve_damage_helmholtz_cg(
     n_devices: int | None = None,
     d_floor: jnp.ndarray | None = None,
     x0: jnp.ndarray | None = None,
+    toler_abs: float = 0.0,
 ) -> tuple[jnp.ndarray, SolveStatus]:
     """
     PCG solve of the AT2 damage equation with viscous regularization (Schneider
@@ -61,6 +71,10 @@ def solve_damage_helmholtz_cg(
     d_floor  : (Nv,) irreversibility floor (None = d_prev)
     x0       : (Nv,) CG initial guess (None = d_floor)
     toler_lin : CG tolerance relative to the initial residual |b - A x0|
+    toler_abs : bound on the RMS damage error at which the CG also stops (0 = off).
+                A >= min(Gc)/l0 + eta/dt, so |r| <= toler_abs (min(Gc)/l0 + eta/dt) sqrt(Nv)
+                guarantees it. A warm start that is already this close costs no iteration;
+                toler_lin alone then iterates on a residual that no longer matters
     maxiter_lin  : CG cap (static)
     eta, dt  : viscosity and step
     k        : residual stiffness, scalar or (Nv,); must match the one that
@@ -75,7 +89,7 @@ def solve_damage_helmholtz_cg(
     if jnp.ndim(Gc) > 0:
         return _solve_damage_helmholtz_cg_het(
             H_field, xi_flat, n, l0, Gc, d_prev, toler_lin, maxiter_lin, eta, dt, k, n_devices,
-            d_floor=d_floor, x0=x0,
+            d_floor=d_floor, x0=x0, toler_abs=toler_abs,
         )
     floor = d_prev if d_floor is None else d_floor
     x0 = floor if x0 is None else x0
@@ -83,6 +97,7 @@ def solve_damage_helmholtz_cg(
     eta_dt = eta / dt
     driving = 2.0 * (1.0 - k) * H_field   # -g'(d) psi+, its affine-in-d part folded into the mass term
     P_denom = Gc / l0 + eta_dt + jnp.mean(driving) + Gc * l0 * xi_sq
+    r_abs = toler_abs * (Gc / l0 + eta_dt) * prod(n) ** 0.5
 
     def solve(driving, d_prev, floor, x0, P_denom, xi_sq, slab: Slab):
         def A_op(v):
@@ -96,7 +111,8 @@ def solve_damage_helmholtz_cg(
         # initial residual: relative to |b|, a crack's large H dominates |b|
         # and the warm start passes with the bulk unsolved.
         r0 = driving + eta_dt * d_prev - A_op(x0)
-        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), toler_lin, maxiter_lin, M=P_op)
+        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), _damage_tol(r0, toler_lin, r_abs, slab),
+                                maxiter_lin, M=P_op)
         return jnp.clip(jnp.maximum(floor, x0 + delta), 0.0, 1.0), status
 
     return run_on_slabs(solve, n, n_devices, (driving, d_prev, floor, x0, P_denom, xi_sq),
@@ -119,6 +135,7 @@ def _solve_damage_helmholtz_cg_het(
     n_devices: int | None = None,
     d_floor: jnp.ndarray | None = None,
     x0: jnp.ndarray | None = None,
+    toler_abs: float = 0.0,
 ) -> tuple[jnp.ndarray, SolveStatus]:
     """
     Damage solve for a per-voxel Gc(x): the gradient term's derivative is
@@ -140,6 +157,7 @@ def _solve_damage_helmholtz_cg_het(
     Gc0 = jnp.mean(Gc)
     xi_sq = jnp.sum(xi_flat ** 2, axis=0)
     P_denom = Gc0 / l0 + eta_dt + jnp.mean(driving) + Gc0 * l0 * xi_sq
+    r_abs = toler_abs * (jnp.min(Gc) / l0 + eta_dt) * prod(n) ** 0.5
 
     def solve(iq, Gc, driving, d_prev, floor, x0, P_denom, slab: Slab):
         def div_Gc_grad(v):
@@ -157,7 +175,8 @@ def _solve_damage_helmholtz_cg_het(
         # initial residual: relative to |b|, a crack's large H dominates |b|
         # and the warm start passes with the bulk unsolved.
         r0 = driving + eta_dt * d_prev - A_op(x0)
-        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), toler_lin, maxiter_lin, M=P_op)
+        delta, status = slab.cg(A_op, r0, jnp.zeros_like(r0), _damage_tol(r0, toler_lin, r_abs, slab),
+                                maxiter_lin, M=P_op)
         return jnp.clip(jnp.maximum(floor, x0 + delta), 0.0, 1.0), status
 
     return run_on_slabs(solve, n, n_devices, (iq, Gc, driving, d_prev, floor, x0, P_denom),

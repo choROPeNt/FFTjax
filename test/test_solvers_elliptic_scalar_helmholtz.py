@@ -72,3 +72,22 @@ def test_half_width_grows_with_l0():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+@pytest.mark.parametrize("het", [False, True])
+def test_toler_abs_stops_a_converged_warm_start(het):
+    """toler_abs (RMS damage error bound): a warm start at the solution costs no iteration
+    (toler_lin alone iterates on the leftover residual), a cold start stays within the bound."""
+    rng = np.random.default_rng(0)
+    H = jnp.array(rng.uniform(0.0, 0.05, Nv))
+    gc = jnp.array(rng.choice([Gc, 4.0 * Gc], Nv)) if het else Gc
+    zero = jnp.zeros(Nv)
+    kw = dict(toler_lin=1e-4, maxiter_lin=300)
+    ref, _ = solve_damage_helmholtz_cg(H, xi_flat, n, 1.0, gc, zero, toler_lin=1e-12, maxiter_lin=2000)
+    _, s_rel = solve_damage_helmholtz_cg(H, xi_flat, n, 1.0, gc, zero, x0=ref, **kw)
+    d_abs, s_abs = solve_damage_helmholtz_cg(H, xi_flat, n, 1.0, gc, zero, x0=ref, toler_abs=1e-5, **kw)
+    assert int(s_rel.iterations) > 0 and int(s_abs.iterations) == 0
+    assert bool(s_abs.converged) and float(jnp.max(jnp.abs(d_abs - ref))) == 0.0
+    d_cold, _ = solve_damage_helmholtz_cg(H, xi_flat, n, 1.0, gc, zero, toler_abs=1e-5, toler_lin=1e-12,
+                                          maxiter_lin=2000)
+    assert float(jnp.sqrt(jnp.mean((d_cold - ref) ** 2))) <= 1e-5

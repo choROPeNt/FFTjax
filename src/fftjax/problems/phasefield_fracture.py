@@ -320,6 +320,7 @@ def solve_phasefield_fracture(
     accel_outer:  bool = False,
     u_init:       jnp.ndarray | None = None,
     n_devices:    int | None = None,
+    toler_helm_abs: float = 0.0,
 ) -> PhaseFieldFractureIncrement:
     """
     One staggered mechanics/phase-field increment. Per sweep: degraded tangent
@@ -349,6 +350,8 @@ def solve_phasefield_fracture(
                   cell the mean stress is near zero and 1e-6 sits below what a
                   CG at toler_lin delivers: up to maxiter_outer CG solves a sweep
     toler_helm, maxiter_helm : damage CG tolerance and cap
+    toler_helm_abs : RMS damage error at which the damage CG also stops (0 = off);
+                  solve_damage_helmholtz_cg ``toler_abs``. Not with damage_bounds="solve"
     eta, dt     : viscous term (eta/dt)(d - d_init). What lets a cutback
                   stabilize a softening increment (the staggered gain falls
                   with eta/dt); with eta ~ 0 an unstable increment diverges at
@@ -443,7 +446,7 @@ def solve_phasefield_fracture(
         Gc=setup.Gc, elastic_op=setup.elastic_op,
         eps_bar=eps_bar, d_init=d_init, H_init=H_init,
         toler_lin=toler_lin, maxiter_lin=maxiter_lin,
-        toler_helm=toler_helm, maxiter_helm=maxiter_helm,
+        toler_helm=toler_helm, maxiter_helm=maxiter_helm, toler_helm_abs=toler_helm_abs,
         eta=eta, dt=dt, d_thres=d_thres,
         toler_st_abs=toler_st_abs, toler_st_rel=toler_st_rel, maxiter_st=maxiter_st,
         early_exit=True,
@@ -479,6 +482,7 @@ def _staggered_loop(
     accel_outer: bool = False,
     u_init=None,
     n_devices: int | None = None,
+    toler_helm_abs: float = 0.0,
 ) -> PhaseFieldFractureIncrement:
     """
     The staggered loop shared by solve_phasefield_fracture (``early_exit``: Python break,
@@ -659,7 +663,7 @@ def _staggered_loop(
                 d_picard, damage = solve_damage_helmholtz_cg(
                     H_st, xi_flat, n, l0, Gc, d_init,
                     toler_lin=toler_helm, maxiter_lin=maxiter_helm, eta=eta, dt=dt, k=k_res_arr,
-                    n_devices=n_devices, d_floor=floor,
+                    n_devices=n_devices, d_floor=floor, toler_abs=toler_helm_abs,
                 )
 
                 # Cap before the iterate, so fixed point and accelerator see the capped map.
@@ -964,6 +968,7 @@ def solve_phasefield_fracture_incremental(
     warm_start:   bool = False,
     accel_outer:  bool = False,
     n_devices:    int | None = None,
+    toler_helm_abs: float = 0.0,
 ) -> list[IncrementResult[PhaseFieldFractureIncrement]]:
     """
     solve_phasefield_fracture, load-stepped via problems.utils.incremental (as solve_elastic).
@@ -1050,7 +1055,7 @@ def solve_phasefield_fracture_incremental(
             accelerator=accel, d_cap=d_cap, eps_init=_state["eps"], eps_star=eps_star,
             toler_outer=toler_outer, rise_abort=0 if snap else rise_abort,
             warm_start=warm_start, accel_outer=accel_outer, u_init=_state["u"],
-            n_devices=n_devices,
+            n_devices=n_devices, toler_helm_abs=toler_helm_abs,
         )
         if accel is not None:
             get_monitor().note(f"accel={accel.n_accelerated}/{accel.n_steps}  rej={accel.n_rejected}",

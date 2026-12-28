@@ -182,6 +182,7 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
     solver_kw: dict[str, Any] = dict(
         control=control, toler_lin=float(fcfg.get("toler_lin", 1e-6)),
         maxiter_lin=config_maxiter_lin(fcfg, 1000), toler_helm=float(fcfg.get("toler_helm", 1e-4)),
+        toler_helm_abs=float(fcfg.get("toler_helm_abs", 0.0)),
         maxiter_helm=int(fcfg.get("maxiter_helm", 300)), eta=float(fcfg.get("eta", 0.0)),
         d_thres=float(fcfg.get("d_thres", 0.95)), toler_st_abs=float(fcfg.get("toler_st_abs", 1e-2)),
         toler_st_rel=float(fcfg.get("toler_st_rel", 1e-3)), maxiter_st=int(fcfg.get("maxiter_st", 200)),
