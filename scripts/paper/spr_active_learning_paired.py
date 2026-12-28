@@ -18,7 +18,10 @@ that: the processes are independent.
 
 Loop:
 1. --n-init SVEs by farthest-point sampling in the min-max normalized input space,
-   and --n-test random SVEs as a test set that never enters the training.
+   and --n-test random SVEs as a test set that never enters the training. In an ensemble
+   of overlapping windows a test SVE and a training SVE never share area: the test set
+   is drawn from the windows clear of the training ones, and no window touching a test
+   SVE is picked afterwards.
 2. Exact GPs (learning.GPSurrogate, Matern 5/2, Gaussian noise), one per target.
 3. Acquisition: the sum over --acquire of the GP variance divided by the variance
    of the target's training values. --batch SVEs per round, greedily, each pick
@@ -39,6 +42,15 @@ Targets (per SVE, from both cases):
     dlogP                          logP_cure - logP_nocure, the decades of leakage that
                                    the residual stress adds
 
+Class of the last state (per SVE and case, recorded in history.csv, not regressed):
+    class_cure, class_nocure       through  one connected crack crosses the cell normal to the
+                                            load (the through path of the permeation solve)
+                                   failed   unloaded (stress_left below UNLOADED) without one
+                                   intact   neither: the cell still carries load
+    stress_left_cure, _nocure      last <sigma_xx> over its peak
+A GPClassifier on through / not through gives p_through_<case> per pool SVE (pool.csv)
+once both classes occur in at least MIN_LABELS training SVEs.
+
 A rerun continues: jobs whose results exist are not run again, and history.csv
 fixes the roles and the order of the earlier picks.
 
@@ -54,7 +66,8 @@ Writes to --output:
                    the --acquire targets from before the simulation
     metrics.csv    per round and target: training size, pool std, test R2 / RMSE of
                    the GP on the full inputs and on phi alone
-    pool.csv       per pool SVE: inputs, role, final GP mean / std of every target
+    pool.csv       per pool SVE: inputs, role, final GP mean / std of every target,
+                   p_through_<case> of the crack-through classifier
 """
 
 import argparse
@@ -65,6 +78,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -79,7 +93,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import fftjax.utils.precision  # noqa: F401,E402 -- side effect: configures JAX (X64)
 
-from fftjax.learning.surrogates import GPSurrogate  # noqa: E402
+from fftjax.learning.surrogates import GPClassifier, GPSurrogate  # noqa: E402
 
 HERE = Path(__file__).parent
 SIMULATE, PERMEATION = HERE / "spr_simulate.py", HERE / "spr_permeation.py"
@@ -87,23 +101,45 @@ CASES = ("cure", "nocure")
 TARGETS = ("sigma_f_cure", "sigma_f_nocure", "dsigma_f", "eps_f_cure", "eps_f_nocure",
            "logP_cure", "logP_nocure", "dlogP")
 PERM_TAG = "al"
+UNLOADED = 0.5     # last stress / peak below this: the cell has failed (any fracture.stop_ratio ends below it)
+MIN_LABELS = 8     # labeled training SVEs before the crack-through classifier is fitted
 
 
-def farthest_points(Z: np.ndarray, n: int, chosen: list[int]) -> list[int]:
+def farthest_points(Z: np.ndarray, n: int, chosen: list[int], allowed: np.ndarray | None = None) -> list[int]:
     """n more rows of Z, each the farthest from all chosen so far; the first one of an
-    empty set is the row nearest the centroid."""
+    empty set is the row nearest the centroid. ``allowed``: mask of the rows that may be picked."""
     chosen = list(chosen)
+    off = np.zeros(len(Z)) if allowed is None else np.where(allowed, 0.0, np.inf)
     if n <= 0:
         return chosen
     if not chosen:
-        chosen.append(int(np.argmin(np.linalg.norm(Z - Z.mean(axis=0), axis=1))))
+        chosen.append(int(np.argmin(np.linalg.norm(Z - Z.mean(axis=0), axis=1) + off)))
         n -= 1
-    dist = np.min(np.linalg.norm(Z[:, None] - Z[None, chosen], axis=2), axis=1)
+    dist = np.min(np.linalg.norm(Z[:, None] - Z[None, chosen], axis=2), axis=1) - off
     for _ in range(n):
         k = int(np.argmax(dist))
+        if not np.isfinite(dist[k]):
+            break
         chosen.append(k)
         dist = np.minimum(dist, np.linalg.norm(Z - Z[k], axis=1))
     return chosen
+
+
+def shared_area(ensemble: Path) -> np.ndarray:
+    """(N, N) mask: windows i != j that share area (same micrograph, corners closer than one
+    edge). All False for an ensemble without window corners (non-overlapping windows)."""
+    with np.load(ensemble) as ens:
+        n = len(ens["phi"])
+        if "origin" not in ens:
+            return np.zeros((n, n), bool)
+        origin = ens["origin"].astype(int)
+        image = np.char.add(np.char.add(ens["sample"], "/"), ens["image"])
+    with zipfile.ZipFile(ensemble) as z, z.open("windows.npy") as f:    # the edge, without reading the windows
+        version = np.lib.format.read_magic(f)
+        header = np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0
+        w = header(f)[0][1]
+    near = (image[:, None] == image[None]) & (np.abs(origin[:, None] - origin[None]) < w).all(-1)
+    return near & ~np.eye(n, dtype=bool)
 
 
 def write_configs(base: Path, out: Path, pargs: argparse.Namespace) -> tuple[Path, Path]:
@@ -166,6 +202,24 @@ def read_permeation(out: Path, case: str, k: int) -> dict | None:
     return {"P": at(incs[-1]), "P0": at(incs[0]),
             "through": any("y" in r["connected"] and r["method"] == "extrapolated" for r in last),
             "converged": all(r["converged"] == "True" for r in last)}
+
+
+def stress_left(out: Path, case: str, k: int) -> float:
+    """Last <sigma_xx> of the load curve over its peak; nan without a curve."""
+    path = out / case / f"sve_{k:04d}" / "fracture_curve.csv"
+    if not path.exists():
+        return float("nan")
+    sig = np.atleast_1d(np.genfromtxt(path, delimiter=",", names=True)["sigma_xx"])
+    return float(sig[-1] / sig.max()) if sig.size and sig.max() > 0.0 else float("nan")
+
+
+def crack_class(through: bool, left: float) -> str:
+    """through | failed | intact (see the module docstring); "" if the stress is unknown."""
+    if through:
+        return "through"
+    if not np.isfinite(left):
+        return ""
+    return "failed" if left < UNLOADED else "intact"
 
 
 class Pool:
@@ -241,6 +295,8 @@ def targets_of(out: Path, k: int, frac: dict[str, dict[int, dict]]) -> dict | No
             row[f"logP_{c}"] = float(np.log10(pm["P"])) if failed else float("nan")
             row[f"P0_{c}"] = pm["P0"]
             row[f"through_{c}"] = int(pm["through"])
+            row[f"stress_left_{c}"] = stress_left(out, c, k)
+            row[f"class_{c}"] = crack_class(pm["through"], row[f"stress_left_{c}"])
     row["dsigma_f"] = row["sigma_f_cure"] - row["sigma_f_nocure"]
     nan = float("nan")
     row["dlogP"] = row.get("logP_cure", nan) - row.get("logP_nocure", nan)
@@ -275,6 +331,17 @@ def fit_predict(X, lo, hi, idx: list[int], y: np.ndarray, Xq, iters: int, kernel
     mean, var = gp.predict(Xq)
     var = np.maximum(var, 0.0)
     return mean, np.sqrt(var), np.sqrt(var + gp.noise_std ** 2)
+
+
+def fit_through(X, lo, hi, train: list[dict], case: str, Xq) -> np.ndarray | None:
+    """p(through crack) at Xq from a GPClassifier on the labeled training SVEs of one case;
+    None below MIN_LABELS labels or with one class only."""
+    lab = [(h["index"], h[f"class_{case}"] == "through") for h in train if h.get(f"class_{case}")]
+    y = np.array([t for _, t in lab])
+    if len(lab) < MIN_LABELS or y.all() or not y.any():
+        return None
+    gp = GPClassifier().fit(X[[k for k, _ in lab]], y, x_bounds=(lo, hi))
+    return gp.predict(Xq)
 
 
 def r2_rmse(y: np.ndarray, m: np.ndarray) -> tuple[float, float]:
@@ -357,6 +424,13 @@ def main() -> int:
     Z = (X - lo) / span
     i_phi = len(names) - 1
 
+    near = shared_area(Path(cfg["ensemble"]))
+
+    def touching(role_is) -> np.ndarray:
+        """Mask of the windows that share area with a window whose role passes ``role_is``."""
+        ks = [k for k, (r, _) in roles.items() if role_is(r)]
+        return near[ks].any(axis=0) if ks else np.zeros(len(X), bool)
+
     out = args.output
     out.mkdir(parents=True, exist_ok=True)
     sim, perm = write_configs(args.config, out, args)
@@ -417,12 +491,15 @@ def main() -> int:
     n_have = sum(r == "init" for r, _ in roles.values())
     if n_have < args.n_init:
         have = [k for k, (r, _) in roles.items() if r != "test"]
-        new = farthest_points(Z, args.n_init - n_have, have)[len(have):]
+        new = farthest_points(Z, args.n_init - n_have, have, ~touching(lambda r: r == "test"))[len(have):]
         simulate([k for k in new if k not in roles], "init", 0)
     n_have = sum(r == "test" for r, _ in roles.values())
     if n_have < args.n_test:
         rng = np.random.default_rng(args.seed)
-        free = [k for k in rng.permutation(len(X)) if int(k) not in roles]
+        taken = touching(lambda r: r != "test")
+        free = [k for k in rng.permutation(len(X)) if int(k) not in roles and not taken[k]]
+        if near.any():
+            print(f"  test set: {int(taken.sum())} windows share area with a training SVE and are left out")
         simulate([int(k) for k in free[:args.n_test - n_have]], "test", -1)
 
     # ---- surrogates ---------------------------------------------------------------------------
@@ -481,6 +558,7 @@ def main() -> int:
         score_round(rnd - 1, hist, train, full, phi)
         score = acquisition(train, full)
         score[sorted(set(roles) | failed)] = -np.inf
+        score[touching(lambda r: r == "test")] = -np.inf           # never train on area a test SVE covers
         new: list[int] = []
         s = score.copy()
         for _ in range(args.batch):
@@ -512,6 +590,12 @@ def main() -> int:
     train, full, phi = fit_all(hist)
     last = max((rnd for role, rnd in roles.values() if role == "acquired"), default=0)
     score_round(last, hist, train, full, phi)
+    p_through = {c: fit_through(X, lo, hi, train, c, X) for c in CASES}
+    for c in CASES:
+        lab = [h[f"class_{c}"] for h in train if h.get(f"class_{c}")]
+        print(f"  class  : {c}: " + ", ".join(f"{lab.count(n)} {n}" for n in ("through", "failed", "intact"))
+              + ("" if p_through[c] is None else f"; p(through) over the pool {p_through[c].min():.2f} to "
+                 f"{p_through[c].max():.2f}, mean {p_through[c].mean():.2f}"))
     rows = []
     for k in range(len(X)):
         row = {"index": k, **dict(zip(names, X[k])), "role": roles.get(k, ("", 0))[0]}
@@ -519,6 +603,9 @@ def main() -> int:
             if full[t] is not None:
                 row[f"{t}_mean"], row[f"{t}_std"] = float(full[t][0][k]), float(full[t][1][k])
                 row[f"{t}_std_obs"] = float(full[t][2][k])
+        for c in CASES:
+            if p_through[c] is not None:
+                row[f"p_through_{c}"] = float(p_through[c][k])
         rows.append(row)
     write_csv(out / "pool.csv", rows)
     n = {r: sum(h["role"] == r for h in hist) for r in ("init", "acquired", "test")}

@@ -204,6 +204,33 @@ run the full loop on micrograph windows, with the fiber volume fraction and prin
 scores as inputs and transverse strength and permeability as properties. They run a fixed number of
 rounds instead of testing a variance tolerance.
 
+### A class instead of a number
+
+Some outcomes are classes, not numbers: whether the crack runs through the cell or stops, for
+example. `fftjax.learning.surrogates.GPClassifier` handles the binary case. A latent function
+$f$ with a GP prior is squashed to a probability with the standard normal distribution function
+$\Phi$ (probit),
+
+$$
+p(\text{class 1} \mid \mathbf{x}) = \Phi\big(f(\mathbf{x})\big) ,
+$$
+
+and the posterior of $f$, no longer Gaussian, is approximated by a Gaussian at its mode (Laplace
+approximation; Rasmussen & Williams 2006, Chapter 3). The predicted probability averages $\Phi$
+over the uncertainty of $f$: far from all labels it returns to the overall rate, not to 0 or 1.
+
+```python
+from fftjax.learning.surrogates import GPClassifier
+
+clf = GPClassifier().fit(X_ensemble[simulated], through, x_bounds=(lo, hi))   # labels 0 / 1
+p = clf.predict(X_ensemble)                                                   # p(through crack)
+```
+
+The kernel is a Matérn-5/2 with one length per input. The hyperparameters carry weak log-normal
+priors, because a handful of labels alone drives the likelihood to a zero length or an infinite
+variance. Judge the classifier against the constant rate of the labels (log-loss or Brier score,
+leave-one-out or on a test set): with few labels it will often not beat it.
+
 ## 5. Limits
 
 - **Dimension.** A stationary kernel on Euclidean distance works for a handful of descriptors.

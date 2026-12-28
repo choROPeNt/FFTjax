@@ -7,6 +7,13 @@ scripts/active_learning.py and the phi-sweep notebook.
 3. Two fits on identical data with the default key are identical.
 4. 4-D Linear+Matern32: same mean, variance and hyperparameters as an inline
    copy of active_learning.py's original fit_and_predict.
+
+GPClassifier (Laplace, probit):
+5. The Newton iteration ends at the mode: g = K d log p / df there.
+6. The predictive probability equals a brute-force integration over the latent
+   posterior of a 2-point problem, to the accuracy of the Laplace approximation.
+7. A separable 1-D set: class probabilities on the right side, 0.5 at the
+   boundary; one class only, wrong labels and predict before fit raise.
 """
 
 import sys
@@ -21,7 +28,7 @@ import pytest
 
 import gpjax as gpx
 
-from fftjax.learning.surrogates import GPSurrogate
+from fftjax.learning.surrogates import GPClassifier, GPSurrogate, _laplace, _matern52
 
 X_train = np.linspace(0.0, 1.0, 10)
 y_train = np.sin(2.0 * np.pi * X_train) + 0.5 * X_train
@@ -133,3 +140,60 @@ def test_matches_original_fit_and_predict():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+# ---- GPClassifier -----------------------------------------------------------------------
+
+def test_classifier_mode_is_stationary():
+    rng = np.random.default_rng(0)
+    X = jnp.array(rng.uniform(size=(12, 2)))
+    y = jnp.array(np.where(rng.uniform(size=12) < 0.5, -1.0, 1.0))
+    theta = {"log_lengthscale": jnp.log(jnp.array([0.3, 0.7])), "log_variance": jnp.array(0.5),
+             "mean": jnp.array(0.2)}
+    _, a, _, _, K = _laplace(theta, X, y, 25)
+    g = K @ a
+    z = y * (theta["mean"] + g)
+    d1 = y * jnp.exp(jax.scipy.stats.norm.logpdf(z) - jax.scipy.stats.norm.logcdf(z))
+    assert float(jnp.max(jnp.abs(g - K @ d1))) < 1e-10
+
+
+def test_classifier_matches_brute_force_posterior():
+    """Two training points, fixed hyperparameters: integrate the exact latent posterior on a grid."""
+    from scipy.stats import multivariate_normal, norm as snorm
+    X = np.array([[0.2], [0.8]])
+    y = np.array([0, 1])
+    gp = GPClassifier(num_iters=0).fit(X, y, x_bounds=(np.zeros(1), np.ones(1)))
+    ell, var, mean = gp.lengthscale, float(np.exp(gp.theta["log_variance"])), float(gp.theta["mean"])
+    xs = np.array([[0.7]])
+    Xall = jnp.array(np.vstack([X, xs]))
+    K = np.array(_matern52(Xall, Xall, jnp.array(ell), var))
+    f = np.linspace(-6, 6, 241)
+    F1, F2 = np.meshgrid(f, f, indexing="ij")
+    prior = multivariate_normal(np.full(2, mean), K[:2, :2]).pdf(np.stack([F1, F2], axis=-1))
+    post = prior * snorm.cdf(-F1) * snorm.cdf(F2)
+    post /= post.sum()
+    # f* | f is Gaussian: average Phi(mean* / sqrt(1 + var*)) over the posterior of f
+    w = np.linalg.solve(K[:2, :2], K[:2, 2])
+    ms = mean + (F1 - mean) * w[0] + (F2 - mean) * w[1]
+    vs = K[2, 2] - K[:2, 2] @ w
+    exact = float(np.sum(post * snorm.cdf(ms / np.sqrt(1.0 + vs))))
+    assert abs(float(gp.predict(xs)[0]) - exact) < 0.015
+    assert exact > 0.55          # the test point is on the class-1 side
+
+
+def test_classifier_separable_1d():
+    X = np.linspace(0.0, 1.0, 16)
+    y = (X > 0.5).astype(int)
+    gp = GPClassifier().fit(X, y)
+    p = gp.predict(np.array([0.05, 0.5, 0.95]))
+    assert p[0] < 0.2 and p[2] > 0.8 and abs(p[1] - 0.5) < 0.1
+    assert np.isfinite(np.array(gp.history)).all() and gp.history[-1] < gp.history[0]
+
+
+def test_classifier_errors():
+    with pytest.raises(RuntimeError):
+        GPClassifier().predict(np.zeros((1, 1)))
+    with pytest.raises(ValueError, match="one class"):
+        GPClassifier().fit(np.linspace(0, 1, 4), np.ones(4))
+    with pytest.raises(ValueError, match="0 / 1"):
+        GPClassifier().fit(np.linspace(0, 1, 4), np.array([0, 1, 2, 1]))
