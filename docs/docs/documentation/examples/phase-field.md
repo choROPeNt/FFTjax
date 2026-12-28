@@ -3,10 +3,10 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/choROPeNt/FFTjax/blob/main/notebooks/damage_fracture/pff-damage.ipynb)
 
 A minimal walkthrough of FFTjax's staggered phase-field fracture solver (`fftjax.problems.phasefield_fracture.solve_phasefield_fracture`)
-on a **randomly-packed circular carbon-fibre composite** with three phases (matrix, interphase,
-fibre), generated with `fftjax.generation.rve.make_random_composite_rve`
-([Catalanotti 2016](https://doi.org/10.1016/j.compstruct.2015.11.039)) at a target fibre volume
-fraction of 55%.
+on a **randomly-packed circular carbon-fiber composite** with three phases (matrix, interphase,
+fiber), generated with `fftjax.generation.rve.make_random_composite_rve`
+([Catalanotti 2016](https://doi.org/10.1016/j.compstruct.2015.11.039)) at a target fiber volume
+fraction of 55 %, loaded in transverse tension until it fails in a **sharp snap-through**.
 
 Two coupled PDEs are solved, staggered: mechanical equilibrium with a damage-degraded stress,
 
@@ -32,162 +32,236 @@ split), and $H$ is a history variable enforcing irreversibility via the *hybrid*
 $H=\max_{s\le t}\psi^+(s)$, which over-widens the diffuse process zone. Full derivation:
 [Damage & Fracture Solvers](../theory/coupled/fracture.md).
 
-The matrix and interphase (the two phases that actually damage) use
-`fftjax.materialmodels.phasefield.isotropic.PhaseFieldIsotropic`, which derives $\sigma$ and the
-mechanical tangent as automatic derivatives of this same $\psi$ (`jax.grad`/`jax.jacfwd`), so the
-compressive branch $\psi^-$ is never degraded by construction. The carbon fibre stays
-`TransverseIsotropic` on the legacy uniform-degradation fallback (the Amor split is only defined
-for an isotropic elastic law) — immaterial here since its `k_res=1.0` keeps it from ever losing
-stiffness regardless of which path degrades it. `Gc` differs across all three phases
-(`0.001`/`0.0004`/`0.0016` N/mm), so this example also exercises the heterogeneous-toughness path
-(the divergence form inside `fftjax.solvers.elliptic.scalar.solve_damage_helmholtz_cg`) automatically —
-`solve_phasefield_fracture` passes the per-voxel `Gc` whenever it isn't uniform, no separate call needed.
+The setup follows the application study of the FFTjax paper, scaled down to a synthetic cell of
+315 × 312 voxels (0.2 µm, 35 voxels per fiber diameter):
+
+| Ingredient | Setting | Why |
+|---|---|---|
+| Toughness from strength | matrix 95 MPa, interphase 43 MPa; $G_c = 3\,\ell_0\,(16\,\sigma_c/9)^2/E$ | the AT2 strength of a homogeneous bar at the chosen $\ell_0$ = 3 voxels = 0.6 µm |
+| Interphase | shell of thickness $\ell_0$ around each fiber, matrix stiffness | debonding starts there |
+| Fiber | `k_res=1.0`, toughness of the interphase | unbreakable, and the damage field is not pinned at its surface |
+| Free lateral surfaces | `control=free_surface_control(0, 0)` | only $\bar\varepsilon_{11}$ is driven, all other mean stresses are zero: a through crack unloads the cell |
+| No viscosity | `eta=0.0` | nothing delays the crack |
+| Snap step | `maxiter_st=10`, `snap_maxiter_st=300`, automatic stepping down to `dt_min` | cutbacks locate the onset; the increment at `dt_min` lets the crack run to arrest at fixed load |
+| Warm start | `warm_start=True`, `accel_outer=True` | each mechanical solve and each zero-stress correction starts from the previous one |
+
+The matrix and interphase use `fftjax.materialmodels.phasefield.isotropic.PhaseFieldIsotropic`,
+which derives $\sigma$ and the tangent as automatic derivatives of $\psi$, so the compressive
+branch $\psi^-$ is never degraded. The fiber stays `TransverseIsotropic`. The toughness differs
+between the phases, so `solve_phasefield_fracture` uses the heterogeneous-$G_c$ damage solve.
 
 ```python
+import os
 import fftjax.utils.precision  # side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-print("JAX backend:", jax.default_backend())
-print("Devices:", jax.devices())
-
 from fftjax.generation.rve import make_random_composite_rve
 
-# Randomly-packed circular fibres with a thin interphase ring around each one. The generator's
-# own phase labeling is 0=matrix, 1=fibre, 2=interphase; remapped below to 0=matrix,
-# 1=interphase, 2=fibre to match this example's materials list.
-phi_target = 0.55
-r_fiber    = 0.0035   # mm
-vox        = 0.0005   # mm  target voxel size
-interphase_thickness = 1 * vox
+phi_target = 0.55           # target fiber volume fraction
+r_fiber    = 0.0035         # fiber radius [mm]
+vox        = 0.0002         # target voxel size [mm]: 35 voxels per fiber diameter
+L0_VOXELS  = 3              # phase-field length scale in voxels
+interphase_thickness = L0_VOXELS * vox   # shell of thickness l0 [mm]
 
 phase_raw, n, L, phi_fiber_act, centres = make_random_composite_rve(
-    phi=phi_target, r_fiber=r_fiber, dx=vox,
+    phi=phi_target,
+    r_fiber=r_fiber,
+    dx=vox,
     size_in_r=15,   # domain side ~ 15*r_fiber (Catalanotti 2016 convention)
-    nz=1, K=15, seed=67,
+    nz=1,
+    K=15,           # perturbation iterations (K>10 -> fully randomised)
+    seed=67,
     interphase_thickness=interphase_thickness,
+    min_gap=4 * vox,   # smallest gap between fiber surfaces
 )
+
+# remap 0=matrix,1=fiber,2=interphase (generator's own labeling) -> 0=matrix,
+# 1=interphase,2=fiber (this notebook's convention, see markdown above)
 phase_np = np.where(phase_raw == 1, 2, np.where(phase_raw == 2, 1, 0)).astype(np.uint8).reshape(-1)
 
 Nv = int(np.prod(n))
 dx = tuple(Li / ni for Li, ni in zip(L, n))
-phi = float((phase_np == 2).mean())   # fibre+interphase volume fraction
+
+phi = float((phase_np == 2).mean())  # fiber volume fraction
 
 from fftjax.materialmodels.elastic.transverse_isotropic import TransverseIsotropic
 from fftjax.materialmodels.assembly import describe_materials
 from fftjax.materialmodels.phasefield.isotropic import PhaseFieldIsotropic
 
-# Gc set per-material so solve_phasefield_fracture can gather the heterogeneous Gc field automatically
-# (Gc=None below); fibre's k_res=1.0 makes it damage-immune.
-matrix = PhaseFieldIsotropic(E=3500.0, nu=0.35, Gc=1.0e-3, name="epoxy matrix")
-interphase = PhaseFieldIsotropic(E=12000.0, nu=0.35, Gc=0.4e-3, name="interphase")
+l0 = L0_VOXELS * dx[0]   # length scale [mm]
+
+def toughness(strength, E):
+    """Effective Gc [N/mm] of the AT2 model for a tensile strength [MPa] at l0."""
+    return 3.0 * l0 * (16.0 * strength / 9.0) ** 2 / E
+
+E_m, nu_m = 2890.0, 0.34
+Gc_matrix = toughness(95.0, E_m)
+Gc_interphase = toughness(43.0, E_m)
+
+matrix = PhaseFieldIsotropic(E=E_m, nu=nu_m, Gc=Gc_matrix, k_res=1.0e-4, name="epoxy matrix")
+interphase = PhaseFieldIsotropic(E=E_m, nu=nu_m, Gc=Gc_interphase, k_res=1.0e-4, name="interphase")
 fiber = TransverseIsotropic(
-    E_L=230000.0, E_T=15000.0, G_LT=15000.0, nu_LT=0.20, nu_TT=0.30,
-    k_res=1.0, Gc=1.6e-3, name="carbon fibre",
+    E_L=242.0e3, E_T=15.0e3, G_LT=15.0e3, nu_LT=0.2, nu_TT=0.0714,   # G_TT = 7 GPa
+    k_res=1.0, Gc=Gc_interphase, name="carbon fiber",
 )
 materials = [matrix, interphase, fiber]
+
 phase = jnp.array(phase_np)
+
+print(f"l0 = {l0 * 1e3:.2f} um, Gc matrix = {Gc_matrix:.3e} N/mm, Gc interphase = {Gc_interphase:.3e} N/mm")
 describe_materials(materials)
 
 from typing import cast
+
 from fftjax.problems.phasefield_fracture import PhaseFieldFractureIncrement, solve_phasefield_fracture_incremental
+from fftjax.problems.utils.loadcases import free_surface_control
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
 
-EPS_MAX = 2.0e-2   # target macroscopic strain at t=1
-l0 = 3.0 * dx[0]   # length scale, a few voxels wide
-eps_dir = jnp.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
-eps_bar_target = EPS_MAX * eps_dir
+EPS_MAX = 3.0e-2      # strain at t = 1, a ceiling: the run stops when the cell has failed
+STOP_RATIO = 0.1      # stop below this share of the peak stress
 
-def _report(r):
-    sol = cast(PhaseFieldFractureIncrement, r.solution)
-    print(f"step {r.step:3d}  t={r.t:.3f}  eps11={r.t * EPS_MAX:.2e}  "
-          f"sigma11_ave={float(jnp.mean(sol.sigma[0, 0])):8.3f} MPa  "
-          f"max(d)={float(jnp.max(sol.d)):.4f}  staggered_iters={sol.staggered.iterations}")
+eps_bar_target = jnp.zeros((3, 3)).at[0, 0].set(EPS_MAX)
 
-# Uniaxial tension along x, ramped over 100 equal load-fraction increments -- the staggered
-# mechanics<->damage solve (AT2 degradation, Amor split, hybrid irreversibility) runs internally,
-# once per increment.
-results = solve_phasefield_fracture_incremental(
-    n, L, phase, materials, eps_bar_target, l0, None, jnp.zeros(Nv), jnp.zeros(Nv),
-    stepping="fixed", dt_step=0.01,
-    toler_lin=1e-2, maxiter_lin=200,
-    toler_helm=1e-2, maxiter_helm=200,
-    toler_st_abs=1e-2, maxiter_st=30,
-    observers=[_report],
-)
+output_dir = "output/notebooks"
+os.makedirs(output_dir, exist_ok=True)
 
-sol = cast(PhaseFieldFractureIncrement, results[-1].solution)
-eps, sigma, d_field = sol.eps, sol.sigma, sol.d
-print("\nPASSED -- mechanical CG converged at every accepted increment.")
+
+class Failed(Exception):
+    """Raised by the observer to end the load path."""
+
+
+class LoadCurve:
+    """Observer: one row per accepted increment, the last damage field, stop after failure."""
+
+    def __init__(self):
+        self.rows, self.d, self.peak = [], None, 0.0
+
+    def __call__(self, r):
+        sol = cast(PhaseFieldFractureIncrement, r.solution)
+        sig = float(jnp.mean(sol.sigma[0, 0]))
+        sweeps = int(sol.staggered.iterations)
+        self.rows.append((r.step, r.t * EPS_MAX, sig, float(jnp.max(sol.d)), sweeps))
+        self.d = np.asarray(sol.d)
+        if r.step % 10 == 0 or sweeps > 1:
+            print(f"step {r.step:3d}  eps11={r.t * EPS_MAX:.4e}  sigma11={sig:7.3f} MPa  "
+                  f"max(d)={float(jnp.max(sol.d)):.3f}  sweeps={sweeps}")
+        self.peak = max(self.peak, sig)
+        if sig < STOP_RATIO * self.peak:
+            raise Failed
+
+
+curve = LoadCurve()
+with IncrementalWriter(f"{output_dir}/pff_damage_patch", grid_shape=n, grid_length=L,
+                       static_fields={"phase": phase_np.reshape(n).astype(np.float32)},
+                       write_every=10, dtype="float32") as writer:
+    try:
+        solve_phasefield_fracture_incremental(
+            n, L, phase, materials, eps_bar_target, l0, None, jnp.zeros(Nv), jnp.zeros(Nv),
+            control=free_surface_control(0, 0),          # free lateral surfaces
+            stepping="automatic", dt_init=0.0025, dt_max=0.0025, dt_min=1.0e-4,
+            factor_dec=0.25, max_cutbacks=5, max_steps=600,
+            toler_lin=1.0e-4, toler_outer=1.0e-4, maxiter_lin=1000,
+            toler_helm=1.0e-4, maxiter_helm=300,
+            eta=0.0, d_thres=0.95,
+            maxiter_st=10, rise_abort=4,                 # fail fast at the crack onset, then cut back
+            snap_maxiter_st=300,                         # the increment at dt_min runs the crack to arrest
+            warm_start=True, accel_outer=True, accelerator="anderson",
+            observers=[writer, curve],
+        )
+    except Failed:
+        print("\nThe cell has failed: stress below 10 % of the peak.")
+
+step, eps11, sigma11, d_max, sweeps = (np.array(c) for c in zip(*curve.rows))
+i_peak = int(np.argmax(sigma11))
+print(f"strength {sigma11[i_peak]:.1f} MPa at {eps11[i_peak] * 100:.3f} % strain, "
+      f"{len(step)} increments, largest sweep count {sweeps.max()}")
+print(f"Fields: {output_dir}/pff_damage_patch.xdmf (ParaView, reader 'Xdmf3ReaderT')")
 ```
 
 ```text title="Output"
-JAX backend: cpu
-Devices: [CpuDevice(id=0)]
-grid n : (126, 125, 1)
-domain L [mm]: (0.06292, 0.06228, 0.0005)
-phi (fibre+interphase volume fraction): 0.5508
-phase fractions -- matrix: 0.3079  interphase: 0.1413  fibre: 0.5508
-phase 0: PhaseFieldIsotropic (epoxy matrix): E=3.5e+03, nu=0.35, Gc=0.001, k_res=1e-06
-phase 1: PhaseFieldIsotropic (interphase): E=1.2e+04, nu=0.35, Gc=0.0004, k_res=1e-06
-phase 2: TransverseIsotropic (carbon fibre): E_L=2.3e+05  E_T=1.5e+04  G_LT=1.5e+04  G_TT=5.77e+03  nu_LT=0.2  nu_TT=0.3
+grid n : (315, 312, 1)
+domain L [mm]: (0.06292, 0.06228, 0.0002)
+phi (fiber volume fraction): 0.5502
+phase fractions -- matrix: 0.2480  interphase: 0.2017  fiber: 0.5502
+l0 = 0.60 um, Gc matrix = 1.774e-02 N/mm, Gc interphase = 3.635e-03 N/mm
+phase 0: PhaseFieldIsotropic (epoxy matrix): E=2.89e+03, nu=0.34, Gc=0.0177, k_res=0.0001, split=amor
+phase 1: PhaseFieldIsotropic (interphase): E=2.89e+03, nu=0.34, Gc=0.00364, k_res=0.0001, split=amor
+phase 2: TransverseIsotropic (carbon fiber): E_L=2.42e+05  E_T=1.5e+04  G_LT=1.5e+04  G_TT=7e+03  nu_LT=0.2  nu_TT=0.0714
+Solver : staggered accelerator = AndersonAccelerator(depth=5, reg=1.0e-10, steps=0, accelerated=0, rejected=0)
+step  10  eps11=7.5000e-04  sigma11=  5.030 MPa  max(d)=0.002  sweeps=1
+step  20  eps11=1.5000e-03  sigma11= 10.045 MPa  max(d)=0.007  sweeps=1
+step  30  eps11=2.2500e-03  sigma11= 15.028 MPa  max(d)=0.016  sweeps=1
+step  40  eps11=3.0000e-03  sigma11= 19.961 MPa  max(d)=0.029  sweeps=1
+step  50  eps11=3.7500e-03  sigma11= 24.828 MPa  max(d)=0.046  sweeps=1
+step  60  eps11=4.5000e-03  sigma11= 29.608 MPa  max(d)=0.068  sweeps=1
+step  70  eps11=5.2500e-03  sigma11= 34.282 MPa  max(d)=0.096  sweeps=1
+step  80  eps11=6.0000e-03  sigma11= 38.826 MPa  max(d)=0.131  sweeps=1
+step  90  eps11=6.7500e-03  sigma11= 43.213 MPa  max(d)=0.176  sweeps=1
+step 100  eps11=7.5000e-03  sigma11= 47.411 MPa  max(d)=0.235  sweeps=1
+step 110  eps11=8.2500e-03  sigma11= 51.377 MPa  max(d)=0.316  sweeps=1
+step 112  eps11=8.4000e-03  sigma11= 52.050 MPa  max(d)=0.345  sweeps=2
+step 115  eps11=8.6250e-03  sigma11= 53.157 MPa  max(d)=0.383  sweeps=2
+step 117  eps11=8.7750e-03  sigma11= 53.875 MPa  max(d)=0.413  sweeps=2
+step 119  eps11=8.9250e-03  sigma11= 54.578 MPa  max(d)=0.447  sweeps=2
+step 120  eps11=9.0000e-03  sigma11= 54.914 MPa  max(d)=0.470  sweeps=2
+step 121  eps11=9.0750e-03  sigma11= 55.251 MPa  max(d)=0.494  sweeps=2
+step 122  eps11=9.1500e-03  sigma11= 55.551 MPa  max(d)=0.542  sweeps=3
+step 123  eps11=9.2250e-03  sigma11= 55.863 MPa  max(d)=0.592  sweeps=3
+step 125  eps11=9.2719e-03  sigma11= 55.989 MPa  max(d)=0.810  sweeps=4
+step 126  eps11=9.2749e-03  sigma11= 55.382 MPa  max(d)=1.000  sweeps=19
+step 130  eps11=9.3114e-03  sigma11= 55.568 MPa  max(d)=1.000  sweeps=1
+step 138  eps11=9.4770e-03  sigma11= 53.929 MPa  max(d)=1.000  sweeps=59
+step 140  eps11=9.4883e-03  sigma11= 53.982 MPa  max(d)=1.000  sweeps=1
+step 146  eps11=9.6968e-03  sigma11= 54.970 MPa  max(d)=1.000  sweeps=2
+step 147  eps11=9.7718e-03  sigma11= 55.271 MPa  max(d)=1.000  sweeps=2
+step 150  eps11=9.8217e-03  sigma11= 55.424 MPa  max(d)=1.000  sweeps=1
+step 152  eps11=9.8292e-03  sigma11=  3.307 MPa  max(d)=1.000  sweeps=128
 
-step   1  t=0.010  eps11=2.00e-04  sigma11_ave=   2.267 MPa  max(d)=0.0014  staggered_iters=1
-step   5  t=0.050  eps11=1.00e-03  sigma11_ave=  11.143 MPa  max(d)=0.0380  staggered_iters=2
-step  10  t=0.100  eps11=2.00e-03  sigma11_ave=  20.998 MPa  max(d)=0.1994  staggered_iters=3
-step  11  t=0.110  eps11=2.20e-03  sigma11_ave=  22.624 MPa  max(d)=0.2750  staggered_iters=4
-step  12  t=0.120  eps11=2.40e-03  sigma11_ave=  24.014 MPa  max(d)=0.4064  staggered_iters=6
-step  13  t=0.130  eps11=2.60e-03  sigma11_ave=  20.325 MPa  max(d)=0.9906  staggered_iters=25
-step  14  t=0.140  eps11=2.80e-03  sigma11_ave=  17.078 MPa  max(d)=1.0000  staggered_iters=5
-step  15  t=0.150  eps11=3.00e-03  sigma11_ave=  18.285 MPa  max(d)=1.0000  staggered_iters=1
-step  20  t=0.200  eps11=4.00e-03  sigma11_ave=  22.810 MPa  max(d)=1.0000  staggered_iters=1
-step  30  t=0.300  eps11=6.00e-03  sigma11_ave=  34.214 MPa  max(d)=1.0000  staggered_iters=1
-step  50  t=0.500  eps11=1.00e-02  sigma11_ave=  57.024 MPa  max(d)=1.0000  staggered_iters=1
-step  70  t=0.700  eps11=1.40e-02  sigma11_ave=  79.834 MPa  max(d)=1.0000  staggered_iters=1
-step 100 t=1.000  eps11=2.00e-02  sigma11_ave= 114.048 MPa  max(d)=1.0000  staggered_iters=1
-
-PASSED -- mechanical CG converged at every accepted increment.
+The cell has failed: stress below 10 % of the peak.
+strength 56.3 MPa at 0.947 % strain, 152 increments, largest sweep count 128
+Fields: output/notebooks/pff_damage_patch.xdmf (ParaView, reader 'Xdmf3ReaderT')
 ```
 
-![Phase-Field Fracture (AT2) on a CFRP microstructure](/img/examples/pff_damage_cfrp.png)
+![Phase-field fracture of a CFRP cell: phases, macroscopic response with the snap-through, damage field](/img/examples/pff_damage_cfrp.png)
 
-The macroscopic response (centre panel) shows a real, but **local**, snap: between `eps11=2.4e-3`
-and `eps11=2.8e-3` the stress drops from 24.0 to 17.1 MPa while `max(d)` jumps from 0.41 to 1.0 —
-the staggered loop needing 25 iterations at that one step (versus 1-6 elsewhere) is the numerical
-signature of the coupled elastic/damage system working hard right at the transition. The damage
-field (right panel) shows exactly why it's local rather than a global snap-back: a single
-connected crack forms through one narrow matrix ligament between two closely-packed fibres, not
-diffusely across the whole domain — that's the interphase and realistic fibre packing doing their
-job, concentrating failure where the geometry is actually weakest, unlike a uniform seed in a
-homogeneous material. Past that point `max(d)` stays pinned at 1.0 (irreversibility) while the
-staggered loop converges trivially (1 iteration) for the rest of the load path — the crack found a
-local matrix channel but didn't percolate across the periodic cell at this `phi`/domain size, so
-the surrounding fibre network (undamageable, `k_res=1.0`) keeps carrying load and the macroscopic
-stress resumes climbing almost immediately. That's a genuine, geometry-driven micro-cracking event
-being correctly bridged by the fibre network, not a solver failure — whether it's also what a
-larger domain or higher `phi` would show as full specimen failure is exactly the kind of question
-this RVE-based approach is built to explore.
+The response is almost linear up to the strength of 56.3 MPa at 0.947 % strain. Damage grows in
+the interphase shells from the start (`max(d)` reaches 0.5 at 0.91 % strain), which bends the
+curve slightly. Then three things happen:
+
+1. **First debonds** (increments 126 and 138). A crack opens along single interphase shells and
+   arrests; the stress drops by 0.6 and 2.4 MPa. Each of these increments is a snap step at
+   `dt_min` (19 and 59 sweeps).
+2. **Reloading.** The cell carries load again, up to about 55.4 MPa.
+3. **Snap-through** (increment 152). At 0.983 % strain the debonds link up through the matrix
+   ligaments into one crack across the whole cell. Within this single increment of
+   $3\cdot10^{-6}$ strain the stress falls from 55.4 to 3.3 MPa (128 sweeps).
+
+The drop is vertical in the response curve because the load is held while the crack runs. With
+all strain components prescribed (`control=None`) the cell could not contract laterally and
+would keep carrying load after the crack; with a viscosity `eta > 0` the drop would be spread
+over many increments.
+
+The run takes about 15 minutes on a laptop CPU; roughly two thirds of that is the last snap step.
+The path up to the first debond is reproducible to the printed digits. After it the increment
+sequence varies slightly from run to run: in three runs the final snap fell at 0.975 to 0.983 %
+strain, with a residual stress of 3.2 to 3.3 MPa.
 
 :::note[Reproducing]
-This page's code, output, and plot are generated by
+Code, output and figure of this page come from
 [`notebooks/damage_fracture/pff-damage.ipynb`](https://github.com/choROPeNt/FFTjax/blob/main/notebooks/damage_fracture/pff-damage.ipynb)
-(linked via the Colab badge above) — there is no standalone `examples/` script for this case, since
-it would just be a redundant duplicate of the notebook.
-
-If the notebook changes, re-run it and update the pasted output/image above — there's no
-build-time execution here, since Docusaurus can't run Python.
-
-For the full interactive version — including the initial phase-map figure and `.xdmf`/`.h5` export
-for ParaView — open the notebook directly.
+(Colab badge above); there is no separate `examples/` script. If the notebook changes, run it
+again and update the pasted output and the image.
 :::
 
 ## Next steps
 
-- Try a different `seed`/`phi_target` in the RVE generation cell — fibre packing and volume
-  fraction both shift where the crack nucleates and whether it percolates, same as switching
-  between real patches from `data/patches_fft/` would (see `configs/user/pff_prototype.yaml`).
-- Accelerate the staggered iterations with `accelerator="anderson"` or `"ngmres"`
-  (`fftjax.solvers.fixed_point.anderson`) — the 25-iteration staggered solve right at the snap-through above
-  is exactly the case that acceleration helps most.
-- See `configs/user/pff_prototype.yaml` for the full production setup with an adaptive timestepper,
-  driven via `scripts/simulation/pff_nw_cg_strain.py`.
+- Try a different `seed` or `phi_target`: packing and fiber content shift where the crack starts
+  and the strength.
+- Set `control=None` and compare the post-peak response.
+- Switch `warm_start` off and compare the run time of the snap step.
+- Theory: [Phase-field fracture](../theory/coupled/fracture.md), in particular the staggered loop
+  and its warm start.
+- The paper's full chain (cure, fracture, permeation on micrograph windows):
+  `scripts/paper/spr_simulate.py` with `configs/simulation/spr_simulate.yaml`.
