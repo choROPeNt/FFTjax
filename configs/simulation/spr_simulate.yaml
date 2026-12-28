@@ -30,6 +30,7 @@ fracture:
   l0: 5.84e-4               # mm = 0.584 um: 4.00 dx at 576^2 (2.00 dx at 288^2; or l0_dx: in voxels)  TBD
   eps_xx: 0.03              # transverse strain at t = 1 (from the cured state); a ceiling
   stop_ratio: 0.1           # stop once <sigma_xx> < stop_ratio * peak (failed); 0 = run to eps_xx
+  stop_strain_ratio: 1.5    # also stop once the strain exceeds this times the strain at the peak (step-wise failure: long tail); 0 = off
   materials:                # per phase: 0 matrix, 1 fiber, 2 interphase
     - model: isotropic_elastic
       E: 2890.0             # RTM6 as cured: the glassy modulus of the cure card (Hexcel tensile, ASTM D638)

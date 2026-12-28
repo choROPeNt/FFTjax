@@ -144,12 +144,15 @@ def increment_scalars(step: int, t: float, sol) -> dict:
 
 class StopAfterFailure:
     """Observer collecting the accepted increments; stops once <sigma_xx> fell below
-    ``ratio`` times its peak (the cell has failed). Both count from ``sig0``, the mean
-    stress of the unloaded cell: the cure residual stress makes the first increments
+    ``ratio`` times its peak (the cell has failed), or once the strain exceeds
+    ``strain_ratio`` times the strain at the peak (a cell failing in steps keeps a small
+    load over a long strain range; 0 = off). Stress and strain count from ``sig0`` and
+    ``eps0``, the unloaded cell: the cure residual stress makes the first increments
     slightly compressive, and a negative peak would end the path at once."""
 
-    def __init__(self, ratio: float, sig0: float = 0.0):
+    def __init__(self, ratio: float, sig0: float = 0.0, strain_ratio: float = 0.0, eps0: float = 0.0):
         self.ratio, self.sig0, self.peak, self.results = ratio, sig0, 0.0, []
+        self.strain_ratio, self.eps0, self.eps_peak = strain_ratio, eps0, 0.0
 
     def __call__(self, result) -> None:
         # Scalars only. The fields are on disk (IncrementalWriter). Kept on the device,
@@ -158,9 +161,12 @@ class StopAfterFailure:
         # sensitivity job 4682753).
         rec = increment_scalars(result.step, result.t, result.solution)
         self.results.append(rec)
-        sig = rec["sigma_xx"] - self.sig0
-        self.peak = max(self.peak, sig)
+        sig, eps = rec["sigma_xx"] - self.sig0, rec["eps_bar_xx"] - self.eps0
+        if sig > self.peak:
+            self.peak, self.eps_peak = sig, eps
         if self.ratio > 0 and self.peak > 0.0 and sig < self.ratio * self.peak:
+            raise _Failed
+        if self.strain_ratio > 0 and self.eps_peak > 0.0 and eps > self.strain_ratio * self.eps_peak:
             raise _Failed
 
 
@@ -200,7 +206,8 @@ def run_fracture(fcfg: dict, n, L, phase: np.ndarray, materials, l0: float, eps_
     sol0 = solve_phasefield_fracture(n, L, ph, materials, jnp.zeros((3, 3)), l0, None,
                                      jnp.zeros(Nv), jnp.zeros(Nv), **solver_kw)
     stats = StatsTable(extra=lambda r: {"err_rel": float(r.solution.err_rel)})
-    stop = StopAfterFailure(float(fcfg.get("stop_ratio", 0.1)), float(jnp.mean(sol0.sigma[0, 0])))
+    stop = StopAfterFailure(float(fcfg.get("stop_ratio", 0.1)), float(jnp.mean(sol0.sigma[0, 0])),
+                            float(fcfg.get("stop_strain_ratio", 0.0)), float(jnp.mean(sol0.eps[0, 0])))
     unstable = False
     with IncrementalWriter(str(stem), grid_shape=n, grid_length=L,
                            static_fields={"phase": phase.reshape(n).astype(np.float32)}, **wkw) as w:
