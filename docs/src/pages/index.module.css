@@ -5,7 +5,10 @@
 
 .heroBanner {
   padding: 4rem 2rem;
-  margin: 2rem 2rem 3rem;
+  /* as wide as the card grid below: the container width minus its side padding */
+  width: calc(100% - 2 * var(--ifm-spacing-horizontal));
+  max-width: calc(var(--ifm-container-width) - 2 * var(--ifm-spacing-horizontal));
+  margin: 2rem auto 3rem;
   border-radius: 24px;
   text-align: center;
   position: relative;
@@ -34,10 +37,17 @@
   z-index: 1;
 }
 
+/* the container, and with it the card grid, is wider on large screens */
+@media (min-width: 1440px) {
+  .heroBanner {
+    max-width: calc(var(--ifm-container-width-xl) - 2 * var(--ifm-spacing-horizontal));
+  }
+}
+
 @media screen and (max-width: 996px) {
   .heroBanner {
     padding: 2rem;
-    margin: 1rem 1rem 2rem;
+    margin: 1rem auto 2rem;
     border-radius: 16px;
   }
 }
