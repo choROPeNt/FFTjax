@@ -3,7 +3,8 @@
 # One Slurm array task per case (0: with cure, 1: without), one GPU each:
 #
 # 1. Fracture (scripts/paper/spr_simulate.py, FRACTURE=1): the paper setup BASE with
-#    fields.write_every = 1, so EVERY increment is stored (the paper runs kept every 10th).
+#    fields.write_every = 1, so EVERY increment is stored (the paper runs kept every 10th),
+#    and fracture.stop_ratio = STOP_RATIO.
 #    Written to RUN/<cure|nocure>/sve_<index>/. SVEs already in results.csv are skipped.
 #    FRACTURE=0 skips this step and takes the fracture.h5 that RUN already holds.
 # 2. Permeation (scripts/paper/spr_permeation.py) on the stored increments, three sweeps:
@@ -34,14 +35,17 @@
 # Without an array (plain sbatch, or bash on the workstation) the cases in CURE run one
 # after the other. Resubmitting continues the fracture step; a permeation rerun overwrites
 # the outputs of the same d_cr.
-# Needs the 576 px ensemble on the cluster (output/ is not in git):
-#   output/paper/spr_active_learning_576/ensemble.npz
+# Needs the overlapping 576 px ensemble and its setup on the cluster (output/ is not in git):
+#   output/paper/spr_active_learning_576_overlap/ensemble.npz
+#   output/paper/spr_al_overlap/spr_simulate_overlap.yaml
+# The examples of the earlier non-overlapping pool (windows 25 and 352):
+#   BASE=configs/simulation/spr_simulate.yaml RUN=output/paper/spr_examples SVES="25 352"
 # Paper setup (BASE): P_fiber = 1e-3 P_m (0 is singular), d_cr = 0.5. The manuscript table
 # states d_cr = 0.9, hence both by default.
 # Cost, estimated, not measured on the GPU: fracture about 2 min cure + 3-4 min per SVE.
 # Permeation on 8 CPU cores at 576^2 took 75 s to 7 min per cracked increment with 2 direct
 # contrasts; with ~170 increments per run, EVERY and EVERY_POST set how many are solved.
-# Disk: every increment of 4 runs is about 10x the 3 GB of the paper runs.
+# Disk: every increment of the 8 runs is about 60 GB.
 #SBATCH --job-name=fftjax_perm
 #SBATCH --array=0-1
 #SBATCH --nodes=1
@@ -54,10 +58,13 @@
 
 set -euo pipefail
 
-BASE=${BASE:-configs/simulation/spr_simulate.yaml}   # the paper setup
-RUN=${RUN:-output/paper/spr_examples}                # fracture and permeation results
+BASE=${BASE:-output/paper/spr_al_overlap/spr_simulate_overlap.yaml}   # setup of the overlapping pool
+RUN=${RUN:-output/paper/spr_examples_nominal-pool_center}   # fracture and permeation results
+STOP_RATIO=${STOP_RATIO:-0.1}       # fracture stops once <sigma_xx> < STOP_RATIO * peak
 FRACTURE=${FRACTURE:-1}             # 1: run cure + fracture first, 0: RUN holds them already
-SVES=${SVES:-"25 352"}              # the two example windows of the paper (phi 0.405, 0.570)
+PERMEATION=${PERMEATION:-1}         # 0: stop after the fracture step
+SVES=${SVES:-"188 769 1558 1738"}   # the example windows of the paper: nominal phi of each laminate
+                                    # (0.409, 0.493, 0.594) and the pool mean (0.586)
 CURE=${CURE:-"1 0"}                 # 1: with cure, 0: without; one array task each
 D_CR=${D_CR:-"0.5 0.9"}             # crack threshold of h(d)
 CONTRASTS=${CONTRASTS:-"1e1 1e2 1e3 1e4"}          # P_cr / P_m, direct solves
@@ -114,7 +121,7 @@ if [[ $mode == collect ]]; then collect; exit 0; fi
 # (mv is atomic: both array tasks may get here at the same time).
 fracture_config() {
     mkdir -p "$RUN"
-    python - "$BASE" "$RUN" <<'PY'
+    python - "$BASE" "$RUN" "$STOP_RATIO" <<'PY'
 import os, sys
 from pathlib import Path
 
@@ -123,9 +130,10 @@ import yaml
 base, run = sys.argv[1], Path(sys.argv[2])
 cfg = yaml.safe_load(open(base))
 cfg.setdefault("fields", {})["write_every"] = 1
+cfg["fracture"]["stop_ratio"] = float(sys.argv[3])
 cfg["output"] = str(run)
 tmp = run / f"config.yaml.{os.getpid()}"
-tmp.write_text(f"# Written by scripts/paper/spr_permeation.sh: {base} with fields.write_every = 1.\n"
+tmp.write_text(f"# Written by scripts/paper/spr_permeation.sh: {base} with fields.write_every = 1, fracture.stop_ratio = {sys.argv[3]}.\n"
                + yaml.safe_dump(cfg, sort_keys=False))
 tmp.replace(run / "config.yaml")
 PY
@@ -183,6 +191,7 @@ run_case() {
     local c=$1 case flag pflag d name idx h5
     if [[ $c == 1 ]]; then case=cure; flag=--cure; pflag=--cure; else case=nocure; flag=--no-cure; pflag=; fi
     [[ $FRACTURE == 1 ]] && run_fracture "$flag"
+    [[ $PERMEATION == 1 ]] || return 0
     for d in $D_CR; do
         name="${MIRROR:+mirror${MIRROR}_}dcr$(printf '%03d' "$(awk -v d="$d" 'BEGIN{printf "%d", d*100+0.5}')")"
         write_config "$name" "$d"
@@ -208,4 +217,4 @@ if [[ -n ${SLURM_ARRAY_TASK_ID:-} ]]; then
 else
     for c in "${cases[@]}"; do run_case "$c"; done
 fi
-[[ ${DRY:-0} == 1 ]] || collect || true
+[[ ${DRY:-0} == 1 || $PERMEATION != 1 ]] || collect || true

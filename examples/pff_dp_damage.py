@@ -1,209 +1,203 @@
 """
-Phase-Field Fracture on a PLASTIC Matrix -- Minimal Walkthrough
+Phase-field fracture of a CFRP cell with a plastic matrix.
 
-The companion to examples/pff_damage.py, with the brittle solid swapped for a
-Drucker-Prager elastoplastic one coupled to AT2 damage through the effective
-stress (materialmodels.phasefield.drucker_prager.PhaseFieldDruckerPrager).
+The cell and the load path of the phase-field example (docs: examples/phase-field): a random
+carbon fiber cell at 55 % fiber content with an interphase shell around every fiber, pulled across
+the fibers with free lateral surfaces, automatic stepping, warm start and a snap step at ``dt_min``.
+Here the matrix is run three ways:
 
-Same geometry as the brittle example -- a homogeneous cube with a small
-pre-damaged spherical seed at its centre, pulled in uniaxial tension -- run
-three ways, on one axis:
+    brittle              PhaseFieldIsotropic, no plasticity
+    plastic, beta_p = 0  PhaseFieldDruckerPrager: a brittle crack in a yielding matrix
+    plastic, beta_p > 0  the plastic work also drives the crack (ductile)
 
-    brittle              PhaseFieldIsotropic: no plasticity at all
-    plastic, beta_p = 0  a brittle crack in a plastic solid: yielding blunts
-                         the crack by capping the elastic energy it can store
-    plastic, beta_p > 0  ductile: accumulated plastic work ALSO drives the
-                         crack, so a voxel that has yielded heavily cracks
-                         sooner
+Interphase (brittle, lower toughness) and fiber are the same in all three. A stateful material
+needs ``formulation="displacement"`` (Newton on the heterogeneous tangent); the brittle case uses
+it too so the three runs differ in the matrix model only.
 
-Three curves is the point of the example -- but read WHERE they differ.
+Each case writes its fields to output/notebooks/pff_dp_<case>.h5/.xdmf (damage, stress, strain,
+and for the plastic cases plastic_strain and plastic_work) and its load curve to
+output/notebooks/pff_dp_<case>.csv. The figure goes to output/notebooks/pff_dp_damage.png.
 
-At these parameters all three share the same PEAK (8.234 MPa at eps_11 =
-0.002), because the seed cracks the cube long before the matrix yields:
-sigma_y0 is 56.1 MPa while the macroscopic response never exceeds ~8, so
-fracture wins the race against yield and nothing has yielded at the peak
-(alpha_max is still 0 there). Plasticity acts entirely on the POST-peak
-branch, and in opposite directions:
-
-    beta_p = 0   softens SLOWER than brittle (final 0.630 vs 0.128 MPa):
-                 plastic dissipation near the crack tip holds residual load
-    beta_p = 2   softens faster again (0.305 MPa): plastic work now feeds
-                 the driving force, so the crack grows on its own dissipation
-
-Whether plasticity moves the PEAK is a competition between Gc and sigma_y0,
-not a property of the model: raise Gc (tougher) or lower sigma_y0 (weaker)
-until yield precedes cracking and the peak shifts too. Worth changing one and
-re-running to see it -- this configuration deliberately shows the other
-regime, the one a stiff, tough matrix with a pre-existing flaw is actually in.
-
-That the three peaks agree to four significant figures is also a check, not a
-coincidence: while everything is elastic the two plastic models must reduce
-exactly to the brittle one.
-
-Two things to know when reading the output, both documented at length in
-materialmodels/phasefield/drucker_prager.py:
-
-  * plastic strain keeps accumulating inside a crack that transmits almost
-    nothing, so `alpha_max` is not a meaningful material strain once damage
-    has localized;
-  * the mechanical (Newton) sub-solve is reliable through the load, the peak
-    and the softening, but not past it -- this script stops at the end of the
-    softening branch deliberately, and prints `mech` per increment so a
-    non-converged one is visible rather than silently plotted.
-
-Saves its plot to docs/static/img/examples/pff_dp_damage.png for the Examples page.
-Re-run this script and copy its printed output into
-docs/docs/documentation/examples/phase-field-drucker-prager.md if it changes.
-
-Run from the repo root: python examples/pff_dp_damage.py
+Run from the repo root: python examples/pff_dp_damage.py [case ...]   (cases: brittle dp0 dp2)
 """
+import fftjax.utils.precision  # noqa: F401 -- configures JAX before it is imported
+
+import csv
+import os
 import sys
-from pathlib import Path
+import time
+from typing import cast
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 import jax
 import jax.numpy as jnp
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap
 
+from fftjax.generation.rve import make_random_composite_rve
+from fftjax.materialmodels.assembly import describe_materials
+from fftjax.materialmodels.elastic.transverse_isotropic import TransverseIsotropic
 from fftjax.materialmodels.phasefield.drucker_prager import PhaseFieldDruckerPrager
 from fftjax.materialmodels.phasefield.isotropic import PhaseFieldIsotropic
-from fftjax.problems.phasefield_fracture import solve_phasefield_fracture
+from fftjax.problems.phasefield_fracture import PhaseFieldFractureIncrement, solve_phasefield_fracture_incremental
+from fftjax.problems.utils.loadcases import free_surface_control
+from fftjax.utils.io.xdmf_writer import IncrementalWriter
+from fftjax.utils.plotting import plasma_colors, save_figure, use_style
 
 print("JAX backend:", jax.default_backend())
 print("Devices:", jax.devices())
 
-# ── grid and loading ────────────────────────────────────────────────────────
-n = (20, 20, 20)
-L = (1.0, 1.0, 1.0)
+# ── cell: the phase-field example's ─────────────────────────────────────────
+R_FIBER, VOX, L0_VOXELS = 0.0035, 0.0002, 3     # [mm]; 35 voxels per fiber diameter
+phase_raw, n, L, _, _ = make_random_composite_rve(
+    phi=0.55, r_fiber=R_FIBER, dx=VOX, size_in_r=15, nz=1, K=15, seed=67,
+    interphase_thickness=L0_VOXELS * VOX, min_gap=4 * VOX)
+# generator: 0 matrix, 1 fiber, 2 interphase -> here: 0 matrix, 1 interphase, 2 fiber
+phase_np = np.where(phase_raw == 1, 2, np.where(phase_raw == 2, 1, 0)).astype(np.uint8).reshape(-1)
+phase = jnp.array(phase_np)
 Nv = int(np.prod(n))
-l0 = 4.0 * L[0] / n[0]          # >= 4 * voxel size, the usual resolution rule
-# Stops at the END of the softening branch, deliberately. Past that the
-# mechanical sub-solve stops converging for a reason that is not established
-# (see materialmodels/phasefield/drucker_prager.py), so there is nothing
-# trustworthy to plot -- and the loop below breaks out at the first
-# non-converged increment regardless, rather than drawing it.
-EPS_MAX = 0.006
-N_STEPS = 12
+l0 = L0_VOXELS * L[0] / n[0]
+print(f"grid n : {n}   phi = {float((phase_np == 2).mean()):.4f}   l0 = {l0 * 1e3:.2f} um")
 
-E, NU = 3.76e3, 0.39
-SY, H_LIN = 56.1, 1.0e3
-A_F, A_G = 0.13, 0.05           # epsilon_c/epsilon_t ~ 1.3, weak dilatancy
-GC = 2.0e-2
-# beta_p trades off directly against Gc: at 8.0 and this Gc the ductile case
-# collapses within two increments, which shows the mechanism but makes an
-# unreadable figure. 2.0 separates the three curves while keeping all of them
-# on their converged branch.
+
+def toughness(strength: float, E: float) -> float:
+    """Effective Gc [N/mm] of the AT2 model for a tensile strength [MPa] at l0."""
+    return 3.0 * l0 * (16.0 * strength / 9.0) ** 2 / E
+
+
+# ── materials ───────────────────────────────────────────────────────────────
+E_M, NU_M = 2890.0, 0.34
+GC_M, GC_I = toughness(95.0, E_M), toughness(43.0, E_M)
+SY, H_LIN, A_F, A_G = 56.1, 1.0e3, 0.13, 0.05   # yield stress, hardening, friction, dilatancy
 BETA_P = 2.0
 
-
-def sphere_seed(n, L, radius_vox):
-    """Small central sphere, damaged -- a pre-crack / stress concentrator."""
-    idx = np.indices(n)
-    c = np.array([ni / 2 for ni in n])
-    dist = np.linalg.norm(
-        np.stack([idx[i] + 0.5 - c[i] for i in range(3)]).reshape(3, -1), axis=0)
-    return (dist <= radius_vox).astype(float)
+interphase = PhaseFieldIsotropic(E=E_M, nu=NU_M, Gc=GC_I, k_res=1.0e-4, name="interphase")
+fiber = TransverseIsotropic(E_L=242.0e3, E_T=15.0e3, G_LT=15.0e3, nu_LT=0.2, nu_TT=0.0714,
+                            k_res=1.0, Gc=GC_I, name="carbon fiber")
 
 
-d_seed = jnp.array(sphere_seed(n, L, 2.5) * 0.9)
-H_seed = jnp.zeros(Nv)
-phase = jnp.zeros(Nv, dtype=int)
-print(f"\nGrid   : {n}   seed voxels = {int(jnp.sum(d_seed > 0))}/{Nv}   l0 = {l0:.4g}")
+def plastic_matrix(beta_p: float) -> PhaseFieldDruckerPrager:
+    return PhaseFieldDruckerPrager(E=E_M, nu=NU_M, Gc=GC_M, sigma_y0=SY, H=H_LIN, a_f=A_F, a_g=A_G,
+                                   beta_p=beta_p, k_res=1.0e-4, name=f"epoxy matrix (plastic, beta_p={beta_p:g})")
 
-CASES = [
-    ("brittle", PhaseFieldIsotropic(E=E, nu=NU, Gc=GC, name="brittle")),
-    ("plastic, beta_p=0",
-     PhaseFieldDruckerPrager(E=E, nu=NU, Gc=GC, sigma_y0=SY, H=H_LIN,
-                             a_f=A_F, a_g=A_G, beta_p=0.0, name="dp brittle")),
-    (f"plastic, beta_p={BETA_P:g}",
-     PhaseFieldDruckerPrager(E=E, nu=NU, Gc=GC, sigma_y0=SY, H=H_LIN,
-                             a_f=A_F, a_g=A_G, beta_p=BETA_P, name="dp ductile")),
-]
 
-results = {}
-for label, material in CASES:
+CASES = {
+    "brittle": ("brittle", PhaseFieldIsotropic(E=E_M, nu=NU_M, Gc=GC_M, k_res=1.0e-4, name="epoxy matrix")),
+    "dp0": ("plastic, beta_p=0", plastic_matrix(0.0)),
+    "dp2": (f"plastic, beta_p={BETA_P:g}", plastic_matrix(BETA_P)),
+}
+
+EPS_MAX = 3.0e-2      # strain at t = 1, a ceiling: a run stops when the cell has failed
+STOP_RATIO = 0.1      # stop below this share of the peak stress
+OUT = "output/notebooks"
+os.makedirs(OUT, exist_ok=True)
+COLUMNS = ("step", "eps11", "sigma11", "d_max", "alpha_max", "sweeps", "mech_converged")
+
+
+class Failed(Exception):
+    """Raised by the observer to end the load path."""
+
+
+class LoadCurve:
+    """Observer: one row per accepted increment, the last fields, stop after failure."""
+
+    def __init__(self, t0: float):
+        self.rows, self.d, self.alpha, self.peak, self.t0 = [], None, None, 0.0, t0
+
+    def __call__(self, r):
+        sol = cast(PhaseFieldFractureIncrement, r.solution)
+        sig = float(jnp.mean(sol.sigma[0, 0]))
+        al = 0.0 if sol.alpha is None else float(jnp.max(jnp.where(phase == 0, sol.alpha, 0.0)))
+        sweeps, ok = int(sol.staggered.iterations), bool(sol.mechanics.converged)
+        self.rows.append((r.step, r.t * EPS_MAX, sig, float(jnp.max(sol.d)), al, sweeps, int(ok)))
+        self.d = np.asarray(sol.d)
+        self.alpha = None if sol.alpha is None else np.asarray(sol.alpha)
+        if r.step % 10 == 0 or sweeps > 1 or not ok:
+            print(f"step {r.step:3d}  eps11={r.t * EPS_MAX:.4e}  sigma11={sig:7.3f} MPa  max(d)={self.rows[-1][3]:.3f}  "
+                  f"alpha_max={al:.3e}  sweeps={sweeps}  mech={ok}  {time.time() - self.t0:6.0f} s", flush=True)
+        self.peak = max(self.peak, sig)
+        if sig < STOP_RATIO * self.peak:
+            raise Failed
+
+
+def run(key: str) -> None:
+    label, matrix = CASES[key]
+    materials = [matrix, interphase, fiber]
     print(f"\n=== {label} ===")
-    print(material)
-    # The brittle material takes the linear mechanical sub-solve and the
-    # plastic ones the Newton path -- solve_phasefield_fracture picks per materials list,
-    # so this loop needs no special-casing. formulation="displacement" is
-    # required by the plastic cases and fine for the brittle one.
-    d, Hh, state = d_seed, H_seed, None
-    eps_hist, sig_hist, d_hist, al_hist = [0.0], [0.0], [float(jnp.max(d_seed))], [0.0]
-    print(f"  {'eps_11':>8s}{'sigma_11':>11s}{'d_max':>8s}{'alpha_max':>11s}"
-          f"{'stag':>6s}{'nr':>4s}{'mech':>6s}")
-    for k in range(1, N_STEPS + 1):
-        eps_bar = jnp.zeros((3, 3)).at[0, 0].set(EPS_MAX * k / N_STEPS)
-        sol = solve_phasefield_fracture(
-            n, L, phase, [material], eps_bar, l0, None, d, Hh,
-            formulation="displacement",
-            toler_lin=1e-8, maxiter_lin=800,
-            toler_helm=1e-6, maxiter_helm=300,
-            eta=0.0, d_thres=0.95,
-            toler_st_abs=1e-4, toler_st_rel=1e-5, maxiter_st=30,
-            state_init=state, toler_nr=1e-7, maxiter_nr=40,
-        )
-        d, Hh = sol.d, sol.H
-        if sol.eps_p is not None:
-            state = (sol.eps_p, sol.alpha, sol.W_p)
-        s11 = float(jnp.mean(sol.sigma[0, 0]))
-        al = 0.0 if sol.alpha is None else float(jnp.max(sol.alpha))
-        eps_hist.append(float(eps_bar[0, 0]))
-        sig_hist.append(s11)
-        d_hist.append(float(jnp.max(sol.d)))
-        al_hist.append(al)
-        nr = f"{int(sol.mechanics.status.iterations):d}"
-        print(f"  {float(eps_bar[0, 0]):>8.4f}{s11:>11.4f}{float(jnp.max(sol.d)):>8.4f}"
-              f"{al:>11.3e}{int(sol.staggered.iterations):>6d}{nr:>4s}"
-              f"{str(bool(sol.mechanics.converged)):>6s}")
-        if not bool(sol.mechanics.converged):
-            # Drop this increment and stop the curve here. A non-converged
-            # mechanical solve is not an equilibrium state, so plotting it
-            # would put a number on the figure that nothing stands behind --
-            # and it is exactly where the negative stresses show up.
-            for hist in (eps_hist, sig_hist, d_hist, al_hist):
-                hist.pop()
-            print(f"    -> mechanical solve did not converge; curve truncated at "
-                  f"eps_11 = {eps_hist[-1]:.4f}")
-            break
-    results[label] = (eps_hist, sig_hist, d_hist, al_hist)
-    peak = max(sig_hist)
-    print(f"  peak sigma_11 = {peak:.3f} MPa at eps_11 = "
-          f"{eps_hist[int(np.argmax(sig_hist))]:.4f}; final = {sig_hist[-1]:.3f} MPa")
+    describe_materials(materials)
+    curve = LoadCurve(time.time())
+    with IncrementalWriter(f"{OUT}/pff_dp_{key}", grid_shape=n, grid_length=L,
+                           static_fields={"phase": phase_np.reshape(n).astype(np.float32)},
+                           write_every=10, dtype="float32") as writer:
+        try:
+            solve_phasefield_fracture_incremental(
+                n, L, phase, materials, jnp.zeros((3, 3)).at[0, 0].set(EPS_MAX), l0, None,
+                jnp.zeros(Nv), jnp.zeros(Nv),
+                formulation="displacement",                  # Newton path of the plastic matrix
+                control=free_surface_control(0, 0),          # free lateral surfaces
+                stepping="automatic", dt_init=0.0025, dt_max=0.0025, dt_min=1.0e-4,
+                factor_dec=0.25, max_cutbacks=5, max_steps=600,
+                toler_lin=1.0e-4, toler_outer=1.0e-4, maxiter_lin=1000,
+                toler_helm=1.0e-4, maxiter_helm=300,
+                toler_nr=1.0e-6, maxiter_nr=40,
+                eta=0.0, d_thres=0.95,
+                maxiter_st=10, rise_abort=4,                 # fail fast at the crack onset, then cut back
+                snap_maxiter_st=300,                         # the increment at dt_min runs the crack to arrest
+                warm_start=True, accel_outer=True, accelerator="anderson",
+                observers=[writer, curve],
+            )
+        except Failed:
+            print("The cell has failed: stress below 10 % of the peak.")
+        except RuntimeError as err:
+            # A snap step that does not settle in its sweep budget: keep the path up to there.
+            print(f"Load path ended early: {err}")
+    with open(f"{OUT}/pff_dp_{key}.csv", "w", newline="") as f:
+        csv.writer(f).writerows([COLUMNS, *curve.rows])
+    np.savez(f"{OUT}/pff_dp_{key}_last.npz", d=curve.d, alpha=np.zeros(Nv) if curve.alpha is None else curve.alpha)
+    sig = np.array([r[2] for r in curve.rows])
+    i = int(np.argmax(sig))
+    print(f"{label}: strength {sig[i]:.1f} MPa at {curve.rows[i][1] * 100:.3f} % strain, {len(sig)} increments, "
+          f"{time.time() - curve.t0:.0f} s -> {OUT}/pff_dp_{key}.xdmf")
 
-# ── plot ────────────────────────────────────────────────────────────────────
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.2))
-colors = {"brittle": "#444444"}
-for label, (eh, sh, dh, ah) in results.items():
-    style = dict(lw=2.0, marker="o", ms=3.5)
-    if label == "brittle":
-        style.update(color="#444444", ls="--")
-    ax1.plot(np.array(eh) * 100, sh, label=label, **style)
-    ax2.plot(np.array(eh) * 100, dh, label=label, **style)
-ax1.set_xlabel(r"macroscopic strain $\bar\varepsilon_{11}$ [%]")
-ax1.set_ylabel(r"macroscopic stress $\bar\sigma_{11}$ [MPa]")
-ax1.set_title("homogenized response")
-ax1.grid(alpha=0.3)
-ax1.legend(fontsize=9)
-ax2.set_xlabel(r"macroscopic strain $\bar\varepsilon_{11}$ [%]")
-ax2.set_ylabel(r"$\max_x d$")
-ax2.set_title("peak damage")
-ax2.grid(alpha=0.3)
-ax2.legend(fontsize=9)
-fig.suptitle("Phase-field fracture: brittle vs Drucker-Prager matrix "
-             f"($a_f$={A_F}, $a_g$={A_G}, $G_c$={GC:g})", fontsize=11)
-fig.tight_layout()
 
-out = Path(__file__).resolve().parents[1] / "docs" / "static" / "img" / "examples" / "pff_dp_damage.png"
-out.parent.mkdir(parents=True, exist_ok=True)
-fig.savefig(out, dpi=150)
-print(f"\nSaved plot to {out}")
+def figure() -> None:
+    """Load curves of the finished cases; damage and plastic strain of the last plastic case, fibers gray."""
+    done = [k for k in CASES if os.path.exists(f"{OUT}/pff_dp_{k}.csv")]
+    if not done:
+        return
+    use_style()
+    extent = [0, L[0] * 1e3, 0, L[1] * 1e3]
+    fib = phase_np.reshape(n)[:, :, 0].T == 2
+    gray = ListedColormap(["#b8b8b8"])
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.4), constrained_layout=True)
+    for k, c, ls in zip(CASES, plasma_colors(3), ("--", "-", "-")):
+        if k in done:
+            a = np.genfromtxt(f"{OUT}/pff_dp_{k}.csv", delimiter=",", names=True)
+            axes[0].plot(np.r_[0.0, a["eps11"]] * 100, np.r_[0.0, a["sigma11"]], ls, color=c, label=CASES[k][0])
+    axes[0].set_xlabel(r"$\bar\varepsilon_{11}$ [%]")
+    axes[0].set_ylabel(r"$\bar\sigma_{11}$ [MPa]")
+    axes[0].set_title("Macroscopic response")
+    axes[0].legend()
+    show = next((k for k in ("dp0", "dp2", "brittle") if k in done))
+    z = np.load(f"{OUT}/pff_dp_{show}_last.npz")
+    al = z["alpha"].reshape(n)[:, :, 0].T
+    panels = ((z["d"].reshape(n)[:, :, 0].T, 1.0, "damage [-]", f"Damage, {CASES[show][0]}"),
+              (al, float(np.percentile(al[~fib], 99.5)) or 1.0, "accumulated plastic strain [-]",
+               f"Plastic strain, {CASES[show][0]}"))
+    for ax, (field, vmax, label, title) in zip(axes[1:], panels):
+        im = ax.imshow(np.ma.masked_where(fib, field), origin="lower", extent=extent, cmap="plasma", vmin=0, vmax=vmax)
+        ax.imshow(np.ma.masked_where(~fib, np.ones_like(field)), origin="lower", extent=extent, cmap=gray,
+                  interpolation="nearest")
+        ax.grid(False)
+        ax.set_xlabel("x [µm]")
+        ax.set_ylabel("y [µm]")
+        ax.set_title(title)
+        fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04).set_label(label)
+    save_figure(fig, f"{OUT}/pff_dp_damage.png")
+    print(f"Saved plot to {OUT}/pff_dp_damage.png")
 
-print("\nSummary -- note the peaks agree (nothing has yielded there);")
-print("plasticity acts on the SOFTENING branch, in both directions:")
-for label, (eh, sh, dh, ah) in results.items():
-    print(f"  {label:<22s} peak={max(sh):8.3f} MPa   final={sh[-1]:8.3f} MPa   "
-          f"d_max={dh[-1]:.4f}   alpha_max={ah[-1]:.3e}")
+
+if __name__ == "__main__":
+    for key in (sys.argv[1:] or list(CASES)):
+        run(key)
+    figure()
