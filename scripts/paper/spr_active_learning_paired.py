@@ -225,8 +225,10 @@ def crack_class(through: bool, left: float) -> str:
 class Pool:
     """Runs jobs (case, index) as processes, each on the next free GPU."""
 
-    def __init__(self, sim: Path, perm: Path, out: Path, gpus: list[str], workers: int, log_level: str | None):
+    def __init__(self, sim: Path, perm: Path, out: Path, gpus: list[str], workers: int, log_level: str | None,
+                 fracture_precision: str = "float64"):
         self.sim, self.perm, self.out, self.log_level = sim, perm, out, log_level
+        self.single = fracture_precision == "float32"
         self.workers = workers
         self.slots: queue.Queue = queue.Queue()
         for i in range(workers):
@@ -244,19 +246,28 @@ class Pool:
         if gpu is not None:
             env["CUDA_VISIBLE_DEVICES"] = gpu
         flag = ["--cure"] if case == "cure" else []
-        cmds = []
+        cmds: list[tuple[list[str], dict]] = []           # command, environment on top of env
         if k not in read_fracture(self.out, case):
-            cmds.append([sys.executable, "-u", str(SIMULATE), str(self.sim), "--indices", str(k),
-                         "--output", str(self.out), "--cure" if case == "cure" else "--no-cure",
-                         *(["--log-level", self.log_level] if self.log_level else [])])
+            sim = [sys.executable, "-u", str(SIMULATE), str(self.sim), "--indices", str(k),
+                   "--output", str(self.out), "--cure" if case == "cure" else "--no-cure",
+                   *(["--log-level", self.log_level] if self.log_level else [])]
+            if not self.single:
+                cmds.append((sim, {}))
+            else:
+                # float32 fracture; the cure before it in float64 (it does not converge in float32),
+                # handed over as sve_<index>/cure_state.npz.
+                if case == "cure" and not (self.out / case / f"sve_{k:04d}" / "cure_state.npz").exists():
+                    cmds.append((sim + ["--cure-only", "--overwrite"], {"JAX_ENABLE_X64": "1"}))
+                cmds.append((sim + (["--reuse-cure"] if case == "cure" else []), {"JAX_ENABLE_X64": "0"}))
         if read_permeation(self.out, case, k) is None:
-            cmds.append([sys.executable, "-u", str(PERMEATION), str(self.perm), *flag, "--indices", str(k),
-                         "--every", str(10 ** 9), "--every-post", str(10 ** 9), "--tag", PERM_TAG])
+            cmds.append(([sys.executable, "-u", str(PERMEATION), str(self.perm), *flag, "--indices", str(k),
+                          "--every", str(10 ** 9), "--every-post", str(10 ** 9), "--tag", PERM_TAG], {}))
         t0 = time.perf_counter()
         try:
             with (self.out / "logs" / f"{case}_{k:04d}.log").open("a") as log:
-                for cmd in cmds:
-                    rc = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
+                for cmd, extra in cmds:
+                    rc = subprocess.run(cmd, env=env | extra, stdout=log, stderr=subprocess.STDOUT,
+                                        check=False).returncode
                     # spr_simulate.py returns 1 for a not converged increment but still writes its
                     # row: go on to the permeation only if the fracture result is there.
                     if rc != 0 and k not in read_fracture(self.out, case):
@@ -405,6 +416,9 @@ def main() -> int:
                    help="matern: one Matern-5/2 (default); composite: linear in phi + Matern-5/2 "
                         "with a length per input")
     p.add_argument("--log-level", default="run", help="passed on to spr_simulate.py (default run)")
+    p.add_argument("--fracture-precision", choices=("float64", "float32"), default="float64",
+                   help="float32: fracture in single precision (about 3 times faster on the GPU); the cure "
+                        "before it and the permeation stay in float64 (default float64)")
     args = p.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # type: ignore[union-attr]
 
@@ -436,7 +450,7 @@ def main() -> int:
     sim, perm = write_configs(args.config, out, args)
     gpus = args.gpus.split(",") if args.gpus else detect_gpus()
     workers = args.workers or max(1, len(gpus))
-    pool = Pool(sim, perm, out, gpus, workers, args.log_level)
+    pool = Pool(sim, perm, out, gpus, workers, args.log_level, args.fracture_precision)
     print(f"Pool   : {len(X)} SVEs, inputs {names}, kernel {args.kernel}  -> {out}")
     print(f"Jobs   : {workers} at a time on GPUs {gpus or '- (none found)'}; cases {CASES}")
     print(f"Targets: {', '.join(TARGETS)}; acquisition on {args.acquire}")

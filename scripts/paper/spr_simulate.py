@@ -24,6 +24,12 @@ permeation runs afterwards on the stored increments: scripts/paper/spr_permeatio
     python scripts/paper/spr_simulate.py <config> --no-cure --indices 0 17 401
     python scripts/paper/spr_simulate.py <config> --cure --overwrite
     python scripts/paper/spr_simulate.py <config> --cure-only --indices 348   # residual state only
+    JAX_ENABLE_X64=0 python scripts/paper/spr_simulate.py <config> --cure --reuse-cure   # fracture in float32
+
+Precision: the cure needs float64 (its first step with stress does not converge in float32),
+the fracture also runs in float32 (measured: 3.2 times faster, strength within the scatter of two
+float64 runs). The precision is one per process, hence two calls for the mixed chain: --cure-only
+in float64 stores the residual state, --reuse-cure with JAX_ENABLE_X64=0 loads it.
 
 Writes to <output>/<cure|nocure>/:
     results.csv      per SVE: index, sample, image, phi, cure state, E22, eps_f,
@@ -31,7 +37,10 @@ Writes to <output>/<cure|nocure>/:
     sve_<index>/fracture_curve.csv   eps_xx, eps_yy, sigma_xx (from step 0: without the cure
                      residual mean stress), sigma_xx_total, d_mean, d_max per increment
     sve_<index>/cure.h5|.xdmf, fracture.h5|.xdmf, *_stats.npy
-SVEs already in results.csv are skipped unless --overwrite.
+    sve_<index>/cure_state.npz       eigenstrain of the cured cell and the cure numbers (--reuse-cure)
+    cure_results.csv                 the rows of --cure-only runs
+SVEs already in results.csv (--cure-only: cure_results.csv) are skipped unless --overwrite.
+A cure that did not converge ends the SVE: no fracture on that state, no row.
 """
 
 import argparse
@@ -124,9 +133,24 @@ def run_cure(ccfg: dict, n, L, phase: np.ndarray, stem: Path, write: bool, wkw: 
             n, L, ph, matrix, fiber, times, temps, T_start=T_start,
             alpha_start=float(ccfg.get("alpha_start", 0.0)), heat=heat, control=TRACTION_FREE,
             toler_lin=float(ccfg.get("toler_lin", 1e-8)), maxiter_lin=config_maxiter_lin(ccfg, 2000),
+            toler_nr=float(ccfg.get("toler_nr", 1e-6)),
             observers=[o for o in (w, stats) if o is not None])
     stats.write(stem.with_name(stem.name + "_stats.npy"))
     return results[-1].solution
+
+
+CURE_ROW = ("cure_converged", "alpha", "Tg", "E_matrix", "residual_mises_mean", "residual_mises_max",
+            "residual_hydro_max", "wall_cure")
+
+
+def save_cure_state(path: Path, eps_star, row: dict) -> None:
+    """The cured cell as the fracture takes it: eigenstrain (3, 3, Nv) and the cure numbers."""
+    np.savez_compressed(path, eps_star=np.asarray(eps_star), **{c: row[c] for c in CURE_ROW})
+
+
+def load_cure_state(path: Path) -> tuple[jnp.ndarray, dict]:
+    with np.load(path) as f:
+        return jnp.asarray(f["eps_star"]), {c: f[c].item() for c in CURE_ROW}
 
 
 class _Failed(Exception):
@@ -307,6 +331,9 @@ def main() -> int:
     p.add_argument("--cure", action=argparse.BooleanOptionalAction, default=None,
                    help="cure residual stresses (default: the config's cure.enabled)")
     p.add_argument("--cure-only", action="store_true", help="stop after the cure: residual state only, no fracture")
+    p.add_argument("--reuse-cure", action="store_true",
+                   help="take sve_<index>/cure_state.npz of an earlier run where it exists, e.g. a float64 "
+                        "--cure-only before a float32 fracture")
     p.add_argument("--indices", type=int, nargs="+", help="SVE indices (default: the config's select)")
     p.add_argument("--overwrite", action="store_true", help="redo SVEs already in results.csv")
     p.add_argument("--output", type=Path,
@@ -333,7 +360,7 @@ def main() -> int:
     for src in [args.config] + ([Path(ccfg["card"])] if with_cure else []):
         if src.resolve() != (out.parent / src.name).resolve():
             shutil.copy2(src, out.parent / src.name)
-    results_csv = out / "results.csv"
+    results_csv = out / ("cure_results.csv" if args.cure_only else "results.csv")
     skip = set() if args.overwrite else done_indices(results_csv)
     todo = [k for k in indices if k not in skip]
 
@@ -366,7 +393,14 @@ def main() -> int:
         with monitor_from(cfg, args.log_level):
             eps_star = None
             t0 = time.perf_counter()
-            if with_cure:
+            state = sdir / "cure_state.npz"
+            if with_cure and args.reuse_cure and state.exists():
+                eps_star, cure_row = load_cure_state(state)
+                row.update(cure_row)
+                print(f"  cure   : state of {state}  alpha {cure_row['alpha']:.3f}  Tg {cure_row['Tg']:.1f} degC  "
+                      f"matrix von Mises mean/max {cure_row['residual_mises_mean']:.1f}/"
+                      f"{cure_row['residual_mises_max']:.1f} MPa")
+            elif with_cure:
                 cure = run_cure(ccfg, n, L, phase, sdir / "cure", bool(ccfg.get("write_fields", True)), wkw)
                 macro = cure.macroscopic()
                 eps_star = residual_eigenstrain(materials, jnp.asarray(phase.reshape(-1)), cure.eps, cure.sigma)
@@ -379,7 +413,13 @@ def main() -> int:
                       f"E_matrix {macro['E_matrix']:.0f} MPa  matrix von Mises mean/max "
                       f"{macro['matrix_mises_mean']:.1f}/{macro['matrix_mises_max']:.1f} MPa  "
                       f"{time.perf_counter() - t0:.0f} s")
-            row["wall_cure"] = time.perf_counter() - t0
+                if not row["cure_converged"]:
+                    print("  cure   : NOT converged, no fracture on this state")
+                    failed += 1
+                    continue
+                row["wall_cure"] = time.perf_counter() - t0
+                save_cure_state(state, eps_star, row)
+            row.setdefault("wall_cure", time.perf_counter() - t0)
             if args.cure_only:
                 append_rows(results_csv, [row])
                 continue
