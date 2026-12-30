@@ -27,7 +27,8 @@ Loop:
    of the target's training values. --batch SVEs per round, greedily, each pick
    damping the score of its neighbours (factor 1 - exp(-(r / --batch-radius)^2), r
    the distance in the normalized input space), so one round does not spend its
-   picks on one spot.
+   picks on one spot. With overlapping windows a pick never shares area with an SVE
+   already simulated or picked: neighboring windows hold the same fibers twice.
 4. Back to 2, --iters rounds. The test set scores every round (metrics.csv), for
    the full inputs and for phi alone.
 
@@ -572,7 +573,7 @@ def main() -> int:
         score_round(rnd - 1, hist, train, full, phi)
         score = acquisition(train, full)
         score[sorted(set(roles) | failed)] = -np.inf
-        score[touching(lambda r: r == "test")] = -np.inf           # never train on area a test SVE covers
+        score[touching(lambda r: True)] = -np.inf     # no area twice: not of a test SVE, not of a trained one
         new: list[int] = []
         s = score.copy()
         for _ in range(args.batch):
@@ -583,6 +584,7 @@ def main() -> int:
             r = np.linalg.norm(Z - Z[k], axis=1)
             s = np.where(np.isfinite(s), s * (1.0 - np.exp(-(r / args.batch_radius) ** 2)), s)
             s[k] = -np.inf
+            s[near[k]] = -np.inf                       # nor of an earlier pick of this round
         if not new:
             print(f"Round {rnd}: the pool is used up")
             break
