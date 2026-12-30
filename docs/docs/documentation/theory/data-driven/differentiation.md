@@ -89,7 +89,7 @@ Those assumptions are where FFT solvers need care. Two properties of their opera
 
 - **They are singular on purpose.** The mean of the solution is prescribed by the load, not solved
   for, so the operator is zero on the zero-frequency mode (see
-  [Grid Discretization](../foundations/discretization.md)). CG copes with that because the
+  [Grid Discretization](../foundations/discretization.mdx)). CG copes with that because the
   right-hand side has no component in this direction. A transposed solve with a different
   right-hand side has no such guarantee.
 - **They are not always symmetric in the plain sense.** The Lippmann-Schwinger operator

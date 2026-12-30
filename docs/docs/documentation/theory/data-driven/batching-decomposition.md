@@ -104,7 +104,7 @@ there is only one problem. The grid itself has to be cut.
 
 FFTjax cuts it along $x$ into $n_d$ slabs of $n_x / n_d$ planes each, the slab decomposition known
 from MPI-based FFT codes ([Grimm-Strele and Kabel 2019](../references.mdx#grimm-strele-kabel-2019)). Recall from
-[Grid Discretization](../foundations/discretization.md) that all fields are stored flat with $x$
+[Grid Discretization](../foundations/discretization.mdx) that all fields are stored flat with $x$
 as the slowest index. A slab is therefore a contiguous block of every field vector, and the cut
 costs no reordering.
 

@@ -8,7 +8,7 @@
   per voxel.
 :::
 
-The [discretization page](discretization.md) showed that a derivative is a multiplication in
+The [discretization page](discretization.mdx) showed that a derivative is a multiplication in
 Fourier space. This page takes the next step: whole *solution operators* of the homogeneous
 problem are multiplications too. Two of them carry all mechanical solvers in FFTjax, the Green's
 operator $\hat\Gamma^0$ and the Galerkin projector $\hat G$.
@@ -68,7 +68,7 @@ symmetric gradient on each side.
 - *It is symmetric*, $\hat\Gamma^0_{ijkl} = \hat\Gamma^0_{klij}$, with the minor symmetries of a
   strain and a stress. In the code the adjoint of the operator is the operator itself.
 - *It contains even powers of $\boldsymbol\xi$ only*, so no imaginary factor meets the
-  [Nyquist bin](discretization.md#5-the-nyquist-frequency). With the `standard` scheme on an even
+  [Nyquist bin](discretization.mdx#5-the-nyquist-frequency). With the `standard` scheme on an even
   grid the mixed Nyquist frequencies are still not treated exactly; the note there explains why
   the `rotated` scheme is.
 
@@ -91,7 +91,7 @@ approximation, which is all a reference medium has to be.
 ### The two schemes
 
 The `scheme` argument selects which frequency the direction $\hat{\mathbf{n}}$ is built from
-(see [Two ways to differentiate](discretization.md#4-two-ways-to-differentiate-standard-and-rotated)):
+(see [Two ways to differentiate](discretization.mdx#4-two-ways-to-differentiate-standard-and-rotated)):
 
 | `scheme` | Class | $\hat{\mathbf{n}}$ built from |
 |---|---|---|

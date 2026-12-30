@@ -215,7 +215,7 @@ accuracy $\varepsilon$ then holds for the mean over the 16 results, not for a si
 - T. Kanit, S. Forest, I. Galliet, V. Mounoury, D. Jeulin (2003). Determination of the size of the
   representative volume element for random composites: statistical and numerical approach.
   *Int. J. Solids Struct.* 40(13-14), 3647.
-- Grid and FFT conventions: [Grid Discretization](../foundations/discretization.md).
+- Grid and FFT conventions: [Grid Discretization](../foundations/discretization.mdx).
 
 Next: [Structure-Property Surrogates](surrogates.md) uses the reduced descriptors as inputs of a
 regression model.

@@ -74,7 +74,7 @@ In the general solver interface the same mask applies to any gradient and flux p
 
 ## 3. Where the unknown mean strain lives
 
-Recall from the [discretization page](../foundations/discretization.md#3-the-discrete-fourier-transform)
+Recall from the [discretization page](../foundations/discretization.mdx#3-the-discrete-fourier-transform)
 that the mean of a field is its Fourier coefficient at $\boldsymbol\xi = 0$, and from the
 [operators page](../foundations/operators.md) that the Green's operator and the Galerkin projector
 are zero there. This zero is what keeps the mean strain fixed during a solve: whatever CG adds to

@@ -48,7 +48,7 @@ the fracture energy spent, which is Griffith's criterion in regularized form.
 The bracket is the AT2 crack density. For a single crack at $x = 0$ it is minimized by the profile
 $d(x) = e^{-|x|/\ell_0}$: the damage decays over a few $\ell_0$ on both sides, and the integral
 of the bracket over this profile is exactly 1 per unit crack area. The grid has to resolve the
-profile; see [Grid Discretization](../foundations/discretization.md#6-how-fine-does-the-grid-have-to-be).
+profile; see [Grid Discretization](../foundations/discretization.mdx#6-how-fine-does-the-grid-have-to-be).
 
 The stored energy is degraded by
 
@@ -245,7 +245,7 @@ $\mathcal{G}_c$ into the first equation would solve the wrong problem without an
 
 `solve_phasefield_fracture` chooses between the two on its own. A per-voxel $\mathcal{G}_c$ that
 happens to be uniform is passed on as a scalar and uses the cheaper solve. For the Nyquist rule
-see [Grid Discretization](../foundations/discretization.md#5-the-nyquist-frequency).
+see [Grid Discretization](../foundations/discretization.mdx#5-the-nyquist-frequency).
 
 **Details of the solve.**
 

@@ -210,7 +210,7 @@ undetermined and CG stalls; give such a phase a small finite value instead.
 :::warning[Nyquist]
 Steps 1 and 3 each contain a single factor $i\boldsymbol\xi$, an odd power. The solver therefore
 zeros the Nyquist frequencies with `nyquist_safe_xi` before using them, as explained in
-[Grid Discretization](foundations/discretization.md#5-the-nyquist-frequency). There is no
+[Grid Discretization](foundations/discretization.mdx#5-the-nyquist-frequency). There is no
 `scheme` switch for the scalar solvers.
 :::
 

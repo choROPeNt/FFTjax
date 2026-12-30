@@ -35,7 +35,7 @@ class MechanicalModel(ABC):
 
 A new linear material is a class with this one method. The problem functions take a list
 `materials`, one model per phase, and an integer array `phase` that assigns a phase to each voxel
-(see [Grid Discretization](../foundations/discretization.md#1-from-microstructure-to-voxels)).
+(see [Grid Discretization](../foundations/discretization.mdx#1-from-microstructure-to-voxels)).
 
 For a nonlinear material the elastic tensor is only the stiffness of the virgin state. It still has
 a use, for example for the reference medium, but the solver needs more: the stress at a given

@@ -9,7 +9,7 @@
   two tools that make them fast: acceleration and warm start.
 :::
 
-The [cell problem](homogenization.md) on a [voxel grid](discretization.md) is a linear system with
+The [cell problem](homogenization.md) on a [voxel grid](discretization.mdx) is a linear system with
 one unknown tensor per voxel. For a 512³ grid that is about 800 million strain components. No
 matrix of that size can be stored, let alone factorized. FFT-based methods get around this with
 one observation: an iterative solver does not need the matrix. It only needs to *apply* it.
@@ -87,14 +87,14 @@ The figure holds two lessons.
 - With the `standard` scheme the iteration count keeps growing with the contrast: 56 iterations at
   a contrast of 10, 371 at 1000, more than 4000 at 10 000.
 - With the `rotated` scheme it levels off: 21 iterations at a contrast of 10 and 35 at 10 000. The
-  [discretization](discretization.md#4-two-ways-to-differentiate-standard-and-rotated) changes
+  [discretization](discretization.mdx#4-two-ways-to-differentiate-standard-and-rotated) changes
   the operator, and with it the condition number. This is why `rotated` is the default and why it
   is the scheme to use for cracks and pores, where the contrast is practically infinite.
 
 :::note[The mean is not part of the system]
 The operators of the cell problem are singular on purpose: they return zero for a constant field,
 because the mean is prescribed by the load and not solved for
-(see [Grid Discretization](discretization.md#3-the-discrete-fourier-transform)). CG is unaffected
+(see [Grid Discretization](discretization.mdx#3-the-discrete-fourier-transform)). CG is unaffected
 as long as the right-hand side has zero mean too, which the construction guarantees. The
 singularity matters in one place only: when a solve is differentiated. See
 [Differentiating Through a Solve](../data-driven/differentiation.md).

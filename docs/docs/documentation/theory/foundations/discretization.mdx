@@ -1,3 +1,5 @@
+import FourierExplorer from '@site/src/components/FourierExplorer';
+
 # Grid Discretization
 
 :::info[What you will learn]
@@ -109,6 +111,29 @@ frequency. Three of these waves deserve a name:
 In three dimensions the same holds per direction, and the frequency becomes a vector
 $\boldsymbol\xi = (\xi_x, \xi_y, \xi_z)$. `fftjax.operators.green.build_freq_grid(n, L)` returns it
 for all voxels at once, in the ordering of `jax.numpy.fft.fftn`.
+
+### A microstructure in Fourier space
+
+The figure below does this for the simplest microstructure there is, one inclusion in a periodic
+cell. Left is the indicator $\chi(\mathbf{x})$, 1 in the inclusion and 0 in the matrix. In the
+middle are the magnitudes of its Fourier coefficients, one pixel per wave, with $k = 0$ at the
+center. Right is the sum of the waves inside the cutoff only.
+
+<FourierExplorer />
+
+Things to try:
+
+- **Lower the cutoff.** A handful of long waves already gives position and size. The sharp
+  interface needs all of them, and a cut spectrum over- and undershoots next to it (the Gibbs
+  phenomenon). This is the oscillation FFT solvers show at stiff interfaces, and the reason for
+  the `rotated` scheme of section 4.
+- **Change the size.** A small inclusion has a wide spectrum, a large one a narrow spectrum: the
+  rings are about $L/(2r)$ apart. The value at the center is the mean, here the volume
+  fraction.
+- **Drag the inclusion.** The picture in the middle does not change. A shift only turns the
+  phase of each coefficient, the magnitude stays.
+- **Switch to the square or the ellipse.** The spectrum is wide across a narrow feature and
+  narrow along a long one, and straight edges show up as lines normal to them.
 
 ### Why this is useful: derivatives become products
 

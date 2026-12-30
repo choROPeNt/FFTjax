@@ -82,7 +82,7 @@ at the edges is part of the modeling error and shrinks with the window size.
 
 Once the fields are known, the macroscopic stress is their average. On the voxel grid, where all
 voxels have the same volume, this is an arithmetic mean
-(see [Grid Discretization](discretization.md#2-periodicity-and-the-split-into-mean-and-fluctuation)):
+(see [Grid Discretization](discretization.mdx#2-periodicity-and-the-split-into-mean-and-fluctuation)):
 
 $$
 \bar\sigma = \frac{1}{N_v}\sum_{I=1}^{N_v}\sigma_I .
@@ -175,7 +175,7 @@ simulation, is the subject of
 Cell *size* (is the piece of material large enough?) and grid *resolution* (are the voxels small
 enough?) are independent. Doubling the number of voxels can serve either, and a study should say
 which one it varied. Resolution is discussed in
-[Grid Discretization](discretization.md#6-how-fine-does-the-grid-have-to-be).
+[Grid Discretization](discretization.mdx#6-how-fine-does-the-grid-have-to-be).
 :::
 
 ## Summary
@@ -234,4 +234,4 @@ small realizations cannot hold.
   representative volume element for random composites: statistical and numerical approach.
   *Int. J. Solids Struct.* 40, 3647-3679.
 
-Next: [Grid Discretization](discretization.md) puts the cell on a voxel grid.
+Next: [Grid Discretization](discretization.mdx) puts the cell on a voxel grid.

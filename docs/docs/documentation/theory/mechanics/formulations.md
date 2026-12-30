@@ -17,7 +17,7 @@ each of them from the same starting point. It follows the classification of the 
 Upadhyay and Segurado (2022)](../references.mdx#lucarini-2022), Sections 3.1 to 3.4.
 
 The page builds on [Homogenization](../foundations/homogenization.md),
-[Grid Discretization](../foundations/discretization.md) and
+[Grid Discretization](../foundations/discretization.mdx) and
 [Frequency-Space Operators](../foundations/operators.md).
 
 ## 1. The cell problem
@@ -311,7 +311,7 @@ there it is built into the operator.
 
 The gradient and the divergence each contain a single factor $i\boldsymbol\xi$, an odd power. The
 operator therefore needs the Nyquist rule of the
-[discretization page](../foundations/discretization.md#5-the-nyquist-frequency):
+[discretization page](../foundations/discretization.mdx#5-the-nyquist-frequency):
 `solve_displacement_based` passes the frequencies through `nyquist_safe_xi` first.
 
 At $\boldsymbol\xi = 0$, and at the zeroed Nyquist bins, the matrix $\hat K_0$ is zero and cannot
