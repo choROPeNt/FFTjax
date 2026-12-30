@@ -5,7 +5,7 @@ import prismGithubDimmed from './src/theme/prismGithubDimmed.js';
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'FFTjax',
-  tagline: 'Fully differentiable, GPU-accelerated FFT-based homogenization in JAX, from voxel microstructures to structure–property relationships',
+  tagline: 'Fully differentiable, GPU-accelerated FFT-based homogenization in JAX\nfrom voxel microstructures to process–structure–property relationships',
   favicon: 'img/fftjax_icon.png',
 
   future: {

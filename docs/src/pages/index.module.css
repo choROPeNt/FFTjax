@@ -37,6 +37,21 @@
   z-index: 1;
 }
 
+.heroInner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.heroLogo {
+  display: block;
+  width: 260px;
+  max-width: 100%;
+  height: auto;
+  flex-shrink: 0;
+}
+
 /* the container, and with it the card grid, is wider on large screens */
 @media (min-width: 1440px) {
   .heroBanner {
@@ -49,6 +64,12 @@
     padding: 2rem;
     margin: 1rem auto 2rem;
     border-radius: 16px;
+  }
+  .heroInner {
+    gap: 1rem;
+  }
+  .heroLogo {
+    width: 180px;
   }
 }
 .workflowImage {

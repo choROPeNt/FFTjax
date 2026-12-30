@@ -58,7 +58,7 @@ cd FFTjax
 pip install -e .
 ```
 
-GPU (CUDA), TPU, and AMD (ROCm) install variants, plus a smoke test to verify the install, are in
+GPU (CUDA 12 or 13), TPU, AMD (ROCm), and Apple GPU (MPS, experimental) install variants, plus a smoke test to verify the install, are in
 the [Getting Started guide](https://choROPeNt.github.io/FFTjax/documentation/installation).
 
 A minimal example — solving mechanical equilibrium on a two-phase composite RVE under a prescribed

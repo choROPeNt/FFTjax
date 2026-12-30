@@ -36,8 +36,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-cuda = ["jax[cuda13]"]
+cuda = ["jax[cuda13]"]          # same as cuda13
+cuda12 = ["jax[cuda12]"]
+cuda13 = ["jax[cuda13]"]
 tpu = ["jax[tpu]"]
+mps = ["jax-mps"]                # experimental Apple GPU backend, pins jax 0.11
 benchmark = ["pyfftw"]          # FFTW3 column of benchmark/benchmark_set_freq_sweep.py
 
 [project.urls]

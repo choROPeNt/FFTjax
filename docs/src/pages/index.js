@@ -38,11 +38,27 @@ function HomepageHeader() {
   const {siteConfig} = useDocusaurusContext();
   return (
     <header className={clsx('hero hero--primary', styles.heroBanner)}>
-      <div className="container">
-        <Heading as="h1" className="hero__title">
-          {siteConfig.title}
-        </Heading>
-        <p className="hero__subtitle">{siteConfig.tagline}</p>
+      <div className={clsx('container', styles.heroInner)}>
+        {/* animated logo; the assembled still for prefers-reduced-motion */}
+        <picture>
+          <source
+            srcSet={useBaseUrl('/img/fftjax_logo_assembled.png')}
+            media="(prefers-reduced-motion: reduce)"
+          />
+          <img
+            className={styles.heroLogo}
+            src={useBaseUrl('/img/fftjax_logo_assembling.gif')}
+            width="514"
+            height="443"
+            alt="FFTjax logo assembling from voxels"
+          />
+        </picture>
+        <div>
+          <Heading as="h1" className="hero__title">
+            {siteConfig.title}
+          </Heading>
+          <p className="hero__subtitle" style={{whiteSpace: 'pre-line'}}>{siteConfig.tagline}</p>
+        </div>
       </div>
     </header>
   );
@@ -55,7 +71,7 @@ export default function Home() {
   return (
     <Layout
       title={siteConfig.title}
-      description={siteConfig.tagline}>
+      description={siteConfig.tagline.replace('\n', ' ')}>
       <HomepageHeader />
       <main>
         <CardGrid cards={CARDS} />

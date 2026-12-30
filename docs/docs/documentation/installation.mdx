@@ -26,6 +26,13 @@ export const GoogleIcon = () => (
   </svg>
 );
 
+export const AppleIcon = () => (
+  <svg role="img" viewBox="0 0 24 24" width="0.9em" height="0.9em" fill="currentColor">
+    <title>Apple</title>
+    <path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701" />
+  </svg>
+);
+
 export const TabIcon = ({children}) => (
   <span style={{display: 'inline-flex', alignItems: 'center', gap: '0.4em'}}>{children}</span>
 );
@@ -53,7 +60,13 @@ pip install -e .
 ```bash
 git clone https://github.com/choROPeNt/FFTjax.git
 cd FFTjax
-pip install -e ".[cuda]"
+pip install -e ".[cuda]"      # CUDA 13, same as ".[cuda13]"
+```
+
+For CUDA 12, which JAX still supports, install the `cuda12` extra instead:
+
+```bash
+pip install -e ".[cuda12]"
 ```
 
 :::caution[Linux only]
@@ -98,10 +111,30 @@ the smoke test below before relying on it.
 :::
 
   </TabItem>
+  <TabItem value="mps" label={<TabIcon><AppleIcon /> Apple GPU (MPS)</TabIcon>}>
+
+```bash
+git clone https://github.com/choROPeNt/FFTjax.git
+cd FFTjax
+pip install -e ".[mps]"
+```
+
+:::caution[Experimental, JAX 0.11 only]
+[`jax-mps`](https://github.com/tillahoffmann/jax-mps) is a third-party, experimental JAX backend for
+Apple Silicon GPUs, and not all of JAX is supported on it. It works only with JAX 0.11 (`jax` and
+`jaxlib` `>=0.11.0,<0.12`, which `jax-mps` pins) and needs Python 3.12 or later. Select it
+with `JAX_PLATFORMS=mps`.
+
+Metal has no `float64`, so set `JAX_ENABLE_X64=0` in the environment as well; the CG tolerances
+tuned for `float64` may then need loosening. This path has not been tested with FFTjax. Verify with the smoke test below before relying on it; the
+CPU install is the supported way to run on a Mac.
+:::
+
+  </TabItem>
 </Tabs>
 
-The `cuda` and `tpu` extras are defined in [`pyproject.toml`](https://github.com/choROPeNt/FFTjax/blob/main/pyproject.toml)
-as `jax[cuda12]` and `jax[tpu]`, respectively, so the accelerator-specific `jaxlib` build is
+The `cuda` (= `cuda13`), `cuda12`, `tpu` and `mps` extras are defined in [`pyproject.toml`](https://github.com/choROPeNt/FFTjax/blob/main/pyproject.toml)
+as `jax[cuda13]`, `jax[cuda12]`, `jax[tpu]` and `jax-mps`, respectively, so the accelerator-specific `jaxlib` build is
 resolved and installed directly, rather than installing the CPU build first and upgrading it
 to the target backend afterward.
 
@@ -157,7 +190,7 @@ python -c "import fftjax.utils.precision, jax, jax.numpy as jnp; print(jax.defau
 
 :::tip[GPU/TPU install]
 On a GPU or TPU machine, `jax.devices()` above should list an accelerator, not `CpuDevice`. If it
-still shows CPU after installing the `cuda`/`tpu` extra, JAX likely fell back silently — check
+still shows CPU after installing a `cuda`/`tpu` extra, JAX likely fell back silently — check
 `pip show jaxlib` matches the accelerator build.
 :::
 
