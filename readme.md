@@ -27,7 +27,7 @@
 
 ## What is FFTjax?
 
-FFT-based homogenization of periodic microstructures in JAX: fully differentiable, GPU-accelerated, and split across multiple GPUs or CPU cores by domain decomposition. Built to compute structure–property relationships in active-learning loops.
+FFT-based homogenization of periodic microstructures in JAX: fully differentiable, GPU-accelerated, and split across multiple GPUs or CPU cores by domain decomposition. Built to compute process–structure–property relationships in active-learning loops.
 
 FFTjax is inspired by classical FFT homogenization codes such as FFTMAD and rebuilt in JAX. It solves mechanical, thermal and multi-physics problems on voxelized periodic unit cells with spectral methods.
 
@@ -37,7 +37,7 @@ Built for modern computational mechanics, FFTjax bridges:
 - ⚙️ JIT-compiled, hardware-accelerated execution
 - 🧩 Domain decomposition across multiple GPUs or CPU cores
 - 🔁 End-to-end automatic differentiation
-- 🧠 Structure–property relationships and active learning
+- 🧠 Process–structure–property relationships and active learning
 - 🎯 Inverse material calibration
 - 📊 Bayesian optimization & uncertainty quantification
 
