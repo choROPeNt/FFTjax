@@ -301,9 +301,9 @@ def _read_appended_array(
     return np.frombuffer(raw, dtype=bo + _VTK_DTYPE[vtk_type], count=n_bytes // np.dtype(bo + _VTK_DTYPE[vtk_type]).itemsize, offset=payload_start)
 
 
-# TexGen exports vary the fiber-direction CellData array's name by version;
-# both are the same per-voxel unit tangent, so either is accepted.
-_ORIENTATION_FIELD_NAMES = ('YarnTangent', 'Orientation')
+# Fiber-direction CellData arrays of TexGen exports, first match wins: the local
+# direction (follows changes of the yarn section), else the centreline tangent.
+_ORIENTATION_FIELD_NAMES = ('Orientation', 'YarnTangent')
 
 
 def _da_array(
@@ -555,7 +555,7 @@ class SimulationReader:
     Geometry and optional pre-crack state from any supported format, chosen by suffix.
 
     ``phase_key``/``orientation_key`` name the fields in .h5/.xdmf/.vti/.npz
-    (.vtu derives both from YarnIndex/YarnTangent; .npz also accepts the
+    (.vtu derives both from YarnIndex and Orientation, else YarnTangent; .npz also accepts the
     legacy "orientations"). L/dx only apply to .npy and bare .h5.
 
         >>> n, L, phase, orientations, yarn_index, vf, d_init, H_init = SimulationReader(path).read()
