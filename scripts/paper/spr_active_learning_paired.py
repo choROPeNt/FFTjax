@@ -227,8 +227,9 @@ class Pool:
     """Runs jobs (case, index) as processes, each on the next free GPU."""
 
     def __init__(self, sim: Path, perm: Path, out: Path, gpus: list[str], workers: int, log_level: str | None,
-                 fracture_precision: str = "float64"):
+                 fracture_precision: str = "float64", permeation: bool = True):
         self.sim, self.perm, self.out, self.log_level = sim, perm, out, log_level
+        self.permeation = permeation
         self.single = fracture_precision == "float32"
         self.workers = workers
         self.slots: queue.Queue = queue.Queue()
@@ -260,7 +261,7 @@ class Pool:
                 if case == "cure" and not (self.out / case / f"sve_{k:04d}" / "cure_state.npz").exists():
                     cmds.append((sim + ["--cure-only", "--overwrite"], {"JAX_ENABLE_X64": "1"}))
                 cmds.append((sim + (["--reuse-cure"] if case == "cure" else []), {"JAX_ENABLE_X64": "0"}))
-        if read_permeation(self.out, case, k) is None:
+        if self.permeation and read_permeation(self.out, case, k) is None:
             cmds.append(([sys.executable, "-u", str(PERMEATION), str(self.perm), *flag, "--indices", str(k),
                           "--every", str(10 ** 9), "--every-post", str(10 ** 9), "--tag", PERM_TAG], {}))
         t0 = time.perf_counter()
@@ -420,7 +421,13 @@ def main() -> int:
     p.add_argument("--fracture-precision", choices=("float64", "float32"), default="float64",
                    help="float32: fracture in single precision (about 3 times faster on the GPU); the cure "
                         "before it and the permeation stay in float64 (default float64)")
+    p.add_argument("--permeation", action=argparse.BooleanOptionalAction, default=True,
+                   help="--no-permeation: cure and fracture only, no logP targets and no crack class for the "
+                        "new SVEs (take logP out of --acquire); a later run without it adds the permeation "
+                        "of every SVE that lacks it")
     args = p.parse_args()
+    if not args.permeation and any("logP" in t for t in args.acquire):
+        p.error("--no-permeation: --acquire must not hold a logP target")
     sys.stdout.reconfigure(line_buffering=True)  # type: ignore[union-attr]
 
     cfg = yaml.safe_load(args.config.read_text())
@@ -451,7 +458,7 @@ def main() -> int:
     sim, perm = write_configs(args.config, out, args)
     gpus = args.gpus.split(",") if args.gpus else detect_gpus()
     workers = args.workers or max(1, len(gpus))
-    pool = Pool(sim, perm, out, gpus, workers, args.log_level, args.fracture_precision)
+    pool = Pool(sim, perm, out, gpus, workers, args.log_level, args.fracture_precision, args.permeation)
     print(f"Pool   : {len(X)} SVEs, inputs {names}, kernel {args.kernel}  -> {out}")
     print(f"Jobs   : {workers} at a time on GPUs {gpus or '- (none found)'}; cases {CASES}")
     print(f"Targets: {', '.join(TARGETS)}; acquisition on {args.acquire}")
