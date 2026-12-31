@@ -139,7 +139,7 @@ export default function FourierExplorer() {
       </div>
       <div className={styles.panels}>
         <figure className={styles.panel}>
-          <figcaption>Real space: indicator χ(x)</figcaption>
+          <figcaption>Real space: indicator function <b>I</b>(<b>x</b>)</figcaption>
           <canvas ref={realRef} width={N} height={N} className={`${styles.canvas} ${styles.grab}`}
                   onPointerDown={(e) => { dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); drag(e); }}
                   onPointerMove={drag} onPointerUp={() => { dragging.current = false; }}
@@ -164,7 +164,7 @@ export default function FourierExplorer() {
         </figure>
       </div>
       <div className={styles.meta}>
-        Grid {N} × {N}. Mean of χ, the coefficient at k = 0: {re[0].toFixed(3)}, the volume fraction of the inclusion.
+        Grid {N} × {N}. Mean of <b>I</b>, the coefficient at k = 0: {re[0].toFixed(3)}, the volume fraction of the inclusion.
       </div>
     </div>
   );

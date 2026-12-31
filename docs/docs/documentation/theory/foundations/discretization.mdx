@@ -115,7 +115,7 @@ for all voxels at once, in the ordering of `jax.numpy.fft.fftn`.
 ### A microstructure in Fourier space
 
 The figure below does this for the simplest microstructure there is, one inclusion in a periodic
-cell. Left is the indicator $\chi(\mathbf{x})$, 1 in the inclusion and 0 in the matrix. In the
+cell. Left is the indicator function $\mathbf{I}(\mathbf{x})$, 1 in the inclusion and 0 in the matrix. In the
 middle are the magnitudes of its Fourier coefficients, one pixel per wave, with $k = 0$ at the
 center. Right is the sum of the waves inside the cutoff only.
 
@@ -134,6 +134,13 @@ Things to try:
   phase of each coefficient, the magnitude stays.
 - **Switch to the square or the ellipse.** The spectrum is wide across a narrow feature and
   narrow along a long one, and straight edges show up as lines normal to them.
+
+In the PDE solve a map like this one is all that passes through Fourier space. A field is transformed,
+each coefficient is multiplied by the value of the operator at its frequency, a derivative
+$i\boldsymbol\xi$ or the [Green's operator](operators.md#4-how-the-operators-are-stored-and-applied),
+and the result is transformed back. The indicator $\mathbf{I}(\mathbf{x})$ itself stays in real
+space, where it selects the stiffness of each voxel. No system matrix is assembled, the solver
+is [matrix-free](iterative-solvers.md#1-operators-in-place-of-matrices).
 
 ### Why this is useful: derivatives become products
 
