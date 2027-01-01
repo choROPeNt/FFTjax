@@ -145,6 +145,11 @@ and the result is transformed back. The indicator $\mathbf{I}(\mathbf{x})$ itsel
 space, where it selects the stiffness of each voxel. No system matrix is assembled, the solver
 is [matrix-free](iterative-solvers.md#1-operators-in-place-of-matrices).
 
+The cutoff in the figure is only an illustration. The solver keeps all $n$ waves per direction,
+with no cutoff. It stores half of them, since the other half is the complex conjugate, and
+treats only two specially: the mean $k = 0$, which is prescribed, and the Nyquist wave of
+section 5.
+
 ### Why this is useful: derivatives become products
 
 Differentiating a wave only multiplies it by a constant:
