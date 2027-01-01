@@ -210,7 +210,7 @@ def _displacement(eps: jnp.ndarray, eps_bar: jnp.ndarray, grid_n: tuple, grid_L:
     Nv       = int(np.prod(grid_n))
 
     grid_dx = tuple(Li / ni for Li, ni in zip(grid_L, grid_n))
-    xi_flat = build_freq_grid(grid_n, grid_L)
+    xi_flat = build_freq_grid(grid_n, grid_L, full=True)
 
     xi_sq = jnp.sum(xi_flat ** 2, axis=0)
     safe  = xi_sq > 0

@@ -44,7 +44,7 @@ q = np.linspace(0.0, np.pi, 200)
 n2 = (16, 16, 1)
 L = (1.0, 1.0, 1.0 / 16)
 h = tuple(Li / ni for Li, ni in zip(L, n2))
-xi_eff = np.asarray(build_willot_freq(build_freq_grid(n2, L), h))
+xi_eff = np.asarray(build_willot_freq(build_freq_grid(n2, L, full=True), h))
 mag = np.fft.fftshift((np.sqrt((xi_eff**2).sum(0)) * h[0]).reshape(n2[:2]))
 
 fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.3), constrained_layout=True)
@@ -70,7 +70,7 @@ save_figure(fig, OUT / "discretization_frequencies.png", dpi=200)
 # Spectral derivative of a real field on an even grid: imaginary garbage unless Nyquist is zeroed.
 n1, L1 = (8,), (1.0,)
 f = jnp.asarray(np.random.default_rng(0).standard_normal(8))
-xi = build_freq_grid(n1, L1)
+xi = build_freq_grid(n1, L1, full=True)
 for name, x in (("raw xi", xi), ("nyquist_safe_xi", nyquist_safe_xi(xi, n1))):
     df = jnp.fft.ifft(1j * x[0] * jnp.fft.fft(f))
     print(f"{name:16s} max |Im df/dx| = {float(jnp.abs(df.imag).max()):.3e}")

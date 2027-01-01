@@ -77,9 +77,9 @@ def test_green_operator_self_adjoint(scheme):
     dx = tuple(Li / ni for Li, ni in zip(L, n))
     op = GreenOperatorBasic(n, L, 60.0, 30.0) if scheme == "basic" else GreenOperatorWillot(n, L, 60.0, 30.0, dx)
     rng = np.random.default_rng(0)
-    Nv = int(np.prod(n))
-    x = jnp.asarray(rng.normal(size=(3, 3, Nv)))
-    y = jnp.asarray(rng.normal(size=(3, 3, Nv)))
+    Nh = op.n_hat.shape[-1]   # Fourier-space operator: half-spectrum bins
+    x = jnp.asarray(rng.normal(size=(3, 3, Nh)))
+    y = jnp.asarray(rng.normal(size=(3, 3, Nh)))
     lhs, rhs = jnp.sum(op(x) * y), jnp.sum(x * op.T(y))
     assert abs(lhs - rhs) / abs(lhs) < 1e-10
 

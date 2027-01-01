@@ -11,11 +11,12 @@ from __future__ import annotations
 import jax.numpy as jnp
 
 from fftjax.operators.base import LinearOperator
+from fftjax.operators.fft import irfftn_flat, rfftn_flat
 
 
 class Gamma0Operator(LinearOperator):
     """
-    ``x -> ifftn(green_op(fftn(x)))`` on a (3, 3, Nv) field over grid ``n``,
+    ``x -> irfftn(green_op(rfftn(x)))`` on a (3, 3, Nv) field over grid ``n``,
     one device. Self-adjoint. The domain-decomposed solvers apply the Green
     operator per slab under ``shard_map`` instead.
     """
@@ -24,17 +25,9 @@ class Gamma0Operator(LinearOperator):
         self.n = n
         self.green_op = green_op
 
-    def _fft(self, x: jnp.ndarray) -> jnp.ndarray:
-        s = x.shape
-        return jnp.fft.fftn(x.reshape(s[:-1] + self.n), axes=(-3, -2, -1)).reshape(s)
-
-    def _ifft(self, x: jnp.ndarray) -> jnp.ndarray:
-        s = x.shape
-        return jnp.fft.ifftn(x.reshape(s[:-1] + self.n), axes=(-3, -2, -1)).real.reshape(s)
-
     def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
         """x, result: (3, 3, Nv) real-space field."""
-        return self._ifft(self.green_op(self._fft(x)))
+        return irfftn_flat(self.green_op(rfftn_flat(x, self.n)), self.n)
 
     @property
     def T(self) -> LinearOperator:

@@ -30,7 +30,7 @@ import jax
 import jax.numpy as jnp
 
 from fftjax.operators.green import nyquist_safe_xi
-from fftjax.solvers.slabs import Slab, run_on_slabs
+from fftjax.solvers.slabs import Slab, Spectral, run_on_slabs
 from fftjax.solvers.types import EllipticSolution, SolveStatus
 
 
@@ -56,7 +56,7 @@ def solve_backward_euler_step(
     n         : grid shape (static)
     K_field   : (3, 3, Nv) conductivity or diffusivity
     capacity  : (Nv,) storage capacity c (rho c_p, or 1 for diffusion)
-    xi_flat   : (3, Nv) frequencies
+    xi_flat   : (3, Nh) frequencies
     grad_bar  : (3,) macroscopic gradient, constant over the step
     u_prev    : (Nv,) periodic part u' at the start of the step
     dt        : step size
@@ -114,7 +114,7 @@ def solve_backward_euler_step(
 
     args = (K_field, capacity, iq, nyquist, u_prev, source)
     return run_on_slabs(step, n, n_devices, args,
-                        in_ndims=(3, 1, 2, 1, 1, 1), out_ndims=(1, 2, 2, 2, None))
+                        in_ndims=(3, 1, Spectral(2), Spectral(1), 1, 1), out_ndims=(1, 2, 2, 2, None))
 
 
 @partial(jax.jit, static_argnames=("n", "n_devices"))
@@ -134,7 +134,8 @@ def gradient_and_flux(
         grad = grad_bar[:, None] + delta
         return grad, -jnp.einsum('ijm,jm->im', K, grad), delta
 
-    return run_on_slabs(fields, n, n_devices, (K_field, iq, u), in_ndims=(3, 2, 1), out_ndims=(2, 2, 2))
+    return run_on_slabs(fields, n, n_devices, (K_field, iq, u), in_ndims=(3, Spectral(2), 1),
+                        out_ndims=(2, 2, 2))
 
 
 class BackwardEulerScalarSolver:

@@ -18,8 +18,9 @@ from jax.sharding import PartitionSpec as P
 
 from fftjax.materialmodels.stiffness import StiffnessField, as_stiffness
 from fftjax.operators.fft_distributed import (
-    AXIS, choose_device_count, pfft3d_flat, pifft3d_flat, shard_x_slabs, x_slab_shard_map, x_slab_spec,
+    AXIS, choose_device_count, pfft3d_flat, pifft3d_flat, shard_x_slabs, spectral_slabs, x_slab_shard_map, x_slab_spec,
 )
+from fftjax.operators.fft import irfftn_flat, rfftn_flat
 from fftjax.operators.green import nyquist_safe_xi
 from fftjax.solvers.elliptic.base import EllipticSolver
 from fftjax.solvers.elliptic.vector.mixed_bc import (
@@ -51,7 +52,7 @@ def solve_displacement_based(
     ----------
     n           : grid shape (static)
     C_field     : StiffnessField or (3, 3, 3, 3, Nv) tangent stiffness
-    xi_flat     : (3, Nv) frequencies (operators.green.build_freq_grid)
+    xi_flat     : (3, Nh) frequencies (operators.green.build_freq_grid)
     eps_bar     : (3, 3) macroscopic strain; stress-controlled entries ignored
     control     : (3, 3) static 0/1 mask, 1 = stress-controlled
     stress_goal : (3, 3) target stress, stress-controlled entries only
@@ -84,7 +85,7 @@ def solve_displacement_based(
         if C0 is None:
             C0 = C.mean()
         out = _solve_displacement_based_sharded(
-            n, C.shard(resolved_n_devices), shard_x_slabs(xi_flat, resolved_n_devices),
+            n, C.shard(resolved_n_devices), xi_flat,
             eps_bar, control, stress_goal, toler_lin, maxiter_lin, C0, resolved_n_devices,
             shard_x_slabs(u0, resolved_n_devices), free0,
         )
@@ -108,12 +109,10 @@ def _solve_displacement_based_local(n, C_field, xi_flat, eps_bar, control, stres
     iq = 1j * nyquist_safe_xi(xi_flat, n)
 
     def fft_(x):
-        s = x.shape
-        return jnp.fft.fftn(x.reshape(s[:-1] + n), axes=(-3, -2, -1)).reshape(s)
+        return rfftn_flat(x, n)
 
     def ifft_(x):
-        s = x.shape
-        return jnp.fft.ifftn(x.reshape(s[:-1] + n), axes=(-3, -2, -1)).real.reshape(s)
+        return irfftn_flat(x, n)
 
     def unpack(x_flat):
         du = x_flat[: 3 * Nv].reshape(3, Nv)
@@ -276,7 +275,7 @@ def _solve_displacement_based_sharded(n, C_field, xi_flat, eps_bar, control, str
         solve_local, n_devices,
         in_specs=(C_field.partition_spec(), x_slab_spec(2), P(), x_slab_spec(2), P()),
         out_specs=(x_slab_spec(3), x_slab_spec(3), x_slab_spec(3), P(), P(), x_slab_spec(2)),
-    )(C_field, xi_safe, C0_ref, u0, free0)
+    )(C_field, spectral_slabs(xi_safe, n, n_devices), C0_ref, u0, free0)
 
 
 @final

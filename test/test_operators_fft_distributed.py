@@ -30,7 +30,8 @@ import jax.numpy as jnp
 
 from jax.sharding import PartitionSpec as P
 
-from fftjax.operators.fft_distributed import AXIS, pfft3d, pifft3d, x_slab_shard_map
+from fftjax.operators.fft import half_axis, rfftn_flat, spectral_shape
+from fftjax.operators.fft_distributed import AXIS, pfft3d_flat, pifft3d_flat, spectral_slabs, x_slab_shard_map
 from fftjax.solvers.slabs import run_on_slabs
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with
@@ -47,32 +48,69 @@ def _require_fake_devices():
         )
 
 
-def _on_slabs(fn, x):
-    """fn on each device's x-slab of a (nx, ny, nz) grid, under shard_map."""
-    return x_slab_shard_map(fn, N_DEVICES, in_specs=P(AXIS), out_specs=P(AXIS))(x)
+def _half(xh_full, n):
+    """Bins of a full spectrum (..., *n) that the half spectrum keeps."""
+    a = half_axis(n)
+    return jnp.take(xh_full, jnp.arange(n[a] // 2 + 1), axis=a - len(n))
 
 
-def test_pfft3d_matches_fftn():
+# 3-D (half axis z) and 2-D (half axis y, padded for the exchange).
+GRIDS = [N, (2 * N_DEVICES, 2 * N_DEVICES, 7), (2 * N_DEVICES, 3 * N_DEVICES, 1), (2 * N_DEVICES, 5 * N_DEVICES, 1)]
+
+
+def _fwd(x, n):
+    """Flat sharded spectrum of a real (*n) grid: the devices' y-slabs one after the other."""
+    n_local = (n[0] // N_DEVICES,) + n[1:]
+    return x_slab_shard_map(lambda s: pfft3d_flat(s, n_local, AXIS), N_DEVICES,
+                            in_specs=P(AXIS), out_specs=P(AXIS))(x.ravel())
+
+
+def _inv(xh_flat, n):
+    n_local = (n[0] // N_DEVICES,) + n[1:]
+    return x_slab_shard_map(lambda s: pifft3d_flat(s, n_local, AXIS), N_DEVICES,
+                            in_specs=P(AXIS), out_specs=P(AXIS))(xh_flat)
+
+
+@pytest.mark.parametrize("n", GRIDS)
+def test_pfft3d_matches_fftn(n):
+    """The sharded spectrum is the half spectrum of fftn in the ``spectral_slabs`` order."""
     _require_fake_devices()
-    x = jnp.asarray(np.random.default_rng(0).standard_normal(N))
-    got = _on_slabs(lambda s: pfft3d(s, AXIS), x)
-    np.testing.assert_allclose(np.asarray(got), np.asarray(jnp.fft.fftn(x)), atol=1e-9, rtol=1e-9)
+    x = jnp.asarray(np.random.default_rng(0).standard_normal(n))
+    expected = spectral_slabs(_half(jnp.fft.fftn(x), n).ravel(), n, N_DEVICES)
+    got = np.asarray(_fwd(x, n))
+    assert got.shape == expected.shape
+    # The padded bins of a 2-D grid hold no data: compare where the reference has some.
+    data = np.asarray(spectral_slabs(jnp.arange(int(np.prod(spectral_shape(n)))), n, N_DEVICES))
+    first = np.unique(data, return_index=True)[1]
+    np.testing.assert_allclose(got[first], np.asarray(expected)[first], atol=1e-9, rtol=1e-9)
+    np.testing.assert_allclose(np.delete(got, first), 0.0, atol=1e-12)
 
 
-def test_pifft3d_matches_ifftn():
+@pytest.mark.parametrize("n", GRIDS)
+def test_pifft3d_inverts_fftn(n):
     _require_fake_devices()
-    rng = np.random.default_rng(1)
-    x = jnp.asarray(rng.standard_normal(N) + 1j * rng.standard_normal(N))
-    got = _on_slabs(lambda s: pifft3d(s, AXIS), x)
-    np.testing.assert_allclose(np.asarray(got), np.asarray(jnp.fft.ifftn(x)), atol=1e-9, rtol=1e-9)
+    x = jnp.asarray(np.random.default_rng(1).standard_normal(n))
+    xh = spectral_slabs(_half(jnp.fft.fftn(x), n).ravel(), n, N_DEVICES)
+    np.testing.assert_allclose(np.asarray(_inv(xh, n)), np.asarray(x).ravel(), atol=1e-9, rtol=1e-9)
 
 
-def test_round_trip_recovers_input():
+@pytest.mark.parametrize("n", GRIDS)
+def test_matches_single_device(n):
+    """Same bins as operators.fft on one device, and the round trip is the identity."""
     _require_fake_devices()
-    x = jnp.asarray(np.random.default_rng(2).standard_normal(N))
-    got = _on_slabs(lambda s: pifft3d(pfft3d(s, AXIS), AXIS), x)
-    np.testing.assert_allclose(np.asarray(got.real), np.asarray(x), atol=1e-9, rtol=1e-9)
-    np.testing.assert_allclose(np.asarray(got.imag), 0.0, atol=1e-9)
+    x = jnp.asarray(np.random.default_rng(2).standard_normal(n))
+    got = _fwd(x, n)
+    expected = spectral_slabs(rfftn_flat(x.ravel(), n), n, N_DEVICES)
+    data = np.asarray(spectral_slabs(jnp.arange(int(np.prod(spectral_shape(n)))), n, N_DEVICES))
+    first = np.unique(data, return_index=True)[1]
+    np.testing.assert_allclose(np.asarray(got)[first], np.asarray(expected)[first], atol=1e-9, rtol=1e-9)
+    np.testing.assert_allclose(np.asarray(_inv(got, n)), np.asarray(x).ravel(), atol=1e-12)
+
+
+def test_spectral_slabs_keeps_dc_first():
+    for n in GRIDS:
+        idx = spectral_slabs(jnp.arange(int(np.prod(spectral_shape(n)))), n, N_DEVICES)
+        assert int(idx[0]) == 0
 
 
 @pytest.mark.parametrize("n_devices", [1, N_DEVICES])
@@ -89,7 +127,9 @@ def test_run_on_slabs_fft_matches_fftn(n_devices):
         return vh, slab.ifft(vh)
 
     xh, back = run_on_slabs(body, N, n_devices, (x,), in_ndims=(2,), out_ndims=(2, 2))
-    expected = jnp.fft.fftn(x.reshape(3, *N), axes=(-3, -2, -1)).reshape(3, Nv)
+    expected = _half(jnp.fft.fftn(x.reshape(3, *N), axes=(-3, -2, -1)), N).reshape(3, -1)
+    if n_devices > 1:
+        expected = spectral_slabs(expected, N, n_devices)
     np.testing.assert_allclose(np.asarray(xh), np.asarray(expected), atol=1e-9, rtol=1e-9)
     np.testing.assert_allclose(np.asarray(back), np.asarray(x), atol=1e-12)
     assert len(xh.sharding.device_set) == n_devices

@@ -110,7 +110,10 @@ frequency. Three of these waves deserve a name:
 
 In three dimensions the same holds per direction, and the frequency becomes a vector
 $\boldsymbol\xi = (\xi_x, \xi_y, \xi_z)$. `fftjax.operators.green.build_freq_grid(n, L)` returns it
-for all voxels at once, in the ordering of `jax.numpy.fft.fftn`.
+for all bins at once. The fields are real, so the solvers transform them with a real FFT and keep only
+half of the spectrum: along the last axis with more than one voxel the bins $k = 0, \dots, n/2$, as
+`jax.numpy.fft.rfftn` orders them. The other half is the complex conjugate and carries no new
+information. `build_freq_grid(n, L, full=True)` gives the full grid of `jax.numpy.fft.fftn`.
 
 ### A microstructure in Fourier space
 

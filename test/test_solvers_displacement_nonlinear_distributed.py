@@ -34,6 +34,9 @@ from fftjax.solvers.elliptic.vector.displacement_based_nonlinear import solve_di
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)
+if os.environ.get("GRID") == "2d":
+    # GRID=2d: one voxel thick, where the halved y axis is padded for the exchange.
+    N = (2 * N_DEVICES, 6 * N_DEVICES, 1)
 L = (1.0, 1.0, 1.0)
 TOLER_LIN = 1e-8
 MAXITER_LIN = 1000

@@ -41,6 +41,7 @@ import json
 import os
 import subprocess
 import time
+from functools import partial
 from typing import Any
 
 import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
@@ -63,7 +64,7 @@ OUT_PATH = "docs/static/data/{machine}/benchmark_set_freq.json"
 OOM_EXIT_CODE = 137
 THREADS = os.cpu_count() or 1
 
-build_freq_grid_jit = jax.jit(build_freq_grid, static_argnames=("n", "L"))
+build_freq_grid_jit = jax.jit(partial(build_freq_grid, full=True), static_argnames=("n", "L"))
 fftn_jit = jax.jit(jnp.fft.fftn)
 
 
@@ -115,7 +116,7 @@ def ready(x):
 
 def bench_freq(n) -> dict:
     np_ms, ref = time_ms(lambda: set_freq_np(n, L))
-    eager_ms, _ = time_ms(lambda: build_freq_grid(n, L), ready)
+    eager_ms, _ = time_ms(lambda: build_freq_grid(n, L, full=True), ready)
     compile_ms, _ = once_ms(lambda: build_freq_grid_jit(n, L), ready)
     jit_ms, out = time_ms(lambda: build_freq_grid_jit(n, L), ready)
     return {"numpy_ms": np_ms, "jax_eager_ms": eager_ms, "jax_jit_compile_ms": compile_ms,

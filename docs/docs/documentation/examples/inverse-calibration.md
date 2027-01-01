@@ -34,6 +34,7 @@ import numpy as np
 import optax
 
 from fftjax.generation.rve import make_random_composite_rve
+from fftjax.operators.fft import irfftn_flat, rfftn_flat
 from fftjax.operators.green import build_freq_grid, build_green_operator
 from fftjax.solvers.krylov.cg import cg_solve
 
@@ -57,12 +58,10 @@ def lame(E, nu):
 def stiffness(lam, mu):
     return (lam * jnp.einsum('ij,kl->ijkl', I2, I2)
             + mu * (jnp.einsum('ik,jl->ijkl', I2, I2) + jnp.einsum('il,jk->ijkl', I2, I2)))
-def fft_(x):
-    s = x.shape
-    return jnp.fft.fftn(x.reshape(s[:-1] + n), axes=(-3, -2, -1)).reshape(s)
+def fft_(x):    # real FFT, half spectrum: the layout of xi_flat
+    return rfftn_flat(x, n)
 def ifft_(x):
-    s = x.shape
-    return jnp.fft.ifftn(x.reshape(s[:-1] + n), axes=(-3, -2, -1)).real.reshape(s)
+    return irfftn_flat(x, n)
 
 # solve_elastic_diff rebuilds C_field, the reference-medium Green's operator,
 # and the Lippmann-Schwinger operator from scratch for a given E_matrix --

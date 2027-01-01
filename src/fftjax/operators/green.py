@@ -2,6 +2,8 @@
 
 import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
 
+from math import prod
+
 import jax
 import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
@@ -10,27 +12,35 @@ from jax.typing import ArrayLike
 from fftjax.materialmodels.stiffness import PhaseStiffness
 from fftjax.materialmodels.tensors import isotropic_equivalent_lame
 from fftjax.operators.base import LinearOperator
-from fftjax.operators.fft_distributed import shard_x_slabs, x_slab_spec
+from fftjax.operators.fft import half_axis, spectral_shape
+from fftjax.operators.fft_distributed import shard_x_slabs, spectral_slabs, x_slab_spec
 
 
 def build_freq_grid(
     n: tuple[int, ...],
     L: tuple[float, ...],
+    full: bool = False,
 ) -> jnp.ndarray:
     """
-    Angular frequencies ``xi_i = 2 pi k_i / L_i`` for ``jnp.fft.fftn``.
+    Angular frequencies ``xi_i = 2 pi k_i / L_i`` on the half spectrum of a
+    real field (``operators.fft``), the layout of all solver transforms.
 
     Parameters
     ----------
-    n : voxel counts per dimension
-    L : domain lengths per dimension
+    n    : voxel counts per dimension
+    L    : domain lengths per dimension
+    full : full spectrum instead, as ``jnp.fft.fftn`` orders it
 
     Returns
     -------
-    xi_flat : (len(n), Nv)
+    xi_flat : (len(n), Nh), or (len(n), Nv) for ``full``
     """
-    freqs = [jnp.fft.fftfreq(ni, d=Li / ni) * 2.0 * jnp.pi
-             for ni, Li in zip(n, L)]
+    freqs = [jnp.fft.fftfreq(ni, d=Li / ni) * 2.0 * jnp.pi for ni, Li in zip(n, L)]
+    if not full:
+        # The first bins of fftfreq, not rfftfreq: Nyquist keeps its negative sign,
+        # which the standard Green operator sees where two axes sit at Nyquist.
+        a = half_axis(n)
+        freqs[a] = freqs[a][: n[a] // 2 + 1]
     grids = jnp.meshgrid(*freqs, indexing='ij')
     return jnp.stack([g.ravel() for g in grids])
 
@@ -42,10 +52,11 @@ def nyquist_safe_xi(xi_flat: jnp.ndarray, n: tuple[int, ...]) -> jnp.ndarray:
     Needed by any operator with an odd power of xi (gradient, divergence): the
     Nyquist bin has no negative-frequency partner, so an imaginary factor there
     breaks Hermitian symmetry and corrupts the real-space result. The Green's
-    operators use even powers only and don't need it.
+    operators use even powers only and don't need it. ``xi_flat`` is on the half
+    spectrum of ``n`` or on the full one.
     """
-    idx   = [jnp.arange(ni) for ni in n]
-    grids = jnp.meshgrid(*idx, indexing="ij")
+    shape = tuple(n) if xi_flat.shape[-1] == prod(n) else spectral_shape(n)
+    grids = jnp.meshgrid(*[jnp.arange(m) for m in shape], indexing="ij")
     masks = [
         (g == ni // 2) if ni % 2 == 0 else jnp.zeros_like(g, dtype=bool)
         for ni, g in zip(n, grids)
@@ -72,7 +83,7 @@ def build_willot_freq(
 
     Parameters
     ----------
-    xi_flat : (ndim, Nv) frequencies from ``build_freq_grid``
+    xi_flat : (ndim, Nh) frequencies from ``build_freq_grid``
     dx      : (ndim,) voxel spacing
 
     Returns
@@ -110,7 +121,7 @@ def build_green_operator(
 
     Parameters
     ----------
-    xi_flat : (3, Nv) frequencies from ``build_freq_grid``
+    xi_flat : (3, Nh) frequencies from ``build_freq_grid``
     lam0, mu0 : reference Lame parameters
     scheme  : 'standard' (Moulinec-Suquet) or 'rotated' (Willot 2015; fewer
               Gibbs oscillations and no 45-degree bias, needs ``dx``)
@@ -118,7 +129,7 @@ def build_green_operator(
 
     Returns
     -------
-    G : (3, 3, 3, 3, Nv), zero at xi = 0
+    G : (3, 3, 3, 3, Nh), zero at xi = 0
     """
     if scheme == 'rotated':
         if dx is None:
@@ -160,7 +171,7 @@ def unit_frequencies(
 
     Returns
     -------
-    n_hat : (3, Nv)
+    n_hat : (3, Nh)
     """
     xi = build_freq_grid(n, L)
     if scheme == 'rotated':
@@ -179,7 +190,7 @@ def _sym_contractions(n_hat: jnp.ndarray, x: jnp.ndarray) -> jnp.ndarray:
 
 class FrequencyOperator(LinearOperator):
     """
-    Fourier-space operator ``x -> G(n_hat) : x`` on (3, 3, Nv) fields,
+    Fourier-space operator ``x -> G(n_hat) : x`` on (3, 3, Nh) half-spectrum fields,
     evaluated in closed form from ``n_hat`` (3 floats per voxel) instead of a
     stored (3, 3, 3, 3, Nv) tensor. Zero at DC. Self-adjoint.
 
@@ -202,8 +213,8 @@ class FrequencyOperator(LinearOperator):
         return self.tree_unflatten(aux, (n_hat,) + tuple(children[1:]))
 
     def shard(self, n_devices: int) -> "FrequencyOperator":
-        """``n_hat`` placed as x-slabs; scalar parameters replicated."""
-        return self.with_n_hat(shard_x_slabs(self.n_hat, n_devices))
+        """``n_hat`` placed as the y-slabs of the sharded spectrum (``spectral_slabs``); scalar parameters replicated."""
+        return self.with_n_hat(shard_x_slabs(spectral_slabs(self.n_hat, self.n, n_devices), n_devices))
 
     def partition_spec(self) -> "FrequencyOperator":
         """Same pytree with a PartitionSpec per leaf, for ``shard_map`` in_specs."""
@@ -211,7 +222,7 @@ class FrequencyOperator(LinearOperator):
         return self.tree_unflatten(aux, (x_slab_spec(2),) + (P(),) * (len(children) - 1))
 
     def dense(self) -> jnp.ndarray:
-        """(3, 3, 3, 3, Nv) tensor by applying to the unit basis; tests only."""
+        """(3, 3, 3, 3, Nh) tensor by applying to the unit basis; tests only."""
         Nv = self.n_hat.shape[-1]
         E = jnp.eye(9, dtype=self.n_hat.dtype).reshape(9, 3, 3)
         cols = jnp.stack([self(jnp.broadcast_to(e[..., None], (3, 3, Nv))) for e in E])
@@ -251,7 +262,7 @@ class GreenOperatorBasic(FrequencyOperator):
         self.n_hat = unit_frequencies(n, L, self.scheme)
 
     def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
-        """x, result: (3, 3, Nv) Fourier-space field."""
+        """x, result: (3, 3, Nh) Fourier-space field."""
         n_hat = self.n_hat
         s = _sym_contractions(n_hat, x)
         c = (self.lam0 + self.mu0) / (self.lam0 + 2.0 * self.mu0)

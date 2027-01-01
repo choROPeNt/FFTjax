@@ -42,6 +42,9 @@ from fftjax.solvers.parabolic.scalar import gradient_and_flux, solve_backward_eu
 
 # N[0] and N[1] must both be divisible by N_DEVICES -- scale the grid with it.
 N = (2 * N_DEVICES, 2 * N_DEVICES, 8)
+if os.environ.get("GRID") == "2d":
+    # GRID=2d: one voxel thick, where the halved y axis is padded for the exchange.
+    N = (2 * N_DEVICES, 6 * N_DEVICES, 1)
 L = (1.0, 1.0, 1.0)
 NV = int(np.prod(N))
 

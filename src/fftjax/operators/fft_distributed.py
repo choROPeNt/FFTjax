@@ -4,13 +4,16 @@ Slab-decomposed distributed 3-D FFT for splitting one RVE across devices.
 Real space is split along x into ``n_devices`` slabs (``n[0]`` and ``n[1]``
 divisible by ``n_devices``):
 
-1. local FFT along y, z
+1. local FFT along y, z (real-to-complex along z, or along y for ``nz = 1``)
 2. ``all_to_all``: x local, y split
 3. local FFT along x
-4. ``all_to_all`` back to the x-split layout
+
+The spectrum stays in y-slabs; the inverse runs the steps backwards, so a
+transform pair costs two exchanges. Fourier-space arrays (frequencies, Green
+operator) are brought into that layout once, by ``spectral_slabs``.
 
 ``pfft3d``/``pifft3d`` run under ``jax.shard_map`` (solvers.slabs) with the
-same ``axis_name``; complex in, complex out like ``jnp.fft.fftn``/``ifftn``.
+same ``axis_name``; real in, half spectrum out.
 """
 
 import fftjax.utils.precision  # noqa: F401 -- side effect: configures JAX (X64 off on TPU, no GPU prealloc)
@@ -23,6 +26,7 @@ import numpy as np
 from jax import lax
 from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
 
+from fftjax.operators.fft import spectral_shape
 from fftjax.utils.devices import device_cap
 
 AXIS = "i"
@@ -85,37 +89,66 @@ def _transpose_y_to_x(x: jnp.ndarray, axis_name: str) -> jnp.ndarray:
     return lax.all_to_all(x, axis_name, split_axis=split_axis, concat_axis=concat_axis, tiled=True)
 
 
+def _pad_y(x: jnp.ndarray, pad: int) -> jnp.ndarray:
+    return jnp.pad(x, [(0, 0)] * (x.ndim - 2) + [(0, pad), (0, 0)]) if pad else x
+
+
+def spectral_slabs(a: jnp.ndarray, n: tuple[int, ...], n_devices: int) -> jnp.ndarray:
+    """
+    Half-spectrum array ``(*lead, Nh)`` in ``build_freq_grid`` order, reordered
+    so that its x-slab sharding hands each device the y-slab ``pfft3d`` leaves
+    it with: block d holds ``(kx, ky of device d, kz)``. Flat index 0 stays DC.
+
+    For ``nz = 1`` the halved y axis is padded to a multiple of the device
+    count by repeating the last bin (finite values; the data there is zero).
+    """
+    if n_devices == 1:
+        return a
+    lead, (mx, my, mz) = a.shape[:-1], spectral_shape(tuple(n))
+    g = a.reshape(lead + (mx, my, mz))
+    pad = -my % n_devices
+    if pad:
+        g = jnp.pad(g, [(0, 0)] * len(lead) + [(0, 0), (0, pad), (0, 0)], mode="edge")
+    g = g.reshape(lead + (mx, n_devices, -1, mz))
+    return jnp.moveaxis(g, -3, -4).reshape(lead + (-1,))
+
+
 def pfft3d(x_local: jnp.ndarray, axis_name: str) -> jnp.ndarray:
-    """Forward 3-D FFT of one ``(..., nx_local, ny, nz)`` slab."""
-    xh = jnp.fft.fft(x_local, axis=-2)
-    xh = jnp.fft.fft(xh, axis=-1)
-    xh = _transpose_x_to_y(xh, axis_name)
-    xh = jnp.fft.fft(xh, axis=-3)
-    xh = _transpose_y_to_x(xh, axis_name)
-    return xh
+    """
+    Forward 3-D FFT of one real ``(..., nx_local, ny, nz)`` x-slab. The result
+    stays a y-slab of the half spectrum, ``(..., nx, ny / d, nz // 2 + 1)``:
+    no exchange back, Fourier-space arrays are laid out to match (``spectral_slabs``).
+
+    For ``nz = 1`` the y axis is the halved one, zero-padded to a multiple of
+    the device count d before it is split: ``(..., nx, ceil((ny // 2 + 1) / d), 1)``.
+    """
+    nz = x_local.shape[-1]
+    if nz > 1:
+        xh = jnp.fft.fft(jnp.fft.rfft(x_local, axis=-1), axis=-2)
+    else:
+        xh = jnp.fft.rfft(x_local, axis=-2)
+        xh = _pad_y(xh, -xh.shape[-2] % lax.axis_size(axis_name))
+    return jnp.fft.fft(_transpose_x_to_y(xh, axis_name), axis=-3)
 
 
-def pifft3d(xhat_local: jnp.ndarray, axis_name: str) -> jnp.ndarray:
-    """Inverse of ``pfft3d``; complex result."""
-    x = jnp.fft.ifft(xhat_local, axis=-2)
-    x = jnp.fft.ifft(x, axis=-1)
-    x = _transpose_x_to_y(x, axis_name)
-    x = jnp.fft.ifft(x, axis=-3)
-    x = _transpose_y_to_x(x, axis_name)
-    return x
+def pifft3d(xhat_local: jnp.ndarray, n_local: tuple[int, ...], axis_name: str) -> jnp.ndarray:
+    """Inverse of ``pfft3d``; real x-slab ``(..., *n_local)``. The real transform comes last."""
+    ny, nz = n_local[-2:]
+    x = _transpose_y_to_x(jnp.fft.ifft(xhat_local, axis=-3), axis_name)
+    if nz > 1:
+        return jnp.fft.irfft(jnp.fft.ifft(x, axis=-2), n=nz, axis=-1)
+    return jnp.fft.irfft(x[..., : ny // 2 + 1, :], n=ny, axis=-2)
 
 
 def pfft3d_flat(x_local_flat: jnp.ndarray, n_local: tuple[int, ...], axis_name: str) -> jnp.ndarray:
-    """``pfft3d`` on a flat ``(*lead, Nv_local)`` slab with local grid shape ``n_local``."""
-    s = x_local_flat.shape
-    xg = x_local_flat.reshape(s[:-1] + n_local)
-    xh = pfft3d(xg, axis_name)
-    return xh.reshape(s)
+    """``pfft3d`` on a flat ``(*lead, Nv_local)`` slab with local grid shape ``n_local``; ``(*lead, Nh_local)``."""
+    lead = x_local_flat.shape[:-1]
+    return pfft3d(x_local_flat.reshape(lead + tuple(n_local)), axis_name).reshape(lead + (-1,))
 
 
 def pifft3d_flat(xhat_local_flat: jnp.ndarray, n_local: tuple[int, ...], axis_name: str) -> jnp.ndarray:
-    """Inverse of ``pfft3d_flat``; real result."""
-    s = xhat_local_flat.shape
-    xg = xhat_local_flat.reshape(s[:-1] + n_local)
-    x = pifft3d(xg, axis_name)
-    return x.real.reshape(s)
+    """Inverse of ``pfft3d_flat``; real ``(*lead, Nv_local)``."""
+    lead = xhat_local_flat.shape[:-1]
+    nx = n_local[0] * lax.axis_size(axis_name)
+    xg = xhat_local_flat.reshape(lead + (nx, -1, spectral_shape(tuple(n_local))[-1]))
+    return pifft3d(xg, tuple(n_local), axis_name).reshape(lead + (-1,))

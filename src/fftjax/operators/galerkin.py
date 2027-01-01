@@ -27,13 +27,13 @@ def build_galerkin_projection_operator(
 
     Parameters
     ----------
-    xi_flat : (3, Nv) frequencies from build_freq_grid
+    xi_flat : (3, Nh) frequencies from build_freq_grid
     scheme  : 'standard' or 'rotated' (as build_green_operator)
     dx      : voxel spacing, required for 'rotated'
 
     Returns
     -------
-    G : (3, 3, 3, 3, Nv), zero at xi = 0
+    G : (3, 3, 3, 3, Nh), zero at xi = 0
     """
     if scheme == 'rotated':
         if dx is None:
@@ -72,7 +72,7 @@ class GalerkinProjector(FrequencyOperator):
         self.n_hat = unit_frequencies(n, L, scheme)
 
     def __call__(self, x: jnp.ndarray) -> jnp.ndarray:
-        """x, result: (3, 3, Nv) Fourier-space field."""
+        """x, result: (3, 3, Nh) Fourier-space field."""
         n_hat = self.n_hat
         s = _sym_contractions(n_hat, x)
         nxn = jnp.sum(n_hat[:, None] * x * n_hat[None, :], axis=(0, 1))

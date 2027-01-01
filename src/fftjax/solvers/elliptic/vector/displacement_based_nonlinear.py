@@ -25,7 +25,7 @@ from fftjax.solvers.elliptic.vector.mixed_bc import (
 )
 from fftjax.solvers.krylov.bicgstab import bicgstab_solve
 from fftjax.solvers.krylov.cg import cg_solve_best
-from fftjax.solvers.slabs import run_on_slabs, single_slab
+from fftjax.solvers.slabs import Spectral, run_on_slabs, single_slab
 from fftjax.solvers.types import SolveStatus
 from fftjax.utils.monitor import format_status, get_monitor
 
@@ -122,7 +122,7 @@ def build_newton_kernels(
         (A_op, M) of one Newton correction on the packed unknown: A_op negative
         semidefinite, M positive definite (test_solvers_displacement_nonlinear checks).
         """
-        Nv_local = iq.shape[-1]
+        Nv_local = slab.nv
 
         def unpack(x_flat):
             return x_flat[: 3 * Nv_local].reshape(3, Nv_local), x_flat[3 * Nv_local:]
@@ -186,7 +186,7 @@ def build_newton_kernels(
             return div, sigma_sum
 
         residual_div, sigma_sum = run_on_slabs(body, n, n_devices, (sigma_k, iq),
-                                               in_ndims=(3, 2), out_ndims=(2, None))
+                                               in_ndims=(3, Spectral(2)), out_ndims=(2, None))
         residual_extra = sm2sv(sigma_sum) - Nv * sm2sv(stress_goal)       # want 0
         resid_norm = jnp.sqrt(jnp.sum(residual_div ** 2) + jnp.sum(residual_extra ** 2))
         ref_norm   = jnp.linalg.norm(sigma_k) + 1e-30
@@ -231,7 +231,7 @@ def build_newton_kernels(
 
         return run_on_slabs(body, n, devices,
                             (C_tan, residual_div, iq, residual_extra, C0_ref, toler_lin),
-                            in_ndims=(C_tan.partition_spec(), 2, 2, None, None, None),
+                            in_ndims=(C_tan.partition_spec(), 2, Spectral(2), None, None, None),
                             out_ndims=(3, None, None))
 
     return NewtonKernels(local_update, config, zero_mean, residual, correction, linear_system)
@@ -276,7 +276,7 @@ def solve_displacement_based_nonlinear(
     Parameters
     ----------
     n            : grid shape
-    xi_flat      : (3, Nv) frequency grid
+    xi_flat      : (3, Nh) frequency grid
     eps_bar      : (3, 3) macroscopic strain; stress-controlled entries ignored
     local_update : see above
     state_init   : state of the last converged increment
@@ -336,7 +336,7 @@ def solve_displacement_based_nonlinear(
                       _kernel_config(n, control, maxiter_lin, n_devices, linear_solver))
     n = kernels.config[0]
     Nv = prod(n)
-    iq = 1j * nyquist_safe_xi(xi_flat, n)  # (3, Nv)
+    iq = 1j * nyquist_safe_xi(xi_flat, n)  # (3, Nh)
 
     pairs = _active_pairs(control)
     sv2sm = partial(_sv2sm, pairs=pairs)

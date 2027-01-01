@@ -16,7 +16,7 @@ import jax.numpy as jnp
 from fftjax.operators.green import nyquist_safe_xi
 from fftjax.solvers.elliptic.base import EllipticSolver
 from fftjax.solvers.krylov.cg import cg_solve
-from fftjax.solvers.slabs import Slab, run_on_slabs, single_slab
+from fftjax.solvers.slabs import Slab, Spectral, run_on_slabs, single_slab
 from fftjax.solvers.types import EllipticSolution, SolveStatus
 
 
@@ -61,7 +61,7 @@ def solve_damage_helmholtz_cg(
     Parameters
     ----------
     H_field  : (Nv,) driving force / history psi+
-    xi_flat  : (ndim, Nv) frequency grid
+    xi_flat  : (ndim, Nh) frequency grid
     n        : grid shape (static)
     l0       : length scale
     Gc       : scalar, or (Nv,) for the heterogeneous solve
@@ -116,7 +116,7 @@ def solve_damage_helmholtz_cg(
         return jnp.clip(jnp.maximum(floor, x0 + delta), 0.0, 1.0), status
 
     return run_on_slabs(solve, n, n_devices, (driving, d_prev, floor, x0, P_denom, xi_sq),
-                        in_ndims=(1,) * 6, out_ndims=(1, None))
+                        in_ndims=(1,) * 4 + (Spectral(1),) * 2, out_ndims=(1, None))
 
 
 @partial(jax.jit, static_argnames=("n", "maxiter_lin", "n_devices"))
@@ -151,7 +151,7 @@ def _solve_damage_helmholtz_cg_het(
     """
     floor = d_prev if d_floor is None else d_floor
     x0 = floor if x0 is None else x0
-    iq = 1j * nyquist_safe_xi(xi_flat, n)   # (ndim, Nv) -- odd-power xi, needs Nyquist zeroing
+    iq = 1j * nyquist_safe_xi(xi_flat, n)   # (ndim, Nh) -- odd-power xi, needs Nyquist zeroing
     eta_dt = eta / dt
     driving = 2.0 * (1.0 - k) * H_field
     Gc0 = jnp.mean(Gc)
@@ -180,7 +180,7 @@ def _solve_damage_helmholtz_cg_het(
         return jnp.clip(jnp.maximum(floor, x0 + delta), 0.0, 1.0), status
 
     return run_on_slabs(solve, n, n_devices, (iq, Gc, driving, d_prev, floor, x0, P_denom),
-                        in_ndims=(2,) + (1,) * 6, out_ndims=(1, None))
+                        in_ndims=(Spectral(2),) + (1,) * 5 + (Spectral(1),), out_ndims=(1, None))
 
 
 @partial(jax.jit, static_argnames=("n", "maxiter_lin", "heterogeneous"))
@@ -329,7 +329,7 @@ def solve_scalar_transport(
     ----------
     n         : grid shape (static)
     K_field   : (3, 3, Nv) conductivity or diffusivity (materialmodels.assembly.assemble_K_field)
-    xi_flat   : (3, Nv) frequencies
+    xi_flat   : (3, Nh) frequencies
     grad_bar  : (3,) macroscopic gradient; flux-controlled entries ignored
     control   : (3,) static 0/1 mask, 1 = flux-controlled
     flux_goal : (3,) target flux, flux-controlled entries only (None = 0)
@@ -431,7 +431,8 @@ def solve_scalar_transport(
         grad_bar_out = grad_bar * (1.0 - control_arr) + dgrad_bar_free
         return grad, flux, u_prime, delta, grad_bar_out, status
 
-    return run_on_slabs(solve, n, n_devices, (K_field, iq, u_start, sv_start), in_ndims=(3, 2, 1, None),
+    return run_on_slabs(solve, n, n_devices, (K_field, iq, u_start, sv_start),
+                        in_ndims=(3, Spectral(2), 1, None),
                         out_ndims=(2, 2, 1, 2, None, None))
 
 
